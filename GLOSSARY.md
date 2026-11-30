@@ -1,0 +1,77 @@
+# Glossary
+
+## Skill
+
+A packaged set of instructions an **Agent** follows for one kind of task (e.g. grilling, tdd, code-review). The unit a **Workflow** is built from. Any Skill installed in the Agent can be used, not only the default ones.
+
+## Workflow
+
+An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → tdd → code-review → pr). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it.
+
+## Step
+
+One position in a **Workflow**: a single **Skill** to run at that point. The same Skill may appear as several Steps in different Workflows.
+
+## Skill Pack
+
+A set of **Skills** together with the **Workflows** built from them, its **Setup Checks**, and how its **Question Rounds** are written. Users can add their own or third-party Skill Packs. A Skill Pack refers to Skills installed in the Agent; it does not contain copies of them.
+
+## Default Skill Pack
+
+The Skill Pack that ships out of the box, built on the open-source mattpocock-skills, with its **Default Workflows**. A starting point, not the product's identity: the product is not affiliated with or endorsed by Matt Pocock.
+
+## Default Workflows
+
+The Workflows provided by the **Default Skill Pack**.
+
+## Agent
+
+The AI coding assistant that actually runs Skills (Claude Code first; others later). It may be billed per token or by a fixed monthly subscription — the product must work with either.
+
+## Agent Adapter
+
+The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, and install the Workflow Recommendation instructions. One Adapter per supported Agent.
+
+## Observer Mode
+
+The user runs the **Agent** themselves; the product follows the session from the outside and hands Answers back to it.
+
+## Host Mode
+
+The product starts and runs the **Agent** itself, and the whole conversation happens inside the product. (Planned, not in the first version.)
+
+## Workflow Run
+
+One execution of a **Workflow** for one piece of work: which Steps are done, skipped or in progress, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it.
+
+## Issue Tracker
+
+Where a project's work items live (GitHub Issues, GitLab Issues, local markdown files, or something else), as chosen during **Project Setup**.
+
+## Ticket
+
+One work item in the **Issue Tracker**. A **Workflow Run** may be linked to a Ticket.
+
+## Project Setup
+
+The one-time preparation a **Skill Pack** needs in a repo before its Skills work properly (for the Default Skill Pack: choosing the Issue Tracker and recording where the domain docs live).
+
+## Setup Check
+
+A test, declared by a **Skill Pack**, of whether **Project Setup** has been done in the current repo. A failing check offers to run the pack's setup.
+
+## Workflow Recommendation
+
+The suggestion of which **Workflow** best fits the user's request. Produced by the Agent itself, never by a separate paid call.
+
+## Question Round
+
+A batch of numbered questions a Skill puts to the user in one go, each with a recommended answer (e.g. a grilling round).
+
+## Question Card
+
+The visual form of one question from a **Question Round**. The user writes their own **Answer** or accepts the recommendation as a shortcut. A round that can't be split into questions is shown as a single card with its original text.
+
+## Answer
+
+The user's response to one question in a Question Round. The Answers to a round are sent back to the Agent together.

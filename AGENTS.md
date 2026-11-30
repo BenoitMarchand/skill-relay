@@ -1,0 +1,23 @@
+# Skill Relay
+
+A VS Code extension that shows Workflows of agent Skills as a graph, recommends the right Workflow for a request, tracks progress through it, and turns a Skill's Question Rounds into Question Cards. See `GLOSSARY.md` for the domain language and `docs/adr/` for decisions.
+
+## Project rules
+
+- The extension never calls an LLM directly; all reasoning runs in the user's own Agent (see `docs/adr/0001-no-direct-llm-calls.md`).
+- No telemetry, ever.
+- Not affiliated with or endorsed by Matt Pocock: his skills are only the Default Skill Pack. Never use his name as branding.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues for `BenoitMarchand/skill-relay`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
