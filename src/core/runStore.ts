@@ -47,6 +47,7 @@ export class RunStore {
       const ids = names.filter((name) => name.endsWith(EXTENSION)).map((name) => name.slice(0, -EXTENSION.length));
       for (const id of this.runs.keys()) if (!ids.includes(id)) this.runs.delete(id);
       await Promise.all(ids.map((id) => this.reload(id)));
+      if (ids.length > 0) await this.ignoreRunsIfAsked();
     });
   }
 
@@ -75,10 +76,14 @@ export class RunStore {
   }
 
   private async save(id: string, run: WorkflowRun): Promise<void> {
-    // The setting may have been turned on elsewhere, for every repo. When off, the entry may be a teammate's.
-    if (this.keepOutOfGit) await this.updateGitignore();
+    await this.ignoreRunsIfAsked();
     await this.repo.write(pathOf(id), stringify(run));
     this.runs.set(id, { ok: true, run });
+  }
+
+  /** The setting may have been turned on while this repo was closed. When it is off, the entry may be a teammate's. */
+  private async ignoreRunsIfAsked(): Promise<void> {
+    if (this.keepOutOfGit) await this.updateGitignore();
   }
 
   private async updateGitignore(): Promise<void> {

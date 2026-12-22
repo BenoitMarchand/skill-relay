@@ -395,6 +395,7 @@ describe("Keeping Workflow Runs out of git", () => {
     ["the entry among others", `a\r\n${ENTRY}\r\nb`, "a\r\nb"],
     ["the entry last", `a\n${ENTRY}`, "a\n"],
     ["no entry", "a\nb", "a\nb"],
+    ["a stray carriage return", `a\rb\n${ENTRY}\n`, "a\rb\n"],
     ["no .gitignore", undefined, undefined],
   ])("turning the setting off with %s removes only the Runs folder", async (_, before, after) => {
     const { files, repo } = memoryRepo(before === undefined ? {} : { ".gitignore": before });
@@ -409,6 +410,12 @@ describe("Keeping Workflow Runs out of git", () => {
     expect(files).toEqual({});
     await send({ type: "startRun", workflowId: "feature", ticket: "" });
     expect(Object.keys(files)).toEqual([".gitignore", runPath]);
+  });
+
+  test("Runs that were there before the setting was turned on elsewhere are ignored once loaded", async () => {
+    const { files, repo } = memoryRepo({ [runPath]: "workflow: feature" });
+    await open(repo, { keepRunsOutOfGit: true });
+    expect(files[".gitignore"]).toBe(`${ENTRY}\n`);
   });
 
   test("with the setting off, starting a Run leaves a teammate's entry alone", async () => {

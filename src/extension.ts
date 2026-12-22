@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import defaultSkillPack from "../skill-packs/default.yaml";
 import { createClaudeCodeAdapter } from "./adapters/claudeCode";
 import { createCore, RUNS_FOLDER, type FromView, type RunSummary } from "./core";
+import { messageOf } from "./core/yamlText";
 import { createRepoFiles } from "./repoFiles";
 
 const setting = (name: "allowLoops" | "keepRunsOutOfGit") =>
@@ -32,10 +33,10 @@ export function activate(context: vscode.ExtensionContext): void {
   let view: ReturnType<typeof core.attachView> | undefined;
 
   const send = (message: FromView) => {
-    view?.receive(message).catch((error) => showError(vscode.l10n.t("The Workflow Run could not be saved"), error));
+    view?.receive(message).catch((error) => showError(vscode.l10n.t("The Workflow Run could not be saved: {0}", messageOf(error))));
   };
   const loadRuns = () => {
-    core.loadRuns().catch((error) => showError(vscode.l10n.t("The Workflow Runs could not be read"), error));
+    core.loadRuns().catch((error) => showError(vscode.l10n.t("The Workflow Runs could not be read: {0}", messageOf(error))));
   };
 
   const openWorkflow = () => {
@@ -85,7 +86,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   if (folder) {
     // Teammates and Agents may change the Runs too, for example through a git pull.
-    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, `${RUNS_FOLDER}/*`));
+    // Deleting a folder is reported for that folder only, so the folders are watched as well.
+    const folders = RUNS_FOLDER.split("/").map((_, i, names) => names.slice(0, i + 1).join("/"));
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(folder, `{${[...folders, `${RUNS_FOLDER}/*`].join(",")}}`),
+    );
     context.subscriptions.push(
       watcher,
       watcher.onDidCreate(loadRuns),
@@ -108,7 +113,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (change.affectsConfiguration("skillRelay.keepRunsOutOfGit")) {
         core
           .setKeepRunsOutOfGit(setting("keepRunsOutOfGit"))
-          .catch((error) => showError(vscode.l10n.t("The .gitignore file could not be changed"), error));
+          .catch((error) => showError(vscode.l10n.t("The .gitignore file could not be changed: {0}", messageOf(error))));
       }
     }),
   );
@@ -131,9 +136,8 @@ function runItem({ id, title, status, ticket, startedAt }: RunSummary): vscode.T
   return item;
 }
 
-function showError(message: string, error: unknown): void {
-  const reason = error instanceof Error ? error.message : String(error);
-  void vscode.window.showErrorMessage(`${message}: ${reason}`);
+function showError(message: string): void {
+  void vscode.window.showErrorMessage(message);
 }
 
 async function notifyMissingSkills(core: ReturnType<typeof createCore>): Promise<void> {

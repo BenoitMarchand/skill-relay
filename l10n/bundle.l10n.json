@@ -55,9 +55,9 @@
   "Can't be opened": "Can't be opened",
   "The Workflow Run {0} can't be opened": "The Workflow Run {0} can't be opened",
   "There is no Workflow \"{0}\" in the Default Skill Pack": "There is no Workflow \"{0}\" in the Default Skill Pack",
-  "The Workflow Run could not be saved": "The Workflow Run could not be saved",
-  "The Workflow Runs could not be read": "The Workflow Runs could not be read",
-  "The .gitignore file could not be changed": "The .gitignore file could not be changed",
   "Started {0}": "Started {0}",
-  "Open Workflow Run": "Open Workflow Run"
+  "Open Workflow Run": "Open Workflow Run",
+  "The Workflow Run could not be saved: {0}": "The Workflow Run could not be saved: {0}",
+  "The Workflow Runs could not be read: {0}": "The Workflow Runs could not be read: {0}",
+  "The .gitignore file could not be changed: {0}": "The .gitignore file could not be changed: {0}"
 }

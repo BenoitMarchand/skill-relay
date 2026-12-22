@@ -182,7 +182,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       };
 
       /** Undefined when the message only concerns what this view shows. */
-      const changeRun = (message: FromView): Promise<void> | undefined => {
+      const handleRunMessage = (message: FromView): Promise<void> | undefined => {
         switch (message.type) {
           case "startRun":
             return start(message.workflowId, message.ticket);
@@ -205,7 +205,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           }
           if (message.type === "selectRun" && store?.runs.has(message.runId)) viewed = { runId: message.runId };
           try {
-            const changing = changeRun(message);
+            const changing = handleRunMessage(message);
             if (changing) await changing;
           } finally {
             refresh();
