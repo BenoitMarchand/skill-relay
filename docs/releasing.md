@@ -10,8 +10,8 @@
 
 1. Branch from an up-to-date `develop`.
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
-3. Review against `develop`, and open the PR with `--base develop`.
-4. After the merge, close the ticket by hand: `gh issue close <n> --comment "Merged into develop in #<pr>"`. GitHub only closes tickets automatically on merges into the default branch, and tickets blocked by this one stay blocked until it is closed.
+3. Review against `develop`, and open the PR with `--base develop`. Put `Closes #<n>` in its description, once per ticket.
+4. Merging closes those tickets (`.github/workflows/close-tickets.yml`). Check that it did, since tickets blocked by an open one stay blocked. If not: `gh issue close <n> --comment "Merged into develop in #<pr>"`.
 
 Do not change the version in a ticket branch.
 
