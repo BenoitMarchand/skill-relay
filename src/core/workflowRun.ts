@@ -1,0 +1,134 @@
+import type { Step, Workflow } from "./skillPack";
+import type { Translate } from "./translate";
+import { isMapping, messageOf, parseYaml } from "./yamlText";
+
+const STEP_STATES = ["in progress", "done", "skipped"] as const;
+export type StepState = (typeof STEP_STATES)[number];
+
+/** One execution of a Workflow, exactly as its file in the repo describes it. */
+export interface WorkflowRun {
+  /** The Workflow's id. */
+  workflow: string;
+  /** A number such as `#4`, or a web address. */
+  ticket?: string;
+  startedAt: string;
+  /** By Step id. A Step that isn't listed has not been reached. */
+  steps: Record<string, StepState>;
+  /** The path chosen at each branch: from Step id to Step id. */
+  paths?: Record<string, string>;
+}
+
+/** Where a Workflow Run stands: at a Step, at a branch waiting for the user's choice, or finished. */
+export type RunPosition = { at: "step" | "branch"; step: Step } | { at: "end" };
+
+export type LoadedRun = { ok: true; run: WorkflowRun } | { ok: false; errors: string[] };
+
+/** A Run together with the Workflow it follows. */
+export type MatchedRun = { ok: true; run: WorkflowRun; workflow: Workflow } | { ok: false; errors: string[] };
+
+export function startRun(workflow: Workflow, ticket: string | undefined, now: Date): WorkflowRun {
+  return {
+    workflow: workflow.id,
+    ...(ticket && { ticket }),
+    startedAt: now.toISOString(),
+    steps: { [workflow.steps[0].id]: "in progress" },
+  };
+}
+
+export function positionOf(run: WorkflowRun, { steps }: Workflow): RunPosition {
+  const inProgress = steps.find(({ id }) => run.steps[id] === "in progress");
+  if (inProgress) return { at: "step", step: inProgress };
+  const undecided = steps.find(({ id, next }) => run.steps[id] && next.length > 1 && !run.paths?.[id]);
+  return undecided ? { at: "branch", step: undecided } : { at: "end" };
+}
+
+/** Ends a Step and starts the next one, unless the user has to choose it. Changes nothing if it isn't in progress. */
+export function finishStep(run: WorkflowRun, workflow: Workflow, stepId: string, state: "done" | "skipped"): WorkflowRun {
+  const position = positionOf(run, workflow);
+  if (position.at !== "step" || position.step.id !== stepId) return run;
+  const finished = { ...run, steps: { ...run.steps, [stepId]: state } };
+  const { next } = position.step;
+  return next.length === 1 ? enterStep(finished, next[0].step) : finished;
+}
+
+/** Takes a path at a branch. Changes nothing if the Run isn't waiting there. */
+export function choosePath(run: WorkflowRun, workflow: Workflow, from: string, to: string): WorkflowRun {
+  const position = positionOf(run, workflow);
+  if (position.at !== "branch" || position.step.id !== from) return run;
+  if (!position.step.next.some(({ step }) => step === to)) return run;
+  return enterStep({ ...run, paths: { ...run.paths, [from]: to } }, to);
+}
+
+/** A loop may enter a Step again: the path once chosen there no longer counts. */
+function enterStep(run: WorkflowRun, stepId: string): WorkflowRun {
+  const entered: WorkflowRun = { ...run, steps: { ...run.steps, [stepId]: "in progress" } };
+  if (!run.paths?.[stepId]) return entered;
+  return { ...entered, paths: Object.fromEntries(Object.entries(run.paths).filter(([from]) => from !== stepId)) };
+}
+
+/**
+ * Reads a Workflow Run's file. An invalid one yields every error found, ready to show to the user.
+ * Keys it doesn't know are kept, so that saving the Run again doesn't lose what a newer version wrote.
+ */
+export function readRun(text: string, translate: Translate): LoadedRun {
+  let root: unknown;
+  try {
+    root = parseYaml(text);
+  } catch (error) {
+    return { ok: false, errors: [translate("Invalid YAML: {0}", messageOf(error))] };
+  }
+  if (!isMapping(root)) return { ok: false, errors: [translate("The Run file must be a mapping")] };
+
+  const errors: string[] = [];
+  const { workflow, ticket, startedAt, steps, paths = {} } = root;
+  const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
+
+  if (!isText(workflow)) errors.push(translate('"{0}" must be non-empty text', "workflow"));
+  if (ticket !== undefined && !isText(ticket)) errors.push(translate('"{0}" must be non-empty text', "ticket"));
+  if (typeof startedAt !== "string" || Number.isNaN(Date.parse(startedAt))) {
+    errors.push(translate('"{0}" must be a date', "startedAt"));
+  }
+  if (!isMapping(steps) || Object.keys(steps).length === 0) {
+    errors.push(translate('"{0}" must be a non-empty mapping', "steps"));
+  } else {
+    for (const [id, state] of Object.entries(steps)) {
+      if (STEP_STATES.some((known) => known === state)) continue;
+      errors.push(translate('"{0}" must be one of: {1}', `steps.${id}`, STEP_STATES.join(", ")));
+    }
+  }
+  if (!isMapping(paths)) {
+    errors.push(translate('"{0}" must be a mapping', "paths"));
+  } else {
+    for (const [id, to] of Object.entries(paths)) {
+      if (!isText(to)) errors.push(translate('"{0}" must be non-empty text', `paths.${id}`));
+    }
+  }
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, run: root as unknown as WorkflowRun };
+}
+
+/** Finds the Run's Workflow, which may have changed or gone since. Errors are ready to show to the user. */
+export function matchRun(loaded: LoadedRun, workflows: Workflow[], translate: Translate): MatchedRun {
+  if (!loaded.ok) return loaded;
+  const { run } = loaded;
+  const workflow = workflows.find(({ id }) => id === run.workflow);
+  if (!workflow) {
+    return { ok: false, errors: [translate('There is no Workflow "{0}" in the Default Skill Pack', run.workflow)] };
+  }
+  const errors = findMismatches(run, workflow, translate);
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, run, workflow };
+}
+
+function findMismatches(run: WorkflowRun, { steps }: Workflow, translate: Translate): string[] {
+  const noSuchStep = (path: string, id: string) => translate('"{0}": there is no Step "{1}" in this Workflow', path, id);
+  const byId = new Map(steps.map((step) => [step.id, step]));
+  return [
+    ...Object.keys(run.steps).flatMap((id) => (byId.has(id) ? [] : [noSuchStep(`steps.${id}`, id)])),
+    ...Object.entries(run.paths ?? {}).flatMap(([from, to]) => {
+      const path = `paths.${from}`;
+      const step = byId.get(from);
+      if (!step) return [noSuchStep(path, from)];
+      if (step.next.some((next) => next.step === to)) return [];
+      return [translate('"{0}": no path leads to the Step "{1}"', path, to)];
+    }),
+  ];
+}

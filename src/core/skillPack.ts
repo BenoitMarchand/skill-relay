@@ -1,6 +1,6 @@
-import { parseDocument } from "yaml";
 import type { Translate } from "./translate";
 import { walkSteps } from "./walkSteps";
+import { isMapping, messageOf, parseYaml, type Mapping } from "./yamlText";
 
 /** A way out of a Step. A Step with several is a branch, where the user chooses the path. */
 export interface NextStep {
@@ -49,8 +49,6 @@ export interface SkillPack {
 
 export type LoadedSkillPack = { ok: true; pack: SkillPack } | { ok: false; errors: string[] };
 
-type Mapping = Record<string, unknown>;
-
 /** A mention of a Step's id, and where it is in the manifest. */
 interface StepReference {
   id: string;
@@ -64,9 +62,7 @@ const ANY_TEXT = /(?:)/;
 export function loadSkillPack(manifest: string, translate: Translate, allowLoops: boolean): LoadedSkillPack {
   let root: unknown;
   try {
-    const document = parseDocument(manifest);
-    if (document.errors.length > 0) throw document.errors[0];
-    root = document.toJS();
+    root = parseYaml(manifest);
   } catch (error) {
     return { ok: false, errors: [translate("Invalid YAML: {0}", messageOf(error))] };
   }
@@ -278,12 +274,4 @@ class ManifestReader {
   private error(message: string, ...args: string[]): void {
     this.errors.push(this.translate(message, ...args));
   }
-}
-
-function isMapping(value: unknown): value is Mapping {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function messageOf(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).trim();
 }
