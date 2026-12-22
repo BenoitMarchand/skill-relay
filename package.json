@@ -50,6 +50,16 @@
         "contents": "%welcome.about%"
       }
     ],
+    "configuration": {
+      "title": "Skill Relay",
+      "properties": {
+        "skillRelay.allowLoops": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.allowLoops%"
+        }
+      }
+    },
     "commands": [
       {
         "command": "skillRelay.openWorkflow",
@@ -69,7 +79,8 @@
   "dependencies": {
     "@xyflow/react": "^13.0.3",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

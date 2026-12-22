@@ -12,6 +12,7 @@ const builds = [
     format: "cjs",
     target: "node20",
     external: ["vscode"],
+    loader: { ".yaml": "text" },
     sourcemap: true,
   },
   {
