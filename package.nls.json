@@ -1,0 +1,10 @@
+{
+  "displayName": "Skill Relay",
+  "description": "Workflows for your AI agent's skills. Not affiliated with or endorsed by Matt Pocock.",
+  "container.title": "Skill Relay",
+  "view.runs": "Workflow Runs",
+  "view.about": "About",
+  "command.openWorkflow": "Open Workflow",
+  "welcome.runs": "No Workflow Runs yet.\n[Open Workflow](command:skillRelay.openWorkflow)",
+  "welcome.about": "Skill Relay shows Workflows of your AI agent's Skills.\n\nNot an official product. Skill Relay ships with default workflows based on the open-source mattpocock-skills. It is not affiliated with or endorsed by Matt Pocock.\n\nSkill Relay never calls an AI model itself and collects no telemetry."
+}
