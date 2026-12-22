@@ -31,16 +31,22 @@ export function activate(context: vscode.ExtensionContext): void {
     panel.onDidDispose(() => (panel = undefined));
   };
 
-  const runsView = vscode.window.createTreeView("skillRelay.runs", { treeDataProvider: emptyTree });
-  runsView.onDidChangeVisibility(({ visible }) => {
-    if (visible) openWorkflow();
-  });
-  // The first click activates the extension with the view already showing, so no change event follows.
-  if (runsView.visible) openWorkflow();
+  // VS Code has no "container opened" event, so watch every section: any of them may be collapsed.
+  const sections = ["skillRelay.runs", "skillRelay.about"].map((id) =>
+    vscode.window.createTreeView(id, { treeDataProvider: emptyTree }),
+  );
+  let sidebarOpen = false;
+  const onSidebarChange = () => {
+    const wasOpen = sidebarOpen;
+    sidebarOpen = sections.some((section) => section.visible);
+    if (sidebarOpen && !wasOpen) openWorkflow();
+  };
+  for (const section of sections) section.onDidChangeVisibility(onSidebarChange);
+  // The first click activates the extension with the sidebar already showing, so no change event follows.
+  onSidebarChange();
 
   context.subscriptions.push(
-    runsView,
-    vscode.window.registerTreeDataProvider("skillRelay.about", emptyTree),
+    ...sections,
     vscode.commands.registerCommand("skillRelay.openWorkflow", openWorkflow),
   );
 }

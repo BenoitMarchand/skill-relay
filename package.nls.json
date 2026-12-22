@@ -6,5 +6,5 @@
   "view.about": "About",
   "command.openWorkflow": "Open Workflow",
   "welcome.runs": "No Workflow Runs yet.\n[Open Workflow](command:skillRelay.openWorkflow)",
-  "welcome.about": "Skill Relay shows Workflows of your AI agent's Skills.\n\nNot an official product. Skill Relay ships with default workflows based on the open-source mattpocock-skills. It is not affiliated with or endorsed by Matt Pocock.\n\nSkill Relay never calls an AI model itself and collects no telemetry."
+  "welcome.about": "Skill Relay shows Workflows of your AI Agent's Skills.\n\nNot an official product. Skill Relay ships with Default Workflows based on the open-source mattpocock-skills. It is not affiliated with or endorsed by Matt Pocock.\n\nSkill Relay never calls an AI model itself and collects no telemetry."
 }

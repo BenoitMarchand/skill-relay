@@ -37,7 +37,16 @@ function App() {
     <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
       <h2 style={{ margin: "12px 16px" }}>{state.workflow.title}</h2>
       <div style={{ flex: 1 }}>
-        <ReactFlow nodes={nodes} edges={edges} fitView proOptions={{ hideAttribution: true }} />
+        {/* Read-only graph: focusable nodes would announce React Flow's untranslated editing instructions. */}
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodesFocusable={false}
+          edgesFocusable={false}
+          disableKeyboardA11y
+          fitView
+          proOptions={{ hideAttribution: true }}
+        />
       </div>
     </div>
   );
