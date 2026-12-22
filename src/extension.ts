@@ -33,7 +33,7 @@ export function activate(context: vscode.ExtensionContext): void {
   let view: ReturnType<typeof core.attachView> | undefined;
 
   const send = (message: FromView) => {
-    view?.receive(message).catch((error) => showError(vscode.l10n.t("The Workflow Run could not be saved: {0}", messageOf(error))));
+    view?.receive(message).catch(showSaveError);
   };
   const loadRuns = () => {
     core.loadRuns().catch((error) => showError(vscode.l10n.t("The Workflow Runs could not be read: {0}", messageOf(error))));
@@ -103,6 +103,7 @@ export function activate(context: vscode.ExtensionContext): void {
     ...sections,
     runsChanged,
     { dispose: core.onRunsChange(() => runsChanged.fire()) },
+    { dispose: core.followAgent(showSaveError) },
     vscode.commands.registerCommand(OPEN_RUN, (runId: string) => {
       openWorkflow();
       send({ type: "selectRun", runId });
@@ -138,6 +139,10 @@ function runItem({ id, title, status, ticket, startedAt }: RunSummary): vscode.T
 
 function showError(message: string): void {
   void vscode.window.showErrorMessage(message);
+}
+
+function showSaveError(error: unknown): void {
+  showError(vscode.l10n.t("The Workflow Run could not be saved: {0}", messageOf(error)));
 }
 
 async function notifyMissingSkills(core: ReturnType<typeof createCore>): Promise<void> {

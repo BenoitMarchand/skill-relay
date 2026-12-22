@@ -8,10 +8,11 @@ import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
 import { loadSkillPack, type Workflow } from "./skillPack";
+import { moveToSkill } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
-import { choosePath, finishStep, matchRun, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
+import { choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
 export type { RunProgress } from "./runProgress";
@@ -24,10 +25,20 @@ export interface InstalledSkill {
   namespace?: string;
 }
 
+/** Something that happened in the Agent's session. */
+export type AgentEvent =
+  /** `startedBy` is the user when they asked for this very Skill, for example by typing its command. */
+  | { type: "skillStarted"; skill: InstalledSkill; startedBy: "user" | "agent" }
+  /** Text the Agent wrote to the user. */
+  | { type: "agentMessage"; text: string };
+
+/** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
   readonly name: string;
   /** The Skills the Agent can run. The same Skill may be listed more than once. */
   listSkills(): Promise<InstalledSkill[]>;
+  /** Calls back for each event of the Agent's sessions in this workspace from now on. Returns a function that stops this. */
+  followSession(listener: (event: AgentEvent) => void): () => void;
 }
 
 export interface WorkflowSummary {
@@ -106,6 +117,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const refreshers = new Set<() => void>();
   const store = repo && new RunStore(repo, translate, () => refreshAll(), keepRunsOutOfGit);
 
+  /** The Run the Agent is working on, as far as we know: the last one the user started or opened. */
+  let activeRunId: string | undefined;
+
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
   };
@@ -119,7 +133,27 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return matched.ok ? change(run, matched.workflow) : run;
     });
 
+  const isFinished = (id: string): boolean => {
+    const run = store?.runs.get(id);
+    const matched = run && match(run);
+    return !!matched?.ok && positionOf(matched.run, matched.workflow).at === "end";
+  };
+
+  /** Without a namespace, a Skill is one the user installed directly, which may be a copy of the pack's. */
+  const mayBeFromPack = ({ namespace }: InstalledSkill) =>
+    namespace === undefined || (loaded.ok && namespace === loaded.pack.namespace);
+
+  const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
+    if (event.type !== "skillStarted" || activeRunId === undefined || !mayBeFromPack(event.skill)) return;
+    await updateRun(activeRunId, (run, workflow) => moveToSkill(run, workflow, event.skill.name, event.startedBy));
+  };
+
   return {
+    /** Moves the active Run along with the Agent. Returns a function that stops this. */
+    followAgent(onError: (error: unknown) => void): () => void {
+      return adapter.followSession((event) => void handleAgentEvent(event).catch(onError));
+    },
+
     attachView(view: ViewPort) {
       let viewed: { workflowId?: string; runId?: string } = {};
       let ticketError: string | undefined;
@@ -178,7 +212,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           ticketError = translate("The Ticket must be a number or a web address");
           return;
         }
-        viewed = { workflowId, runId: await store.add(startRun(workflow, ticket, new Date())) };
+        activeRunId = await store.add(startRun(workflow, ticket, new Date()));
+        viewed = { workflowId, runId: activeRunId };
       };
 
       /** Undefined when the message only concerns what this view shows. */
@@ -203,7 +238,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             const exists = loaded.pack.workflows.some(({ id }) => id === message.workflowId);
             if (exists) viewed = { workflowId: message.workflowId };
           }
-          if (message.type === "selectRun" && store?.runs.has(message.runId)) viewed = { runId: message.runId };
+          if (message.type === "selectRun" && store?.runs.has(message.runId)) {
+            viewed = { runId: message.runId };
+            // Looking back at a finished Run doesn't stop the work on another one.
+            if (!isFinished(message.runId)) activeRunId = message.runId;
+          }
           try {
             const changing = handleRunMessage(message);
             if (changing) await changing;
@@ -246,11 +285,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     /** Compares the Skill Pack with what is installed in the Agent. Undefined when nothing is missing. */
     async findMissingSkills(): Promise<MissingSkillsNotice | undefined> {
       if (!loaded.ok) return undefined;
-      const { skills, namespace, installUrl } = loaded.pack;
+      const { skills, installUrl } = loaded.pack;
       const installed = await adapter.listSkills();
-      // Without a namespace, a Skill is one the user installed directly, which may be a copy of the pack's.
-      const usable = installed.filter((skill) => skill.namespace === undefined || skill.namespace === namespace);
-      const names = new Set(usable.map(({ name }) => name));
+      const names = new Set(installed.filter(mayBeFromPack).map(({ name }) => name));
       const missing = skills.filter((skill) => !names.has(skill));
       if (missing.length === 0) return undefined;
       return {

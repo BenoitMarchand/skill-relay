@@ -1,0 +1,141 @@
+import { open, readdir, realpath, stat } from "node:fs/promises";
+import { join, relative } from "node:path";
+import type { AgentEvent, InstalledSkill } from "../core";
+import { ifExists } from "./files";
+
+/** How far before a scan the entries of a session that is new to it may have been written. */
+const SLACK_MS = 10_000;
+
+export interface FollowOptions {
+  /** Claude Code's own folder, normally `~/.claude`. */
+  configDir: string;
+  projectDirs: string[];
+  /** Milliseconds between two looks at the transcripts. */
+  pollInterval: number;
+}
+
+/**
+ * Follows the transcripts that Claude Code writes for each session in these projects: one JSON entry per line, only ever
+ * added to. They are polled, because file system events are unreliable for files that stay open while they grow.
+ */
+export function followSessions(
+  { configDir, projectDirs, pollInterval }: FollowOptions,
+  listener: (event: AgentEvent) => void,
+): () => void {
+  /** For each transcript, how many bytes have been dealt with, and since when its entries count as news. */
+  const transcripts = new Map<string, { offset: number; since: number }>();
+  let since = Date.now();
+  let stopped = false;
+  let failing = false;
+  let timer: NodeJS.Timeout | undefined;
+
+  const readNew = async (file: string): Promise<void> => {
+    const stats = await ifExists(stat(file));
+    if (!stats) return;
+    let transcript = transcripts.get(file);
+    if (!transcript) {
+      // A forked session starts with a copy of an older one's entries, so even a new file may hold old ones.
+      transcript = { offset: stats.mtimeMs < since ? stats.size : 0, since };
+      transcripts.set(file, transcript);
+    }
+    if (stats.size <= transcript.offset) return;
+    const { text, bytes } = await readLines(file, transcript.offset, stats.size);
+    transcript.offset += bytes;
+
+    for (const line of text.split("\n")) {
+      const entry = parseEntry(line);
+      if (!entry || Date.parse(entry.timestamp ?? "") < transcript.since) continue;
+      for (const event of eventsIn(entry)) if (!stopped) listener(event);
+    }
+  };
+
+  const scan = async (): Promise<void> => {
+    const startedAt = Date.now();
+    for (const folder of await transcriptFolders(configDir, projectDirs)) {
+      const names = (await ifExists(readdir(folder))) ?? [];
+      for (const name of names) if (name.endsWith(".jsonl")) await readNew(join(folder, name));
+    }
+    since = Math.max(since, startedAt - SLACK_MS);
+  };
+
+  const poll = async (): Promise<void> => {
+    try {
+      await scan();
+      failing = false;
+    } catch (error) {
+      // Often temporary, such as a locked file: the next scan tries again.
+      if (!failing) console.error("Skill Relay could not read Claude Code's sessions:", error);
+      failing = true;
+    }
+    if (!stopped) timer = setTimeout(() => void poll(), pollInterval);
+  };
+  void poll();
+
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+/** Claude Code names a project's folder after its path, normally the real one behind any link. */
+async function transcriptFolders(configDir: string, projectDirs: string[]): Promise<string[]> {
+  const paths = await Promise.all(projectDirs.map(async (dir) => [dir, (await ifExists(realpath(dir))) ?? dir]));
+  return paths
+    .flat()
+    .map((path) => join(configDir, "projects", path.replace(/[^a-zA-Z0-9]/g, "-")))
+    // Compared as paths, since Windows ignores case.
+    .filter((folder, i, all) => all.findIndex((other) => relative(other, folder) === "") === i);
+}
+
+/** The complete lines in this part of the file. The last one may still be being written. */
+async function readLines(file: string, start: number, end: number): Promise<{ text: string; bytes: number }> {
+  const handle = await open(file);
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(end - start), 0, end - start, start);
+    const bytes = buffer.subarray(0, bytesRead).lastIndexOf("\n") + 1;
+    return { text: buffer.toString("utf8", 0, bytes), bytes };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The parts of a transcript entry that matter here. Its format is Claude Code's own and may change. */
+interface Entry {
+  type?: string;
+  timestamp?: string;
+  /** Written by a subagent. */
+  isSidechain?: boolean;
+  message?: { content?: string | { type: string; text?: string }[] };
+  /** What a tool returned, in the entry that hands it to the model. */
+  toolUseResult?: unknown;
+}
+
+function parseEntry(line: string): Entry | undefined {
+  try {
+    return (JSON.parse(line) as Entry | null) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function eventsIn({ type, isSidechain, message, toolUseResult }: Entry): AgentEvent[] {
+  if (isSidechain) return [];
+  const content = message?.content ?? [];
+  const texts = typeof content === "string" ? [content] : content.flatMap((block) => (block.type === "text" && block.text) || []);
+
+  if (type === "assistant") return texts.map((text) => ({ type: "agentMessage", text }));
+  if (type !== "user") return [];
+
+  // Only the Skill tool's result tells that the Skill was found and allowed to start.
+  const { success, commandName } = (toolUseResult ?? {}) as { success?: boolean; commandName?: string };
+  if (success && commandName) return [{ type: "skillStarted", skill: readSkill(commandName), startedBy: "agent" }];
+  // Built-in commands such as /clear put the name first instead.
+  const typed = texts.map((text) => /^<command-message>[^<]*<\/command-message>\s*<command-name>\/([^<]+)</.exec(text)?.[1]);
+  return typed.flatMap((name) => (name ? [{ type: "skillStarted", skill: readSkill(name), startedBy: "user" }] : []));
+}
+
+/** Reads a name such as `tdd` or, for a plugin's Skill, `plugin:tdd`. */
+function readSkill(fullName: string): InstalledSkill {
+  const colon = fullName.lastIndexOf(":");
+  return colon < 0 ? { name: fullName } : { namespace: fullName.slice(0, colon), name: fullName.slice(colon + 1) };
+}

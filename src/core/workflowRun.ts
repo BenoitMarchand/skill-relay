@@ -60,10 +60,14 @@ export function choosePath(run: WorkflowRun, workflow: Workflow, from: string, t
 }
 
 /** A loop may enter a Step again: the path once chosen there no longer counts. */
-function enterStep(run: WorkflowRun, stepId: string): WorkflowRun {
-  const entered: WorkflowRun = { ...run, steps: { ...run.steps, [stepId]: "in progress" } };
-  if (!run.paths?.[stepId]) return entered;
-  return { ...entered, paths: Object.fromEntries(Object.entries(run.paths).filter(([from]) => from !== stepId)) };
+export function enterStep(run: WorkflowRun, stepId: string): WorkflowRun {
+  return withoutPath({ ...run, steps: { ...run.steps, [stepId]: "in progress" } }, stepId);
+}
+
+/** Forgets the path chosen at a branch. */
+export function withoutPath(run: WorkflowRun, stepId: string): WorkflowRun {
+  if (!run.paths?.[stepId]) return run;
+  return { ...run, paths: Object.fromEntries(Object.entries(run.paths).filter(([from]) => from !== stepId)) };
 }
 
 /**
