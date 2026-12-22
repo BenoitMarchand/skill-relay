@@ -5,6 +5,7 @@
   "view.runs": "Workflow Runs",
   "view.about": "About",
   "command.openWorkflow": "Open Workflow",
+  "config.allowLoops": "Allow the Steps of a Workflow to lead back to earlier Steps, for example to review again after a fix. When off, a Skill Pack with such a Workflow is reported as invalid.",
   "welcome.runs": "No Workflow Runs yet.\n[Open Workflow](command:skillRelay.openWorkflow)",
   "welcome.about": "Skill Relay shows Workflows of your AI Agent's Skills.\n\nNot an official product. Skill Relay ships with Default Workflows based on the open-source mattpocock-skills. It is not affiliated with or endorsed by Matt Pocock.\n\nSkill Relay never calls an AI model itself and collects no telemetry."
 }

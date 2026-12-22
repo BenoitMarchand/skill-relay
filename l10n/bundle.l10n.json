@@ -7,7 +7,6 @@
   "\"{0}\": the Skill \"{1}\" is not listed in \"skills\"": "\"{0}\": the Skill \"{1}\" is not listed in \"skills\"",
   "\"{0}\": there is no Step \"{1}\" in this Workflow": "\"{0}\": there is no Step \"{1}\" in this Workflow",
   "\"{0}\" must be a Step id or a list of paths": "\"{0}\" must be a Step id or a list of paths",
-  "\"{0}\": the Steps must not loop: {1}": "\"{0}\": the Steps must not loop: {1}",
   "\"{0}\": no path leads to the Step \"{1}\"": "\"{0}\": no path leads to the Step \"{1}\"",
   "\"{0}\" must be a list": "\"{0}\" must be a list",
   "\"{0}\" must have either \"fileExists\" or \"heading\" with \"inAnyOf\"": "\"{0}\" must have either \"fileExists\" or \"heading\" with \"inAnyOf\"",
@@ -31,5 +30,9 @@
   "No fixes needed": "No fixes needed",
   "Issue Tracker chosen": "Issue Tracker chosen",
   "Domain docs located": "Domain docs located",
-  "Agent instructions mention the Skills": "Agent instructions mention the Skills"
+  "Agent instructions mention the Skills": "Agent instructions mention the Skills",
+  "\"{0}\": the Steps loop: {1}. The \"Allow Loops\" setting permits this.": "\"{0}\": the Steps loop: {1}. The \"Allow Loops\" setting permits this.",
+  "\"{0}\" must be an https address": "\"{0}\" must be an https address",
+  "The Default Skill Pack needs Skills that are not installed in {0}: {1}": "The Default Skill Pack needs Skills that are not installed in {0}: {1}",
+  "How to Install": "How to Install"
 }

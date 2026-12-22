@@ -1,9 +1,9 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BaseEdge, getBezierPath, Position, ReactFlow, type Edge, type EdgeProps, type Node } from "@xyflow/react";
+import { BaseEdge, getBezierPath, getSmoothStepPath, Position, ReactFlow, type Edge, type EdgeProps, type Node } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
-import type { FromView, GridPosition, ToView, ViewState, WorkflowGraph } from "../core";
+import type { FromView, GraphEdge, GridPosition, ToView, ViewState, WorkflowGraph } from "../core";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromView): void };
 const vscode = acquireVsCodeApi();
@@ -65,10 +65,22 @@ function App() {
   );
 }
 
-type RoutedEdgeType = Edge<{ via: GridPosition[] }, "routed">;
+type RoutedEdgeType = Edge<Pick<GraphEdge, "via" | "loopRow">, "routed">;
 
-/** Runs straight through each `via` position, as if a node were there, and curves in between. */
+/** Runs straight through each `via` position, as if a node were there, and curves in between. A loop goes back below. */
 function RoutedEdge({ id, sourceX, sourceY, targetX, targetY, label, data }: EdgeProps<RoutedEdgeType>) {
+  if (data?.loopRow !== undefined) {
+    const [path, labelX, labelY] = getSmoothStepPath({
+      sourceX,
+      sourceY,
+      sourcePosition: Position.Right,
+      targetX,
+      targetY,
+      targetPosition: Position.Left,
+      centerY: data.loopRow * ROW_HEIGHT,
+    });
+    return <BaseEdge id={id} path={path} label={label} labelX={labelX} labelY={labelY} />;
+  }
   const via = (data?.via ?? []).map(toPixels);
   const starts = [{ x: sourceX, y: sourceY }, ...via.map(({ x, y }) => ({ x: x + NODE_WIDTH, y }))];
   const ends = [...via, { x: targetX, y: targetY }];
@@ -99,21 +111,21 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
     data: { label: skill },
   }));
   // React Flow fits only nodes to the view, so invisible ones keep the routed edges from being cut off.
-  const placeholders: Node[] = graph.edges.flatMap(({ from, to, via }) =>
-    via.map((position) => ({
+  const placeholders: Node[] = graph.edges.flatMap(({ from, to, via, loopRow }) =>
+    [...via, ...(loopRow === undefined ? [] : [{ column: 0, row: loopRow }])].map((position) => ({
       id: `${from}->${to}@${position.column}`,
       position: toPixels(position),
       style: { visibility: "hidden" },
       data: { label: "" },
     })),
   );
-  const edges: RoutedEdgeType[] = graph.edges.map(({ from, to, label, via }) => ({
+  const edges: RoutedEdgeType[] = graph.edges.map(({ from, to, label, via, loopRow }) => ({
     id: `${from}->${to}`,
     source: from,
     target: to,
     label,
     type: "routed",
-    data: { via },
+    data: { via, loopRow },
   }));
 
   return (

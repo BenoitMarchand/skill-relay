@@ -3,6 +3,10 @@
 #
 # Titles and `when` texts are shown to the user: add each one to l10n/bundle.l10n.json.
 
+# Skills count as installed under their plain name or as `<namespace>:<name>`, the way a plugin's Skills are named.
+namespace: mattpocock-skills
+installUrl: https://github.com/mattpocock/skills#installation-30-second-setup
+
 # Skills by name, as installed in the Agent. This file never contains copies of them.
 skills:
   - code-review
@@ -16,6 +20,7 @@ skills:
 
 # A Workflow starts at its first Step. `next` is the id of the following Step, or a list of paths when the user has to
 # choose (a branch). A Step without `next` ends the Workflow.
+# Paths may only lead back to an earlier Step when the user turns on the "Allow Loops" setting.
 workflows:
   - id: new-feature
     title: New feature

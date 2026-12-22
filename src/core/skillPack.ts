@@ -1,5 +1,6 @@
 import { parseDocument } from "yaml";
 import type { Translate } from "./translate";
+import { walkSteps } from "./walkSteps";
 
 /** A way out of a Step. A Step with several is a branch, where the user chooses the path. */
 export interface NextStep {
@@ -14,7 +15,7 @@ export interface Step {
   next: NextStep[];
 }
 
-/** The first Step is where the Workflow starts. Every Step can be reached from it, and Steps never loop. */
+/** The first Step is where the Workflow starts. Every Step can be reached from it. */
 export interface Workflow {
   id: string;
   title: string;
@@ -35,6 +36,10 @@ export interface QuestionRoundPattern {
 }
 
 export interface SkillPack {
+  /** What the Agent puts before the Skills' names when they come from a plugin, as in `namespace:skill`. */
+  namespace?: string;
+  /** The web page that explains how to install the Skills. */
+  installUrl?: string;
   /** Names of Skills installed in the Agent. */
   skills: string[];
   workflows: Workflow[];
@@ -56,7 +61,7 @@ interface StepReference {
 const ANY_TEXT = /(?:)/;
 
 /** Reads a Skill Pack's YAML manifest. An invalid one yields every error found, ready to show to the user. */
-export function loadSkillPack(manifest: string, translate: Translate): LoadedSkillPack {
+export function loadSkillPack(manifest: string, translate: Translate, allowLoops: boolean): LoadedSkillPack {
   let root: unknown;
   try {
     const document = parseDocument(manifest);
@@ -67,7 +72,7 @@ export function loadSkillPack(manifest: string, translate: Translate): LoadedSki
   }
   if (!isMapping(root)) return { ok: false, errors: [translate("The manifest must be a mapping")] };
 
-  const reader = new ManifestReader(translate);
+  const reader = new ManifestReader(translate, allowLoops);
   const pack = reader.skillPack(root);
   return reader.errors.length > 0 ? { ok: false, errors: reader.errors } : { ok: true, pack };
 }
@@ -79,17 +84,30 @@ export function loadSkillPack(manifest: string, translate: Translate): LoadedSki
 class ManifestReader {
   readonly errors: string[] = [];
 
-  constructor(private readonly translate: Translate) {}
+  constructor(
+    private readonly translate: Translate,
+    private readonly allowLoops: boolean,
+  ) {}
 
   skillPack(root: Mapping): SkillPack {
-    this.checkKeys(root, "manifest", ["skills", "workflows", "setupChecks", "questionRound"]);
+    this.checkKeys(root, "manifest", ["namespace", "installUrl", "skills", "workflows", "setupChecks", "questionRound"]);
     const skills = this.list(root.skills, "skills").map((skill, i) => this.text(skill, `skills[${i}]`));
     return {
+      namespace: root.namespace === undefined ? undefined : this.text(root.namespace, "namespace"),
+      installUrl: this.installUrl(root.installUrl),
       skills,
       workflows: this.workflows(root.workflows, skills),
       setupChecks: this.setupChecks(root.setupChecks),
       questionRound: this.questionRound(root.questionRound),
     };
+  }
+
+  /** Opened in the browser, so only a web page will do. */
+  private installUrl(value: unknown): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value === "string" && URL.canParse(value) && new URL(value).protocol === "https:") return value;
+    this.error('"{0}" must be an https address', "installUrl");
+    return undefined;
   }
 
   private workflows(value: unknown, skills: string[]): Workflow[] {
@@ -152,27 +170,16 @@ class ManifestReader {
     });
   }
 
-  /** Every Step must be reachable from the first one, without loops. */
+  /** Every Step must be reachable from the first one, and loops must be allowed. */
   private checkShape(steps: Step[], path: string): void {
-    const byId = new Map(steps.map((step) => [step.id, step]));
-    const visited = new Set<string>();
-    const trail: string[] = [];
-    const visit = (id: string): void => {
-      if (trail.includes(id)) {
-        const loop = [...trail.slice(trail.indexOf(id)), id];
-        this.error('"{0}": the Steps must not loop: {1}', path, loop.join(" → "));
-        return;
+    const { reached, loops } = walkSteps(steps);
+    if (!this.allowLoops) {
+      for (const loop of loops) {
+        this.error('"{0}": the Steps loop: {1}. The "Allow Loops" setting permits this.', path, loop.join(" → "));
       }
-      if (visited.has(id)) return;
-      visited.add(id);
-      trail.push(id);
-      for (const next of byId.get(id)!.next) visit(next.step);
-      trail.pop();
-    };
-    visit(steps[0].id);
-
+    }
     steps.forEach(({ id }, i) => {
-      if (!visited.has(id)) this.error('"{0}": no path leads to the Step "{1}"', `${path}[${i}]`, id);
+      if (!reached.has(id)) this.error('"{0}": no path leads to the Step "{1}"', `${path}[${i}]`, id);
     });
   }
 

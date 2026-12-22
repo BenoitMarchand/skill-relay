@@ -3,7 +3,10 @@ import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { createCore, type AgentAdapter, type CoreDeps, type ToView } from "./index";
 
-const fakeAdapter = (): AgentAdapter => ({ name: "Fake Agent" });
+const fakeAdapter = (installed: string[] = []): AgentAdapter => ({
+  name: "Fake Agent",
+  listSkills: async () => installed,
+});
 /** Fills in `{0}`-style placeholders, like VS Code's l10n does, without translating. */
 const untranslated: CoreDeps["translate"] = (message, ...args) =>
   message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
@@ -35,11 +38,11 @@ questionRound:
 `;
 
 function openView(manifest: string, translate: CoreDeps["translate"] = untranslated) {
-  const core = createCore({ adapter: fakeAdapter(), translate, defaultSkillPack: manifest });
+  const core = createCore({ adapter: fakeAdapter(), translate, defaultSkillPack: manifest, allowLoops: false });
   const posted: ToView[] = [];
   const view = core.attachView({ post: (message) => posted.push(message) });
   view.receive({ type: "ready" });
-  return { view, posted, state: () => posted[posted.length - 1].state };
+  return { core, view, posted, state: () => posted[posted.length - 1].state };
 }
 
 describe("Workflow graph", () => {
@@ -205,11 +208,14 @@ describe("Invalid Skill Pack manifest", () => {
     ["two branch paths to the same Step", "step: build", "step: prototype", [
       '"workflows[0].steps[0].next[1].step": "prototype" is already used',
     ]],
-    ["a Step that leads back to an earlier one", "skill: tdd }", "skill: tdd, next: grill }", ['"workflows[0].steps": the Steps must not loop: grill → prototype → build → grill']],
+    ["a Step that leads back to an earlier one", "skill: tdd }", "skill: tdd, next: grill }", [
+      '"workflows[0].steps": the Steps loop: grill → prototype → build → grill. The "Allow Loops" setting permits this.',
+    ]],
     ["a Step nothing leads to", "skill: review }", "skill: review }\n      - { id: lost, skill: tdd }", ['"workflows[1].steps[1]": no path leads to the Step "lost"']],
     ["a Setup Check that checks nothing", ", fileExists: docs/tracker.md", "", ['"setupChecks[0]" must have either "fileExists" or "heading" with "inAnyOf"']],
     ["a Setup Check that checks two things", "fileExists: docs/tracker.md", "fileExists: x, heading: y, inAnyOf: [z]", ['"setupChecks[0]" must have either "fileExists" or "heading" with "inAnyOf"']],
     ["a misspelt key", "skill: review }", "skill: review, nxt: x }", ['"workflows[1].steps[0]": unknown key "nxt"']],
+    ["an install page that isn't a web address", "skills:", "installUrl: 'file:///x'\nskills:", ['"installUrl" must be an https address']],
     ["an unknown section", "skills:", "name: x\nskills:", ['"manifest": unknown key "name"']],
     ["a heading Setup Check without files", "fileExists: docs/tracker.md", "heading: '## Setup'", ['"setupChecks[0].inAnyOf" must be a non-empty list']],
     ["a question pattern without its named groups", "'^Q(?<number>\\d+): (?<title>.+)$'", "'^Q'", [
@@ -233,6 +239,76 @@ describe("Invalid Skill Pack manifest", () => {
   });
 });
 
+describe("Loops", () => {
+  const looping = packWithTwoWorkflows.replace("skill: tdd }", "skill: tdd, next: [{ step: grill, when: Again }] }");
+
+  test("once allowed, a path back runs along a free row below every Step", () => {
+    const { core, state } = openView(looping);
+    expect(state().kind).toBe("error");
+
+    core.setAllowLoops(true);
+
+    expect(state()).toMatchObject({
+      kind: "workflows",
+      graph: {
+        nodes: [{ id: "grill", column: 0 }, { id: "prototype", column: 1 }, { id: "build", column: 2 }],
+        edges: [{}, {}, {}, { from: "build", to: "grill", label: "Again", via: [], loopRow: 1.5 }],
+      },
+    });
+  });
+
+  test("a Step may lead back to itself", () => {
+    const { core, state } = openView(packWithTwoWorkflows.replace("skill: tdd }", "skill: tdd, next: build }"));
+    core.setAllowLoops(true);
+    expect(state()).toMatchObject({ graph: { edges: [{}, {}, {}, { from: "build", to: "build", loopRow: 1.5 }] } });
+  });
+
+  test("changing the setting keeps the chosen Workflow, and no longer reaches a closed view", () => {
+    const { core, view, posted, state } = openView(packWithTwoWorkflows);
+    view.receive({ type: "selectWorkflow", workflowId: "review" });
+
+    core.setAllowLoops(true);
+    expect(posted).toHaveLength(3);
+    expect(state()).toMatchObject({ graph: { workflowId: "review" } });
+
+    view.detach();
+    core.setAllowLoops(false);
+    expect(posted).toHaveLength(3);
+  });
+});
+
+describe("Missing Skills", () => {
+  const pack = `namespace: pack\ninstallUrl: https://example.com/install\n${packWithTwoWorkflows}`;
+  const missing = (installed: string[], manifest = pack) =>
+    createCore({
+      adapter: fakeAdapter(installed),
+      translate: untranslated,
+      defaultSkillPack: manifest,
+      allowLoops: false,
+    }).findMissingSkills();
+
+  test("nothing is reported when every Skill is installed, with or without the pack's namespace", async () => {
+    expect(await missing(["pack:grill", "pack:prototype", "tdd", "review"])).toBeUndefined();
+  });
+
+  test("Skills that aren't installed are reported with where to get them", async () => {
+    expect(await missing(["pack:grill", "tdd"])).toEqual({
+      message: "The Default Skill Pack needs Skills that are not installed in Fake Agent: prototype, review",
+      installUrl: "https://example.com/install",
+    });
+  });
+
+  test("a Skill of the same name from another namespace doesn't count", async () => {
+    expect(await missing(["pack:grill", "pack:prototype", "pack:tdd", "other:review"])).toMatchObject({
+      message: expect.stringMatching(/: review$/),
+    });
+  });
+
+  test("nothing is reported for a pack that can't be loaded", async () => {
+    expect(await missing([], "")).toBeUndefined();
+  });
+});
+
 describe("Default Skill Pack", () => {
   const manifest = readFileSync("skill-packs/default.yaml", "utf8");
 
@@ -241,6 +317,17 @@ describe("Default Skill Pack", () => {
       kind: "workflows",
       workflows: [{ title: "New feature" }, { title: "Bug fix" }, { title: "Refactor" }, { title: "PR review" }],
     });
+  });
+
+  test("looks for its Skills in the mattpocock-skills plugin", async () => {
+    const skills: string[] = parse(manifest).skills;
+    const core = createCore({
+      adapter: fakeAdapter(skills.map((skill) => `mattpocock-skills:${skill}`)),
+      translate: untranslated,
+      defaultSkillPack: manifest,
+      allowLoops: false,
+    });
+    expect(await core.findMissingSkills()).toBeUndefined();
   });
 
   test("New feature branches after the grilling: prototype first, or straight to tdd", () => {

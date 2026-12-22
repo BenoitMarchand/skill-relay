@@ -12,6 +12,8 @@ export type { GraphEdge, GraphNode, GridPosition, WorkflowGraph } from "./workfl
 
 export interface AgentAdapter {
   readonly name: string;
+  /** Names of the installed Skills, written `namespace:skill` for those that come from a plugin. */
+  listSkills(): Promise<string[]>;
 }
 
 export interface WorkflowSummary {
@@ -43,32 +45,73 @@ export interface CoreDeps {
   translate: Translate;
   /** The Default Skill Pack's YAML manifest. */
   defaultSkillPack: string;
+  /** Whether the Steps of a Workflow may lead back to earlier ones. */
+  allowLoops: boolean;
 }
 
-export function createCore({ translate, defaultSkillPack }: CoreDeps) {
-  const loaded = loadSkillPack(defaultSkillPack, translate);
-  const workflows = loaded.ok ? loaded.pack.workflows : [];
+export interface MissingSkills {
+  message: string;
+  /** The web page that explains how to install them. */
+  installUrl?: string;
+}
+
+export function createCore({ adapter, translate, defaultSkillPack, allowLoops }: CoreDeps) {
+  let loaded = loadSkillPack(defaultSkillPack, translate, allowLoops);
+  const refreshers = new Set<() => void>();
 
   return {
     attachView(view: ViewPort) {
-      let viewed = workflows[0];
+      let viewedId: string | undefined;
 
-      const state = (): ViewState =>
-        loaded.ok
-          ? {
-              kind: "workflows",
-              workflows: workflows.map(({ id, title }) => ({ id, title: translate(title) })),
-              graph: layOutWorkflow(viewed, translate),
-            }
-          : { kind: "error", title: translate("The Default Skill Pack can't be loaded"), details: loaded.errors };
+      const state = (): ViewState => {
+        if (!loaded.ok) {
+          return { kind: "error", title: translate("The Default Skill Pack can't be loaded"), details: loaded.errors };
+        }
+        const { workflows } = loaded.pack;
+        return {
+          kind: "workflows",
+          workflows: workflows.map(({ id, title }) => ({ id, title: translate(title) })),
+          graph: layOutWorkflow(workflows.find(({ id }) => id === viewedId) ?? workflows[0], translate),
+        };
+      };
+      const refresh = () => view.post({ type: "state", state: state() });
+      refreshers.add(refresh);
 
       return {
         receive(message: FromView): void {
-          if (message.type === "selectWorkflow") {
-            viewed = workflows.find(({ id }) => id === message.workflowId) ?? viewed;
+          if (message.type === "selectWorkflow" && loaded.ok) {
+            const exists = loaded.pack.workflows.some(({ id }) => id === message.workflowId);
+            if (exists) viewedId = message.workflowId;
           }
-          view.post({ type: "state", state: state() });
+          refresh();
         },
+        /** Call once the view is closed. */
+        detach(): void {
+          refreshers.delete(refresh);
+        },
+      };
+    },
+
+    /** Reloads the Skill Pack and updates every view. */
+    setAllowLoops(allow: boolean): void {
+      loaded = loadSkillPack(defaultSkillPack, translate, allow);
+      for (const refresh of refreshers) refresh();
+    },
+
+    /** Compares the Skill Pack with what is installed in the Agent. Undefined when nothing is missing. */
+    async findMissingSkills(): Promise<MissingSkills | undefined> {
+      if (!loaded.ok) return undefined;
+      const { skills, namespace, installUrl } = loaded.pack;
+      const installed = new Set(await adapter.listSkills());
+      const missing = skills.filter((skill) => !installed.has(skill) && !installed.has(`${namespace}:${skill}`));
+      if (missing.length === 0) return undefined;
+      return {
+        message: translate(
+          "The Default Skill Pack needs Skills that are not installed in {0}: {1}",
+          adapter.name,
+          missing.join(", "),
+        ),
+        installUrl,
       };
     },
   };
