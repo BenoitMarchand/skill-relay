@@ -5,9 +5,10 @@
  */
 
 import { loadSkillPack } from "./skillPack";
+import type { Translate } from "./translate";
 import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
 
-export type { GraphEdge, GraphNode, WorkflowGraph } from "./workflowGraph";
+export type { GraphEdge, GraphNode, GridPosition, WorkflowGraph } from "./workflowGraph";
 
 export interface AgentAdapter {
   readonly name: string;
@@ -39,8 +40,7 @@ export interface ViewPort {
 
 export interface CoreDeps {
   adapter: AgentAdapter;
-  /** Translates a user-facing English string, filling `{0}`-style placeholders; the shell plugs in VS Code's l10n. */
-  translate: (message: string, ...args: (string | number)[]) => string;
+  translate: Translate;
   /** The Default Skill Pack's YAML manifest. */
   defaultSkillPack: string;
 }

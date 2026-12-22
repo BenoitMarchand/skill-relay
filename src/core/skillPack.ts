@@ -1,4 +1,5 @@
 import { parseDocument } from "yaml";
+import type { Translate } from "./translate";
 
 /** A way out of a Step. A Step with several is a branch, where the user chooses the path. */
 export interface NextStep {
@@ -43,8 +44,16 @@ export interface SkillPack {
 
 export type LoadedSkillPack = { ok: true; pack: SkillPack } | { ok: false; errors: string[] };
 
-type Translate = (message: string, ...args: (string | number)[]) => string;
 type Mapping = Record<string, unknown>;
+
+/** A mention of a Step's id, and where it is in the manifest. */
+interface StepReference {
+  id: string;
+  path: string;
+}
+
+/** Stands in for a pattern that couldn't be read. */
+const ANY_TEXT = /(?:)/;
 
 /** Reads a Skill Pack's YAML manifest. An invalid one yields every error found, ready to show to the user. */
 export function loadSkillPack(manifest: string, translate: Translate): LoadedSkillPack {
@@ -73,6 +82,7 @@ class ManifestReader {
   constructor(private readonly translate: Translate) {}
 
   skillPack(root: Mapping): SkillPack {
+    this.checkKeys(root, "manifest", ["skills", "workflows", "setupChecks", "questionRound"]);
     const skills = this.list(root.skills, "skills").map((skill, i) => this.text(skill, `skills[${i}]`));
     return {
       skills,
@@ -86,7 +96,7 @@ class ManifestReader {
     const ids = new Set<string>();
     return this.list(value, "workflows").map((item, i) => {
       const path = `workflows[${i}]`;
-      const workflow = this.mapping(item, path);
+      const workflow = this.mapping(item, path, ["id", "title", "steps"]);
       return {
         id: this.uniqueText(workflow.id, `${path}.id`, ids),
         title: this.text(workflow.title, `${path}.title`),
@@ -98,11 +108,11 @@ class ManifestReader {
   private steps(value: unknown, path: string, skills: string[]): Step[] {
     const errorsBefore = this.errors.length;
     const ids = new Set<string>();
-    const targets: { id: string; path: string }[] = [];
+    const targets: StepReference[] = [];
 
     const steps = this.list(value, path).map((item, i): Step => {
       const stepPath = `${path}[${i}]`;
-      const step = this.mapping(item, stepPath);
+      const step = this.mapping(item, stepPath, ["id", "skill", "next"]);
       const id = this.uniqueText(step.id, `${stepPath}.id`, ids);
       const skill = this.text(step.skill, `${stepPath}.skill`);
       if (skill && !skills.includes(skill)) {
@@ -121,7 +131,7 @@ class ManifestReader {
     return steps;
   }
 
-  private next(value: unknown, path: string, targets: { id: string; path: string }[]): NextStep[] {
+  private next(value: unknown, path: string, targets: StepReference[]): NextStep[] {
     if (value === undefined) return [];
     if (typeof value === "string" && value) {
       targets.push({ id: value, path });
@@ -134,7 +144,7 @@ class ManifestReader {
     const seen = new Set<string>();
     return value.map((item, i) => {
       const itemPath = `${path}[${i}]`;
-      const next = this.mapping(item, itemPath);
+      const next = this.mapping(item, itemPath, ["step", "when"]);
       const step = this.uniqueText(next.step, `${itemPath}.step`, seen);
       targets.push({ id: step, path: `${itemPath}.step` });
       const isBranch = value.length > 1;
@@ -174,24 +184,21 @@ class ManifestReader {
     const ids = new Set<string>();
     return value.map((item, i): SetupCheck => {
       const path = `setupChecks[${i}]`;
-      const check = this.mapping(item, path);
+      const check = this.mapping(item, path, ["id", "title", "fileExists", "heading", "inAnyOf"]);
       const id = this.uniqueText(check.id, `${path}.id`, ids);
       const title = this.text(check.title, `${path}.title`);
-      if ((check.fileExists === undefined) === (check.heading === undefined)) {
+      const checksFile = check.fileExists !== undefined;
+      const checksHeading = check.heading !== undefined;
+      if (checksFile === checksHeading) {
         this.error('"{0}" must have either "fileExists" or "heading" with "inAnyOf"', path);
+        return { id, title, fileExists: "" };
       }
-      if (check.heading === undefined) {
-        // Already reported above when missing.
-        const fileExists = check.fileExists === undefined ? "" : this.text(check.fileExists, `${path}.fileExists`);
-        return { id, title, fileExists };
-      }
-      if (check.fileExists !== undefined) return { id, title, fileExists: "" };
-      const files = this.list(check.inAnyOf, `${path}.inAnyOf`);
+      if (checksFile) return { id, title, fileExists: this.text(check.fileExists, `${path}.fileExists`) };
       return {
         id,
         title,
         heading: this.text(check.heading, `${path}.heading`),
-        inAnyOf: files.map((file, j) => this.text(file, `${path}.inAnyOf[${j}]`)),
+        inAnyOf: this.list(check.inAnyOf, `${path}.inAnyOf`).map((file, j) => this.text(file, `${path}.inAnyOf[${j}]`)),
       };
     });
   }
@@ -199,8 +206,9 @@ class ManifestReader {
   private questionRound(value: unknown): QuestionRoundPattern {
     if (!isMapping(value)) {
       this.error('"{0}" must be a mapping', "questionRound");
-      return { question: /(?:)/, recommendation: /(?:)/ };
+      return { question: ANY_TEXT, recommendation: ANY_TEXT };
     }
+    this.checkKeys(value, "questionRound", ["question", "recommendation"]);
     return {
       question: this.pattern(value.question, "questionRound.question", ["number", "title"]),
       recommendation: this.pattern(value.recommendation, "questionRound.recommendation"),
@@ -209,13 +217,13 @@ class ManifestReader {
 
   private pattern(value: unknown, path: string, groups: string[] = []): RegExp {
     const source = this.text(value, path);
-    if (!source) return /(?:)/;
+    if (!source) return ANY_TEXT;
     let pattern: RegExp;
     try {
       pattern = new RegExp(source, "mu");
     } catch (error) {
       this.error('"{0}" is not a valid regular expression: {1}', path, messageOf(error));
-      return /(?:)/;
+      return ANY_TEXT;
     }
     // With an empty alternative the pattern matches anything, and a match lists every named group.
     const found = new RegExp(`${source}|`, "mu").exec("")?.groups ?? {};
@@ -225,10 +233,20 @@ class ManifestReader {
     return pattern;
   }
 
-  private mapping(value: unknown, path: string): Mapping {
-    if (isMapping(value)) return value;
-    this.error('"{0}" must be a mapping', path);
-    return {};
+  private mapping(value: unknown, path: string, keys: string[]): Mapping {
+    if (!isMapping(value)) {
+      this.error('"{0}" must be a mapping', path);
+      return {};
+    }
+    this.checkKeys(value, path, keys);
+    return value;
+  }
+
+  /** Catches misspelt keys, which would otherwise be ignored silently. */
+  private checkKeys(mapping: Mapping, path: string, known: string[]): void {
+    for (const key of Object.keys(mapping)) {
+      if (!known.includes(key)) this.error('"{0}": unknown key "{1}"', path, key);
+    }
   }
 
   private list(value: unknown, path: string): unknown[] {

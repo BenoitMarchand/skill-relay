@@ -1,18 +1,24 @@
 import type { Workflow } from "./skillPack";
+import type { Translate } from "./translate";
 
-export interface GraphNode {
+/** Columns count from 0 on the left; rows are centred on 0 and may be fractional. */
+export interface GridPosition {
+  column: number;
+  row: number;
+}
+
+export interface GraphNode extends GridPosition {
   /** The Step's id. */
   id: string;
   skill: string;
-  /** Grid position. Columns count from 0 on the left; rows are centred on 0 and may be fractional. */
-  column: number;
-  row: number;
 }
 
 export interface GraphEdge {
   from: string;
   to: string;
   label?: string;
+  /** Free positions to pass through, one per column the edge skips, so that it never runs behind a Step. */
+  via: GridPosition[];
 }
 
 export interface WorkflowGraph {
@@ -23,9 +29,9 @@ export interface WorkflowGraph {
 }
 
 /** Lays out a Workflow left to right. Its Steps must not loop, which Skill Pack loading guarantees. */
-export function layOutWorkflow(workflow: Workflow, translate: (message: string) => string): WorkflowGraph {
+export function layOutWorkflow(workflow: Workflow, translate: Translate): WorkflowGraph {
   const { steps } = workflow;
-  const edges: GraphEdge[] = steps.flatMap((step) =>
+  const edges: Omit<GraphEdge, "via">[] = steps.flatMap((step) =>
     step.next.map(({ step: to, when }) => ({ from: step.id, to, ...(when && { label: translate(when) }) })),
   );
 
@@ -40,21 +46,25 @@ export function layOutWorkflow(workflow: Workflow, translate: (message: string) 
     return column;
   };
 
-  // An edge that skips columns also takes a slot in each of them, so that no Step sits on top of it.
-  const slots: (string | null)[][] = [];
-  const addSlot = (column: number, stepId: string | null) => (slots[column] ??= []).push(stepId);
-  for (const step of steps) addSlot(columnOf(step.id), step.id);
-  for (const edge of edges) {
-    for (let column = columnOf(edge.from) + 1; column < columnOf(edge.to); column++) addSlot(column, null);
-  }
+  // A column has one slot for each Step in it and for each edge passing through it.
+  const slots: unknown[][] = [];
+  const addSlot = (column: number, occupant: unknown) => (slots[column] ??= []).push(occupant);
+  const skippedBy = (edge: { from: string; to: string }): number[] => {
+    const first = columnOf(edge.from) + 1;
+    return Array.from({ length: columnOf(edge.to) - first }, (_, i) => first + i);
+  };
+  for (const step of steps) addSlot(columnOf(step.id), step);
+  for (const edge of edges) for (const column of skippedBy(edge)) addSlot(column, edge);
+
+  const positionIn = (column: number, occupant: unknown): GridPosition => ({
+    column,
+    row: slots[column].indexOf(occupant) - (slots[column].length - 1) / 2,
+  });
 
   return {
     workflowId: workflow.id,
     title: translate(workflow.title),
-    nodes: steps.map(({ id, skill }) => {
-      const column = columnOf(id);
-      return { id, skill, column, row: slots[column].indexOf(id) - (slots[column].length - 1) / 2 };
-    }),
-    edges,
+    nodes: steps.map((step) => ({ id: step.id, skill: step.skill, ...positionIn(columnOf(step.id), step) })),
+    edges: edges.map((edge) => ({ ...edge, via: skippedBy(edge).map((column) => positionIn(column, edge)) })),
   };
 }

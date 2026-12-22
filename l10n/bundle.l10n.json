@@ -17,6 +17,7 @@
   "\"{0}\" must be a non-empty list": "\"{0}\" must be a non-empty list",
   "\"{0}\" must be non-empty text": "\"{0}\" must be non-empty text",
   "\"{0}\": \"{1}\" is already used": "\"{0}\": \"{1}\" is already used",
+  "\"{0}\": unknown key \"{1}\"": "\"{0}\": unknown key \"{1}\"",
   "New feature": "New feature",
   "Bug fix": "Bug fix",
   "Refactor": "Refactor",

@@ -1,9 +1,9 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Position, ReactFlow, type Edge, type Node } from "@xyflow/react";
+import { BaseEdge, getBezierPath, Position, ReactFlow, type Edge, type EdgeProps, type Node } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
-import type { FromView, ToView, ViewState, WorkflowGraph } from "../core";
+import type { FromView, GridPosition, ToView, ViewState, WorkflowGraph } from "../core";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromView): void };
 const vscode = acquireVsCodeApi();
@@ -11,6 +11,10 @@ const vscode = acquireVsCodeApi();
 /** Pixels between grid positions; the column width leaves room for edge labels. */
 const COLUMN_WIDTH = 300;
 const ROW_HEIGHT = 120;
+/** React Flow's default node width. */
+const NODE_WIDTH = 150;
+
+const toPixels = ({ column, row }: GridPosition) => ({ x: column * COLUMN_WIDTH, y: row * ROW_HEIGHT });
 
 function App() {
   const [state, setState] = useState<ViewState>();
@@ -61,26 +65,63 @@ function App() {
   );
 }
 
+type RoutedEdgeType = Edge<{ via: GridPosition[] }, "routed">;
+
+/** Runs straight through each `via` position, as if a node were there, and curves in between. */
+function RoutedEdge({ id, sourceX, sourceY, targetX, targetY, label, data }: EdgeProps<RoutedEdgeType>) {
+  const via = (data?.via ?? []).map(toPixels);
+  const starts = [{ x: sourceX, y: sourceY }, ...via.map(({ x, y }) => ({ x: x + NODE_WIDTH, y }))];
+  const ends = [...via, { x: targetX, y: targetY }];
+  const curves = starts.map((start, i) =>
+    getBezierPath({
+      sourceX: start.x,
+      sourceY: start.y,
+      sourcePosition: Position.Right,
+      targetX: ends[i].x,
+      targetY: ends[i].y,
+      targetPosition: Position.Left,
+    }),
+  );
+  // Each curve starts with a move; turning the later ones into lines joins them into one path.
+  const path = curves.map(([curve], i) => (i === 0 ? curve : curve.replace(/^M/, "L"))).join(" ");
+  const [, labelX, labelY] = curves[0];
+  return <BaseEdge id={id} path={path} label={label} labelX={labelX} labelY={labelY} />;
+}
+
+const edgeTypes = { routed: RoutedEdge };
+
 function Graph({ graph }: { graph: WorkflowGraph }) {
   const nodes: Node[] = graph.nodes.map(({ id, skill, column, row }) => ({
     id,
-    position: { x: column * COLUMN_WIDTH, y: row * ROW_HEIGHT },
+    position: toPixels({ column, row }),
     sourcePosition: Position.Right,
     targetPosition: Position.Left,
     data: { label: skill },
   }));
-  const edges: Edge[] = graph.edges.map(({ from, to, label }) => ({
+  // React Flow fits only nodes to the view, so invisible ones keep the routed edges from being cut off.
+  const placeholders: Node[] = graph.edges.flatMap(({ from, to, via }) =>
+    via.map((position) => ({
+      id: `${from}->${to}@${position.column}`,
+      position: toPixels(position),
+      style: { visibility: "hidden" },
+      data: { label: "" },
+    })),
+  );
+  const edges: RoutedEdgeType[] = graph.edges.map(({ from, to, label, via }) => ({
     id: `${from}->${to}`,
     source: from,
     target: to,
     label,
+    type: "routed",
+    data: { via },
   }));
 
   return (
     // Read-only graph: focusable nodes would announce React Flow's untranslated editing instructions.
     <ReactFlow
-      nodes={nodes}
+      nodes={[...nodes, ...placeholders]}
       edges={edges}
+      edgeTypes={edgeTypes}
       nodeOrigin={[0, 0.5]}
       nodesDraggable={false}
       nodesConnectable={false}

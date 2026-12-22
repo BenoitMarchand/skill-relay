@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
 import { createCore, type AgentAdapter, type CoreDeps, type ToView } from "./index";
 
 const fakeAdapter = (): AgentAdapter => ({ name: "Fake Agent" });
@@ -57,21 +58,51 @@ describe("Workflow graph", () => {
           graph: {
             workflowId: "feature",
             title: "New feature",
-            // The prototype sits off the straight line, so the direct grill -> build edge doesn't cross it.
             nodes: [
               { id: "grill", skill: "grill", column: 0, row: 0 },
               { id: "prototype", skill: "prototype", column: 1, row: -0.5 },
               { id: "build", skill: "tdd", column: 2, row: 0 },
             ],
             edges: [
-              { from: "grill", to: "prototype", label: "Needs a prototype" },
-              { from: "grill", to: "build", label: "Design is clear" },
-              { from: "prototype", to: "build" },
+              { from: "grill", to: "prototype", label: "Needs a prototype", via: [] },
+              // Passes below the prototype instead of behind it.
+              { from: "grill", to: "build", label: "Design is clear", via: [{ column: 1, row: 0.5 }] },
+              { from: "prototype", to: "build", via: [] },
             ],
           },
         },
       },
     ]);
+  });
+
+  test("a path that skips Steps never runs behind one of them", () => {
+    const { state } = openView(`
+skills: [s]
+workflows:
+  - id: w
+    title: Three paths
+    steps:
+      - id: a
+        skill: s
+        next: [{ step: b, when: x }, { step: c, when: y }, { step: d, when: z }]
+      - { id: b, skill: s, next: d }
+      - { id: c, skill: s, next: d }
+      - { id: d, skill: s }
+setupChecks: []
+questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
+`);
+
+    expect(state()).toMatchObject({
+      graph: {
+        nodes: [
+          { id: "a", column: 0, row: 0 },
+          { id: "b", column: 1, row: -1 },
+          { id: "c", column: 1, row: 0 },
+          { id: "d", column: 2, row: 0 },
+        ],
+        edges: [{ via: [] }, { via: [] }, { to: "d", via: [{ column: 1, row: 1 }] }, {}, {}],
+      },
+    });
   });
 
   test("choosing a Workflow shows its graph", () => {
@@ -149,7 +180,7 @@ describe("Invalid Skill Pack manifest", () => {
   });
 
   test("every missing section is reported at once", () => {
-    expect(errorsFor("name: x")).toEqual([
+    expect(errorsFor("{}")).toEqual([
       '"skills" must be a non-empty list',
       '"workflows" must be a non-empty list',
       '"setupChecks" must be a list',
@@ -176,8 +207,10 @@ describe("Invalid Skill Pack manifest", () => {
     ]],
     ["a Step that leads back to an earlier one", "skill: tdd }", "skill: tdd, next: grill }", ['"workflows[0].steps": the Steps must not loop: grill → prototype → build → grill']],
     ["a Step nothing leads to", "skill: review }", "skill: review }\n      - { id: lost, skill: tdd }", ['"workflows[1].steps[1]": no path leads to the Step "lost"']],
-    ["a Setup Check that checks nothing", "fileExists: docs/tracker.md", "file: x", ['"setupChecks[0]" must have either "fileExists" or "heading" with "inAnyOf"']],
+    ["a Setup Check that checks nothing", ", fileExists: docs/tracker.md", "", ['"setupChecks[0]" must have either "fileExists" or "heading" with "inAnyOf"']],
     ["a Setup Check that checks two things", "fileExists: docs/tracker.md", "fileExists: x, heading: y, inAnyOf: [z]", ['"setupChecks[0]" must have either "fileExists" or "heading" with "inAnyOf"']],
+    ["a misspelt key", "skill: review }", "skill: review, nxt: x }", ['"workflows[1].steps[0]": unknown key "nxt"']],
+    ["an unknown section", "skills:", "name: x\nskills:", ['"manifest": unknown key "name"']],
     ["a heading Setup Check without files", "fileExists: docs/tracker.md", "heading: '## Setup'", ['"setupChecks[0].inAnyOf" must be a non-empty list']],
     ["a question pattern without its named groups", "'^Q(?<number>\\d+): (?<title>.+)$'", "'^Q'", [
       '"questionRound.question" must have a named group "number"',
@@ -234,6 +267,9 @@ describe("Default Skill Pack", () => {
     const shown = state();
     if (shown.kind !== "workflows") throw new Error("The Default Skill Pack is invalid");
     for (const { id } of shown.workflows) view.receive({ type: "selectWorkflow", workflowId: id });
+    for (const { title } of parse(manifest).setupChecks) {
+      if (!(title in l10nBundle)) missing.add(title);
+    }
     expect([...missing]).toEqual([]);
   });
 });
