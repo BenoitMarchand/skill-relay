@@ -4,11 +4,19 @@
  * and the state to display goes out to views.
  */
 
-import { loadSkillPack } from "./skillPack";
+import { listRuns, type RunSummary } from "./runList";
+import { RunStore, type RepoFiles } from "./runStore";
+import { showProgress, type RunProgress } from "./runProgress";
+import { loadSkillPack, type Workflow } from "./skillPack";
+import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
+import { choosePath, finishStep, matchRun, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
 
-export type { GraphEdge, GraphNode, GridPosition, WorkflowGraph } from "./workflowGraph";
+export { RUNS_FOLDER, type RepoFiles } from "./runStore";
+export type { RunProgress } from "./runProgress";
+export type { RunSummary } from "./runList";
+export type { GraphEdge, GraphNode, GridPosition, StepAction, WorkflowGraph } from "./workflowGraph";
 
 export interface InstalledSkill {
   name: string;
@@ -33,11 +41,37 @@ export type ViewState =
       workflows: WorkflowSummary[];
       /** The Workflow being viewed. */
       graph: WorkflowGraph;
+      /** The Workflow Run being viewed, whose progress the graph shows. */
+      run?: RunProgress;
+      /** Present when a Run of this Workflow can be started. */
+      start?: StartForm;
+      /** What the user should know or do now. */
+      hint?: string;
     }
-  | { kind: "error"; title: string; details: string[] };
+  | {
+      kind: "error";
+      title: string;
+      details: string[];
+      /** The Workflows the user can go to instead, if any. */
+      workflows?: WorkflowSummary[];
+    };
+
+/** The texts of the form that starts a Workflow Run. */
+export interface StartForm {
+  ticketLabel: string;
+  submitLabel: string;
+  /** What is wrong with the Ticket that was submitted. */
+  error?: string;
+}
 
 /** Messages a view sends to the Core. */
-export type FromView = { type: "ready" } | { type: "selectWorkflow"; workflowId: string };
+export type FromView =
+  | { type: "ready" }
+  | { type: "selectWorkflow"; workflowId: string }
+  | { type: "selectRun"; runId: string }
+  | { type: "startRun"; workflowId: string; ticket: string }
+  | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
+  | { type: "choosePath"; runId: string; from: string; to: string };
 
 /** Messages the Core sends to a view. */
 export type ToView = { type: "state"; state: ViewState };
@@ -53,6 +87,10 @@ export interface CoreDeps {
   defaultSkillPack: string;
   /** Whether the Steps of a Workflow may lead back to earlier ones. */
   allowLoops: boolean;
+  /** Where Workflow Runs are kept. Undefined when no folder is open. */
+  repo?: RepoFiles;
+  /** Whether git should ignore the Workflow Runs. */
+  keepRunsOutOfGit: boolean;
 }
 
 /** Ready to show to the user. */
@@ -62,36 +100,116 @@ export interface MissingSkillsNotice {
   installUrl?: string;
 }
 
-export function createCore({ adapter, translate, defaultSkillPack, allowLoops }: CoreDeps) {
+export function createCore({ adapter, translate, defaultSkillPack, allowLoops, repo, keepRunsOutOfGit }: CoreDeps) {
   const load = (allow: boolean) => loadSkillPack(defaultSkillPack, translate, allow);
   let loaded = load(allowLoops);
   const refreshers = new Set<() => void>();
+  const store = repo && new RunStore(repo, translate, () => refreshAll(), keepRunsOutOfGit);
+
+  const refreshAll = () => {
+    for (const refresh of refreshers) refresh();
+  };
+  const match = (run: LoadedRun): MatchedRun =>
+    loaded.ok ? matchRun(run, loaded.pack.workflows, translate) : { ok: false, errors: loaded.errors };
+
+  /** Changes a Run, unless it doesn't fit its Workflow. */
+  const updateRun = async (id: string, change: (run: WorkflowRun, workflow: Workflow) => WorkflowRun) =>
+    store?.update(id, (run) => {
+      const matched = match({ ok: true, run });
+      return matched.ok ? change(run, matched.workflow) : run;
+    });
 
   return {
     attachView(view: ViewPort) {
-      let viewedId: string | undefined;
+      let viewed: { workflowId?: string; runId?: string } = {};
+      let ticketError: string | undefined;
 
       const state = (): ViewState => {
         if (!loaded.ok) {
           return { kind: "error", title: translate("The Default Skill Pack can't be loaded"), details: loaded.errors };
         }
         const { workflows } = loaded.pack;
+        const summaries = workflows.map(({ id, title }) => ({ id, title: translate(title) }));
+
+        const viewedRun = viewed.runId === undefined ? undefined : store?.runs.get(viewed.runId);
+        if (viewedRun) {
+          const matched = match(viewedRun);
+          if (!matched.ok) {
+            return {
+              kind: "error",
+              title: translate("The Workflow Run {0} can't be opened", viewed.runId!),
+              details: matched.errors,
+              workflows: summaries,
+            };
+          }
+          const { run, workflow } = matched;
+          const graph = layOutWorkflow(workflow, translate);
+          return {
+            kind: "workflows",
+            workflows: summaries,
+            ...showProgress(graph, viewed.runId!, run, workflow, translate),
+          };
+        }
+
+        const workflow = workflows.find(({ id }) => id === viewed.workflowId) ?? workflows[0];
         return {
           kind: "workflows",
-          workflows: workflows.map(({ id, title }) => ({ id, title: translate(title) })),
-          graph: layOutWorkflow(workflows.find(({ id }) => id === viewedId) ?? workflows[0], translate),
+          workflows: summaries,
+          graph: layOutWorkflow(workflow, translate),
+          ...(store
+            ? {
+                start: {
+                  ticketLabel: translate("Ticket number or web address (optional)"),
+                  submitLabel: translate("Start Workflow Run"),
+                  ...(ticketError && { error: ticketError }),
+                },
+              }
+            : { hint: translate("Open a folder to start a Workflow Run") }),
         };
       };
       const refresh = () => view.post({ type: "state", state: state() });
       refreshers.add(refresh);
 
+      const start = async (workflowId: string, ticketText: string) => {
+        const workflow = loaded.ok && loaded.pack.workflows.find(({ id }) => id === workflowId);
+        if (!workflow || !store) return;
+        const ticket = readTicket(ticketText.trim());
+        if (ticketText.trim() && !ticket) {
+          ticketError = translate("The Ticket must be a number or a web address");
+          return;
+        }
+        viewed = { workflowId, runId: await store.add(startRun(workflow, ticket, new Date())) };
+      };
+
+      /** Undefined when the message only concerns what this view shows. */
+      const changeRun = (message: FromView): Promise<void> | undefined => {
+        switch (message.type) {
+          case "startRun":
+            return start(message.workflowId, message.ticket);
+          case "finishStep":
+            return updateRun(message.runId, (run, workflow) =>
+              finishStep(run, workflow, message.stepId, message.state),
+            );
+          case "choosePath":
+            return updateRun(message.runId, (run, workflow) => choosePath(run, workflow, message.from, message.to));
+        }
+      };
+
       return {
-        receive(message: FromView): void {
+        /** Settles once the message is dealt with. Rejects when a change can't be saved. */
+        async receive(message: FromView): Promise<void> {
+          if (message.type !== "ready") ticketError = undefined;
           if (message.type === "selectWorkflow" && loaded.ok) {
             const exists = loaded.pack.workflows.some(({ id }) => id === message.workflowId);
-            if (exists) viewedId = message.workflowId;
+            if (exists) viewed = { workflowId: message.workflowId };
           }
-          refresh();
+          if (message.type === "selectRun" && store?.runs.has(message.runId)) viewed = { runId: message.runId };
+          try {
+            const changing = changeRun(message);
+            if (changing) await changing;
+          } finally {
+            refresh();
+          }
         },
         /** Call once the view is closed. */
         detach(): void {
@@ -100,10 +218,29 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops }:
       };
     },
 
+    /** Reads the Workflow Runs saved in the repo. */
+    async loadRuns(): Promise<void> {
+      await store?.load();
+    },
+
+    /** The Workflow Runs of the repo, newest first. */
+    listRuns: (): RunSummary[] => listRuns(store?.runs ?? new Map(), match, translate),
+
+    /** Calls back whenever the list of Runs may have changed. Returns a function that stops this. */
+    onRunsChange(listener: () => void): () => void {
+      refreshers.add(listener);
+      return () => void refreshers.delete(listener);
+    },
+
     /** Reloads the Skill Pack and updates every view. */
     setAllowLoops(allow: boolean): void {
       loaded = load(allow);
-      for (const refresh of refreshers) refresh();
+      refreshAll();
+    },
+
+    /** Adds the Workflow Runs to the repo's .gitignore, or removes them from it. */
+    async setKeepRunsOutOfGit(keep: boolean): Promise<void> {
+      await store?.setKeepOutOfGit(keep);
     },
 
     /** Compares the Skill Pack with what is installed in the Agent. Undefined when nothing is missing. */

@@ -1,9 +1,9 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BaseEdge, getBezierPath, getSmoothStepPath, Position, ReactFlow, type Edge, type EdgeProps, type Node } from "@xyflow/react";
+import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
-import type { FromView, GraphEdge, GridPosition, ToView, ViewState, WorkflowGraph } from "../core";
+import type { FromView, GraphEdge, GraphNode, GridPosition, StartForm, ToView, ViewState, WorkflowGraph, WorkflowSummary } from "../core";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromView): void };
 const vscode = acquireVsCodeApi();
@@ -32,36 +32,99 @@ function App() {
 
   if (state.kind === "error") {
     return (
-      <div className="error" role="alert">
-        <h2>{state.title}</h2>
-        <ul>
-          {state.details.map((detail, i) => (
-            <li key={i}>{detail}</li>
-          ))}
-        </ul>
-      </div>
+      <>
+        {state.workflows && <WorkflowPicker workflows={state.workflows} />}
+        <div className="error" role="alert">
+          <h2>{state.title}</h2>
+          <ul>
+            {state.details.map((detail, i) => (
+              <li key={i}>{detail}</li>
+            ))}
+          </ul>
+        </div>
+      </>
     );
   }
 
-  const { workflows, graph } = state;
+  const { workflows, graph, run, start, hint } = state;
+  const key = run?.id ?? graph.workflowId;
   return (
     <div className="app">
-      <nav className="workflows">
-        {workflows.map(({ id, title }) => (
-          <button
-            key={id}
-            aria-pressed={id === graph.workflowId}
-            onClick={() => vscode.postMessage({ type: "selectWorkflow", workflowId: id })}
-          >
-            {title}
-          </button>
-        ))}
-      </nav>
+      <WorkflowPicker workflows={workflows} chosenId={run ? undefined : graph.workflowId} />
+      <header>
+        <h2>{graph.title}</h2>
+        {run?.ticket && (run.ticket.url ? <a href={run.ticket.url}>{run.ticket.label}</a> : <span>{run.ticket.label}</span>)}
+        {start && <StartRun key={key} form={start} workflowId={graph.workflowId} />}
+        <span role="status">{hint}</span>
+      </header>
       <div className="graph">
-        {/* Remounted for each Workflow, so that it is fitted to the view again. */}
-        <Graph key={graph.workflowId} graph={graph} />
+        {/* Remounted for each Workflow and each Run, so that it is fitted to the view again. */}
+        <Graph key={key} graph={graph} />
       </div>
     </div>
+  );
+}
+
+function WorkflowPicker({ workflows, chosenId }: { workflows: WorkflowSummary[]; chosenId?: string }) {
+  return (
+    <nav className="workflows">
+      {workflows.map(({ id, title }) => (
+        <button
+          key={id}
+          aria-pressed={id === chosenId}
+          onClick={() => vscode.postMessage({ type: "selectWorkflow", workflowId: id })}
+        >
+          {title}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function StartRun({ form, workflowId }: { form: StartForm; workflowId: string }) {
+  const [ticket, setTicket] = useState("");
+  // Every answer of the Core brings a new form, so this also tells whether one is still awaited.
+  const [submitted, setSubmitted] = useState<StartForm>();
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        setSubmitted(form);
+        vscode.postMessage({ type: "startRun", workflowId, ticket });
+      }}
+    >
+      <input
+        value={ticket}
+        onChange={(event) => setTicket(event.target.value)}
+        placeholder={form.ticketLabel}
+        aria-label={form.ticketLabel}
+        aria-invalid={form.error !== undefined}
+      />
+      <button disabled={submitted === form}>{form.submitLabel}</button>
+      {form.error && <span className="invalid" role="alert">{form.error}</span>}
+    </form>
+  );
+}
+
+type StepNodeType = Node<Pick<GraphNode, "skill" | "progress" | "actions">, "step">;
+
+function StepNode({ data: { skill, progress, actions } }: NodeProps<StepNodeType>) {
+  return (
+    <>
+      <Handle type="target" position={Position.Left} isConnectable={false} />
+      {skill}
+      {progress && <div className="progress">{progress.label}</div>}
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+      {actions && (
+        <NodeToolbar className="actions" isVisible position={Position.Top} align="start">
+          {actions.map(({ label, message }) => (
+            <button key={label} onClick={() => vscode.postMessage(message)}>
+              {label}
+            </button>
+          ))}
+        </NodeToolbar>
+      )}
+    </>
   );
 }
 
@@ -101,14 +164,15 @@ function RoutedEdge({ id, sourceX, sourceY, targetX, targetY, label, data }: Edg
 }
 
 const edgeTypes = { routed: RoutedEdge };
+const nodeTypes = { step: StepNode };
 
 function Graph({ graph }: { graph: WorkflowGraph }) {
-  const nodes: Node[] = graph.nodes.map(({ id, skill, column, row }) => ({
+  const nodes: StepNodeType[] = graph.nodes.map(({ id, column, row, skill, progress, actions }) => ({
     id,
+    type: "step",
+    className: `react-flow__node-default ${progress?.state.replace(" ", "-") ?? ""}`,
     position: toPixels({ column, row }),
-    sourcePosition: Position.Right,
-    targetPosition: Position.Left,
-    data: { label: skill },
+    data: { skill, progress, actions },
   }));
   // React Flow fits only nodes to the view, so invisible ones keep the routed edges from being cut off.
   const placeholders: Node[] = graph.edges.flatMap(({ from, to, via, loopRow }) =>
@@ -119,12 +183,13 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
       data: { label: "" },
     })),
   );
-  const edges: RoutedEdgeType[] = graph.edges.map(({ from, to, label, via, loopRow }) => ({
+  const edges: RoutedEdgeType[] = graph.edges.map(({ from, to, label, via, loopRow, taken }) => ({
     id: `${from}->${to}`,
     source: from,
     target: to,
     label,
     type: "routed",
+    className: taken && "taken",
     data: { via, loopRow },
   }));
 
@@ -133,6 +198,7 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
     <ReactFlow
       nodes={[...nodes, ...placeholders]}
       edges={edges}
+      nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       nodeOrigin={[0, 0.5]}
       nodesDraggable={false}

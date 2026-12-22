@@ -11,7 +11,45 @@
   padding: 12px 16px;
 }
 
-.workflows button {
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 0 16px 12px;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.2em;
+}
+
+form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+input {
+  width: 18em;
+  padding: 4px 6px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-descriptionForeground));
+  border-radius: 2px;
+  font: inherit;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+}
+
+input::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+
+.invalid {
+  color: var(--vscode-errorForeground);
+}
+
+button {
   padding: 4px 12px;
   border: 1px solid var(--vscode-contrastBorder, transparent);
   border-radius: 2px;
@@ -21,11 +59,19 @@
   cursor: pointer;
 }
 
-.workflows button:focus-visible {
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
 
+form button,
+.actions button,
 .workflows button[aria-pressed="true"] {
   color: var(--vscode-button-foreground);
   background: var(--vscode-button-background);
@@ -39,6 +85,10 @@
 
 .error {
   padding: 0 16px;
+}
+
+.error h2 {
+  margin: 16px 0;
 }
 
 .error li {
@@ -57,4 +107,35 @@
   --xy-edge-label-background-color: var(--vscode-editor-background);
   --xy-handle-background-color: var(--vscode-descriptionForeground);
   --xy-handle-border-color: var(--vscode-editor-background);
+}
+
+/* Narrow enough to stay clear of the Steps in the next column. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 160px;
+}
+
+.graph .progress {
+  margin-top: 4px;
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
+}
+
+.graph .in-progress {
+  outline: 2px solid var(--vscode-focusBorder);
+}
+
+.graph .done {
+  border-color: var(--vscode-testing-iconPassed, var(--vscode-descriptionForeground));
+}
+
+.graph .skipped {
+  border-style: dashed;
+}
+
+.graph .taken {
+  --xy-edge-stroke: var(--vscode-focusBorder);
+  --xy-edge-stroke-width: 2;
 }

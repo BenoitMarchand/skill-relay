@@ -43,7 +43,7 @@ questionRound:
 `;
 
 function openView(manifest: string, translate: CoreDeps["translate"] = untranslated) {
-  const core = createCore({ adapter: fakeAdapter(), translate, defaultSkillPack: manifest, allowLoops: false });
+  const core = createCore({ adapter: fakeAdapter(), translate, defaultSkillPack: manifest, allowLoops: false, keepRunsOutOfGit: false });
   const posted: ToView[] = [];
   const view = core.attachView({ post: (message) => posted.push(message) });
   view.receive({ type: "ready" });
@@ -78,6 +78,7 @@ describe("Workflow graph", () => {
               { from: "prototype", to: "build", via: [] },
             ],
           },
+          hint: "Open a folder to start a Workflow Run",
         },
       },
     ]);
@@ -290,6 +291,7 @@ describe("Missing Skills", () => {
       translate: untranslated,
       defaultSkillPack: manifest,
       allowLoops: false,
+      keepRunsOutOfGit: false,
     }).findMissingSkills();
 
   test("nothing is reported when every Skill is installed, with or without the pack's namespace", async () => {
@@ -331,6 +333,7 @@ describe("Default Skill Pack", () => {
       translate: untranslated,
       defaultSkillPack: manifest,
       allowLoops: false,
+      keepRunsOutOfGit: false,
     });
     expect(await core.findMissingSkills()).toBeUndefined();
   });

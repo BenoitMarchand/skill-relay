@@ -11,3 +11,5 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 - Default Skill Pack with four Default Workflows (New feature, Bug fix, Refactor, PR review), each shown as a graph with its branches (#3)
 - Notification when Skills that the Default Skill Pack needs are not installed in Claude Code, with a link to install them (#3)
 - "Allow Loops" setting, off by default, for Workflows whose Steps lead back to earlier ones (#3)
+- Workflow Runs: start one from a Workflow, optionally linked to a Ticket, mark its Steps done or skip them, and choose the path at each branch. Runs are listed in the sidebar and saved as files in `.skill-relay/runs/`, so they can be resumed later and shared (#4)
+- "Keep Runs Out Of Git" setting, off by default, which adds the Runs folder to `.gitignore` (#4)

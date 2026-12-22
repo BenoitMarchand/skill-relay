@@ -3,14 +3,20 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import defaultSkillPack from "../skill-packs/default.yaml";
 import { createClaudeCodeAdapter } from "./adapters/claudeCode";
-import { createCore, type FromView } from "./core";
+import { createCore, RUNS_FOLDER, type FromView, type RunSummary } from "./core";
+import { createRepoFiles } from "./repoFiles";
 
-const allowLoops = () => vscode.workspace.getConfiguration("skillRelay").get("allowLoops", false);
+const setting = (name: "allowLoops" | "keepRunsOutOfGit") =>
+  vscode.workspace.getConfiguration("skillRelay").get(name, false);
+
+/** Run by clicking a Run in the list; takes its id. */
+const OPEN_RUN = "skillRelay.openRun";
 
 /** Empty tree: the view shows its welcome content instead. */
 const emptyTree: vscode.TreeDataProvider<never> = { getTreeItem: (e) => e, getChildren: () => [] };
 
 export function activate(context: vscode.ExtensionContext): void {
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
   const core = createCore({
     adapter: createClaudeCodeAdapter({
       configDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
@@ -18,9 +24,19 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     translate: (message, ...args) => vscode.l10n.t(message, ...args),
     defaultSkillPack,
-    allowLoops: allowLoops(),
+    allowLoops: setting("allowLoops"),
+    repo: folder && createRepoFiles(folder),
+    keepRunsOutOfGit: setting("keepRunsOutOfGit"),
   });
   let panel: vscode.WebviewPanel | undefined;
+  let view: ReturnType<typeof core.attachView> | undefined;
+
+  const send = (message: FromView) => {
+    view?.receive(message).catch((error) => showError(vscode.l10n.t("The Workflow Run could not be saved"), error));
+  };
+  const loadRuns = () => {
+    core.loadRuns().catch((error) => showError(vscode.l10n.t("The Workflow Runs could not be read"), error));
+  };
 
   const openWorkflow = () => {
     if (panel) {
@@ -37,18 +53,26 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     );
     panel.webview.html = renderHtml(panel.webview, context.extensionUri);
-    const view = core.attachView({ post: (message) => void panel?.webview.postMessage(message) });
-    panel.webview.onDidReceiveMessage((message: FromView) => view.receive(message));
+    view = core.attachView({ post: (message) => void panel?.webview.postMessage(message) });
+    panel.webview.onDidReceiveMessage(send);
     panel.onDidDispose(() => {
-      view.detach();
+      view?.detach();
+      view = undefined;
       panel = undefined;
     });
   };
 
   // VS Code has no "container opened" event, so watch every section: any of them may be collapsed.
-  const sections = ["skillRelay.runs", "skillRelay.about"].map((id) =>
-    vscode.window.createTreeView(id, { treeDataProvider: emptyTree }),
-  );
+  const runsChanged = new vscode.EventEmitter<void>();
+  const runsTree: vscode.TreeDataProvider<RunSummary> = {
+    onDidChangeTreeData: runsChanged.event,
+    getChildren: (parent) => (parent ? [] : core.listRuns()),
+    getTreeItem: runItem,
+  };
+  const sections = [
+    vscode.window.createTreeView("skillRelay.runs", { treeDataProvider: runsTree }),
+    vscode.window.createTreeView("skillRelay.about", { treeDataProvider: emptyTree }),
+  ];
   let sidebarOpen = false;
   const onSidebarChange = () => {
     const wasOpen = sidebarOpen;
@@ -59,18 +83,58 @@ export function activate(context: vscode.ExtensionContext): void {
   // The first click activates the extension with the sidebar already showing, so no change event follows.
   onSidebarChange();
 
+  if (folder) {
+    // Teammates and Agents may change the Runs too, for example through a git pull.
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, `${RUNS_FOLDER}/*`));
+    context.subscriptions.push(
+      watcher,
+      watcher.onDidCreate(loadRuns),
+      watcher.onDidChange(loadRuns),
+      watcher.onDidDelete(loadRuns),
+    );
+  }
+
   context.subscriptions.push(
     ...sections,
+    runsChanged,
+    { dispose: core.onRunsChange(() => runsChanged.fire()) },
+    vscode.commands.registerCommand(OPEN_RUN, (runId: string) => {
+      openWorkflow();
+      send({ type: "selectRun", runId });
+    }),
     vscode.commands.registerCommand("skillRelay.openWorkflow", openWorkflow),
     vscode.workspace.onDidChangeConfiguration((change) => {
-      if (change.affectsConfiguration("skillRelay.allowLoops")) core.setAllowLoops(allowLoops());
+      if (change.affectsConfiguration("skillRelay.allowLoops")) core.setAllowLoops(setting("allowLoops"));
+      if (change.affectsConfiguration("skillRelay.keepRunsOutOfGit")) {
+        core
+          .setKeepRunsOutOfGit(setting("keepRunsOutOfGit"))
+          .catch((error) => showError(vscode.l10n.t("The .gitignore file could not be changed"), error));
+      }
     }),
   );
 
+  loadRuns();
   notifyMissingSkills(core).catch((error) => console.error("Skill Relay could not list the installed Skills:", error));
 }
 
 export function deactivate(): void {}
+
+function runItem({ id, title, status, ticket, startedAt }: RunSummary): vscode.TreeItem {
+  const item = new vscode.TreeItem(title);
+  item.id = id;
+  item.description = ticket ? `${status} · ${ticket}` : status;
+  if (startedAt) {
+    const date = new Date(startedAt).toLocaleString(vscode.env.language, { dateStyle: "medium", timeStyle: "short" });
+    item.tooltip = vscode.l10n.t("Started {0}", date);
+  }
+  item.command = { command: OPEN_RUN, title: vscode.l10n.t("Open Workflow Run"), arguments: [id] };
+  return item;
+}
+
+function showError(message: string, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  void vscode.window.showErrorMessage(`${message}: ${reason}`);
+}
 
 async function notifyMissingSkills(core: ReturnType<typeof createCore>): Promise<void> {
   const missing = await core.findMissingSkills();

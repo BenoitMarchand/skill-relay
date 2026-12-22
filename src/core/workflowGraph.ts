@@ -1,6 +1,8 @@
+import type { FromView } from "./index";
 import type { Workflow } from "./skillPack";
 import type { Translate } from "./translate";
 import { walkSteps } from "./walkSteps";
+import type { StepState } from "./workflowRun";
 
 /** Columns count from 0 on the left; rows are centred on 0 and may be fractional. */
 export interface GridPosition {
@@ -12,6 +14,16 @@ export interface GraphNode extends GridPosition {
   /** The Step's id. */
   id: string;
   skill: string;
+  /** Only in a Workflow Run, for a Step that has been reached. */
+  progress?: { state: StepState; label: string };
+  /** What the user can do from this Step, in a Workflow Run. */
+  actions?: StepAction[];
+}
+
+export interface StepAction {
+  label: string;
+  /** To send to the Core when the user chooses this action. */
+  message: FromView;
 }
 
 export interface GraphEdge {
@@ -22,6 +34,8 @@ export interface GraphEdge {
   via: GridPosition[];
   /** Only when the edge leads back to an earlier Step: a free row, below every Step, to go back along. */
   loopRow?: number;
+  /** Only in a Workflow Run, for a path it has followed. */
+  taken?: true;
 }
 
 export interface WorkflowGraph {

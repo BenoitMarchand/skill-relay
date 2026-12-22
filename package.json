@@ -57,6 +57,11 @@
           "type": "boolean",
           "default": false,
           "description": "%config.allowLoops%"
+        },
+        "skillRelay.keepRunsOutOfGit": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.keepRunsOutOfGit%"
         }
       }
     },
@@ -64,9 +69,19 @@
       {
         "command": "skillRelay.openWorkflow",
         "title": "%command.openWorkflow%",
-        "category": "Skill Relay"
+        "category": "Skill Relay",
+        "icon": "$(type-hierarchy-sub)"
       }
-    ]
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "skillRelay.openWorkflow",
+          "when": "view == skillRelay.runs",
+          "group": "navigation"
+        }
+      ]
+    }
   },
   "scripts": {
     "build": "node esbuild.mjs",
