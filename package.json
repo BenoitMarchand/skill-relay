@@ -63,7 +63,8 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "version": "node scripts/stamp-changelog.mjs && git add CHANGELOG.md"
   },
   "dependencies": {
     "@xyflow/react": "^13.0.3",

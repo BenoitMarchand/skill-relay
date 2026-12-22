@@ -8,6 +8,10 @@ A VS Code extension that shows Workflows of agent Skills as a graph, recommends 
 - No telemetry, ever.
 - Not affiliated with or endorsed by Matt Pocock: his skills are only the Default Skill Pack. Never use his name as branding.
 
+## Branches and releases
+
+Ticket branches start from `develop` and merge back into it; `main` holds releases only. User-visible changes get a line in `CHANGELOG.md`. Read `docs/releasing.md` before branching, opening a PR, closing a ticket or releasing.
+
 ## Agent skills
 
 ### Issue tracker
