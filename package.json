@@ -1,0 +1,85 @@
+{
+  "name": "skill-relay",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.0.1",
+  "publisher": "BenoitMarchand",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BenoitMarchand/skill-relay.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "l10n": "./l10n",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "skillRelay",
+          "title": "%container.title%",
+          "icon": "media/relay.svg"
+        }
+      ]
+    },
+    "views": {
+      "skillRelay": [
+        {
+          "id": "skillRelay.runs",
+          "name": "%view.runs%"
+        },
+        {
+          "id": "skillRelay.about",
+          "name": "%view.about%"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "skillRelay.runs",
+        "contents": "%welcome.runs%"
+      },
+      {
+        "view": "skillRelay.about",
+        "contents": "%welcome.about%"
+      }
+    ],
+    "commands": [
+      {
+        "command": "skillRelay.openWorkflow",
+        "title": "%command.openWorkflow%",
+        "category": "Skill Relay"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@xyflow/react": "^13.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/vscode": "^1.90.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}
