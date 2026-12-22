@@ -1,32 +1,26 @@
 import { open, readdir, realpath, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { AgentEvent, InstalledSkill } from "../core";
+import type { ClaudeCodeOptions } from "./claudeCode";
 import { ifExists } from "./files";
 
 /** How far before a scan the entries of a session that is new to it may have been written. */
 const SLACK_MS = 10_000;
-
-export interface FollowOptions {
-  /** Claude Code's own folder, normally `~/.claude`. */
-  configDir: string;
-  projectDirs: string[];
-  /** Milliseconds between two looks at the transcripts. */
-  pollInterval: number;
-}
 
 /**
  * Follows the transcripts that Claude Code writes for each session in these projects: one JSON entry per line, only ever
  * added to. They are polled, because file system events are unreliable for files that stay open while they grow.
  */
 export function followSessions(
-  { configDir, projectDirs, pollInterval }: FollowOptions,
+  { configDir, projectDirs, pollInterval }: Required<ClaudeCodeOptions>,
   listener: (event: AgentEvent) => void,
 ): () => void {
   /** For each transcript, how many bytes have been dealt with, and since when its entries count as news. */
   const transcripts = new Map<string, { offset: number; since: number }>();
   let since = Date.now();
   let stopped = false;
-  let failing = false;
+  /** The files and folders that couldn't be read last time. */
+  const failing = new Set<string>();
   let timer: NodeJS.Timeout | undefined;
 
   const readNew = async (file: string): Promise<void> => {
@@ -49,24 +43,30 @@ export function followSessions(
     }
   };
 
+  /** A failure is often temporary, such as a locked file: it is reported once, and the next scan tries again. */
+  const attempt = async (path: string, reading: () => Promise<void>): Promise<void> => {
+    try {
+      await reading();
+      failing.delete(path);
+    } catch (error) {
+      if (!failing.has(path)) console.error("Skill Relay could not read Claude Code's sessions:", error);
+      failing.add(path);
+    }
+  };
+
   const scan = async (): Promise<void> => {
     const startedAt = Date.now();
     for (const folder of await transcriptFolders(configDir, projectDirs)) {
-      const names = (await ifExists(readdir(folder))) ?? [];
-      for (const name of names) if (name.endsWith(".jsonl")) await readNew(join(folder, name));
+      await attempt(folder, async () => {
+        const files = ((await ifExists(readdir(folder))) ?? []).filter((name) => name.endsWith(".jsonl"));
+        for (const file of files.map((name) => join(folder, name))) await attempt(file, () => readNew(file));
+      });
     }
     since = Math.max(since, startedAt - SLACK_MS);
   };
 
   const poll = async (): Promise<void> => {
-    try {
-      await scan();
-      failing = false;
-    } catch (error) {
-      // Often temporary, such as a locked file: the next scan tries again.
-      if (!failing) console.error("Skill Relay could not read Claude Code's sessions:", error);
-      failing = true;
-    }
+    await attempt(configDir, scan);
     if (!stopped) timer = setTimeout(() => void poll(), pollInterval);
   };
   void poll();

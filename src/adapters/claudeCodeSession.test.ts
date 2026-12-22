@@ -112,6 +112,16 @@ describe("Following Claude Code's sessions", () => {
     await expectEvents(events, [message("end")]);
   });
 
+  test("a transcript that can't be read doesn't hold up the others", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { events } = follow();
+    // A link to itself can't be opened on any system.
+    symlinkSync(transcript("a-broken"), transcript("a-broken"), "junction");
+    writeFileSync(transcript(), says("one"));
+    await expectEvents(events, [message("one")]);
+    logged.mockRestore();
+  });
+
   test("only the workspace's own sessions are followed", async () => {
     const { events } = follow();
     writeFileSync(transcript("other", join(root, "elsewhere")), says("elsewhere"));

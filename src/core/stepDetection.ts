@@ -1,13 +1,16 @@
 import type { Step, Workflow } from "./skillPack";
 import { enterStep, positionOf, withoutPath, type WorkflowRun } from "./workflowRun";
 
+/** The user when they asked for this very Skill, for example by typing its command. */
+export type SkillStarter = "user" | "agent";
+
 /**
  * Moves the Run to the Step whose Skill has started: the nearest one ahead, or else one to go back to. Steps jumped over
  * count as skipped, and those after a Step gone back to as not reached.
  * Only the user chooses a path. So a Skill the Agent started moves the Run no further than the first branch on the way,
  * where it waits, and never undoes a choice.
  */
-export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string, startedBy: "user" | "agent"): WorkflowRun {
+export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string, startedBy: SkillStarter): WorkflowRun {
   const position = positionOf(run, workflow);
   if (position.at === "end") return run;
   if (position.at === "step" && position.step.skill === skill) return run;
@@ -16,10 +19,10 @@ export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string,
   for (let i = trail.length - 1; i >= 0; i--) {
     const route = findRoute(trail[i], skill, workflow);
     if (!route) continue;
-    if (i === trail.length - 1) return follow(run, route, startedBy);
+    if (i === trail.length - 1) return advanceAlong(run, route, startedBy);
     // Going back and then on again takes another path than the one chosen.
     if (route.length > 1 && startedBy === "agent") continue;
-    return follow(keepOnly(run, trail.slice(0, i + 1)), route, startedBy);
+    return advanceAlong(forgetAllBut(run, trail.slice(0, i + 1)), route, startedBy);
   }
   return run;
 }
@@ -52,7 +55,7 @@ function findRoute(from: Step, skill: string, { steps }: Workflow): Step[] | und
   return undefined;
 }
 
-function follow(run: WorkflowRun, route: Step[], startedBy: "user" | "agent"): WorkflowRun {
+function advanceAlong(run: WorkflowRun, route: Step[], startedBy: SkillStarter): WorkflowRun {
   let moved = run;
   for (const [i, { id, next }] of route.slice(0, -1).entries()) {
     const state = moved.steps[id];
@@ -65,7 +68,7 @@ function follow(run: WorkflowRun, route: Step[], startedBy: "user" | "agent"): W
   return enterStep(moved, route[route.length - 1].id);
 }
 
-function keepOnly(run: WorkflowRun, steps: Step[]): WorkflowRun {
+function forgetAllBut(run: WorkflowRun, steps: Step[]): WorkflowRun {
   const keep = <T>(byStep: Record<string, T>) =>
     Object.fromEntries(Object.entries(byStep).filter(([id]) => steps.some((step) => step.id === id)));
   return { ...run, steps: keep(run.steps), ...(run.paths && { paths: keep(run.paths) }) };

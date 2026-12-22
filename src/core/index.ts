@@ -8,7 +8,7 @@ import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
 import { loadSkillPack, type Workflow } from "./skillPack";
-import { moveToSkill } from "./stepDetection";
+import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
@@ -17,6 +17,7 @@ import { choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun,
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
 export type { RunProgress } from "./runProgress";
 export type { RunSummary } from "./runList";
+export type { SkillStarter } from "./stepDetection";
 export type { GraphEdge, GraphNode, GridPosition, StepAction, WorkflowGraph } from "./workflowGraph";
 
 export interface InstalledSkill {
@@ -27,8 +28,7 @@ export interface InstalledSkill {
 
 /** Something that happened in the Agent's session. */
 export type AgentEvent =
-  /** `startedBy` is the user when they asked for this very Skill, for example by typing its command. */
-  | { type: "skillStarted"; skill: InstalledSkill; startedBy: "user" | "agent" }
+  | { type: "skillStarted"; skill: InstalledSkill; startedBy: SkillStarter }
   /** Text the Agent wrote to the user. */
   | { type: "agentMessage"; text: string };
 
@@ -119,6 +119,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   /** The Run the Agent is working on, as far as we know: the last one the user started or opened. */
   let activeRunId: string | undefined;
+  /** By Run id: the Skills the Agent has started while the Run waits at a branch. They count once the path is chosen. */
+  const heldSkills = new Map<string, string[]>();
 
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
@@ -144,8 +146,15 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     namespace === undefined || (loaded.ok && namespace === loaded.pack.namespace);
 
   const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
-    if (event.type !== "skillStarted" || activeRunId === undefined || !mayBeFromPack(event.skill)) return;
-    await updateRun(activeRunId, (run, workflow) => moveToSkill(run, workflow, event.skill.name, event.startedBy));
+    const runId = activeRunId;
+    if (event.type !== "skillStarted" || runId === undefined || !mayBeFromPack(event.skill)) return;
+    const { skill, startedBy } = event;
+    await updateRun(runId, (run, workflow) => {
+      const moved = moveToSkill(run, workflow, skill.name, startedBy);
+      if (positionOf(moved, workflow).at === "branch") heldSkills.set(runId, [...(heldSkills.get(runId) ?? []), skill.name]);
+      else heldSkills.delete(runId);
+      return moved;
+    });
   };
 
   return {
@@ -226,7 +235,13 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
               finishStep(run, workflow, message.stepId, message.state),
             );
           case "choosePath":
-            return updateRun(message.runId, (run, workflow) => choosePath(run, workflow, message.from, message.to));
+            return updateRun(message.runId, (run, workflow) => {
+              const chosen = choosePath(run, workflow, message.from, message.to);
+              if (chosen === run) return run;
+              const held = heldSkills.get(message.runId) ?? [];
+              heldSkills.delete(message.runId);
+              return held.reduce((moved, skill) => moveToSkill(moved, workflow, skill, "agent"), chosen);
+            });
         }
       };
 

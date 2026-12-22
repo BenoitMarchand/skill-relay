@@ -6,7 +6,7 @@ A packaged set of instructions an **Agent** follows for one kind of task (e.g. g
 
 ## Workflow
 
-An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → tdd → code-review → pr). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it, in the graph or by starting a path's Skill themselves. Steps may lead back to earlier ones only when the user allows loops.
+An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → tdd → code-review → pr). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it, in the graph or by starting a path's Skill themselves. Steps may lead back to earlier ones only when the user allows loops; starting an earlier Step's Skill again takes a **Workflow Run** back to it in any case.
 
 ## Step
 

@@ -515,6 +515,21 @@ questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
     expect(steps()).toMatchObject({ prototype: "in progress" });
   });
 
+  test("Skills the Agent starts while the path is still to choose count once it is chosen", async () => {
+    const { startSkill, click, saved } = await openAt({ grill: "in progress" });
+    for (const skill of ["tdd", "review", "pr"]) await startSkill(skill);
+    expect(saved().steps).toEqual({ grill: "done" });
+    await click("Design is clear");
+    expect(saved().steps).toEqual({ grill: "done", build: "done", review: "done", pr: "in progress" });
+  });
+
+  test("a Skill the Agent started doesn't overrule the path the user then chooses", async () => {
+    const { startSkill, click, saved } = await openAt({ grill: "in progress" });
+    await startSkill("prototype");
+    await click("Design is clear");
+    expect(saved()).toMatchObject({ steps: { grill: "done", build: "in progress" }, paths: { grill: "build" } });
+  });
+
   test("a Skill the user starts chooses the path that leads to it", async () => {
     const { startSkill, saved } = await openAt({ grill: "in progress" });
     await startSkill("prototype", "user");
