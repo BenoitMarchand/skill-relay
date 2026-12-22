@@ -1,0 +1,149 @@
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { AgentEvent } from "../core";
+import { createClaudeCodeAdapter } from "./claudeCode";
+
+/** Recorded from a real Claude Code session, then shortened and stripped of private details. */
+const recorded = readFileSync(join(__dirname, "fixtures", "session.jsonl"), "utf8");
+/** What the recorded session amounts to. */
+const recordedEvents: AgentEvent[] = [
+  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "implement" }, startedBy: "user" },
+  { type: "agentMessage", text: "The `--comments` view left out the ticket body, so I'll fetch it as JSON." },
+  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "tdd" }, startedBy: "agent" },
+  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "code-review" }, startedBy: "agent" },
+];
+
+const minutesLater = (minutes: number) => new Date(Date.parse("2026-12-22T21:10:00Z") + minutes * 60_000).toISOString();
+const entry = (type: "user" | "assistant", content: unknown, more: object = {}) =>
+  `${JSON.stringify({ type, isSidechain: false, timestamp: minutesLater(30), message: { role: type, content }, ...more })}\n`;
+const says = (text: string, more?: object) => entry("assistant", [{ type: "text", text }], more);
+const message = (text: string): AgentEvent => ({ type: "agentMessage", text });
+
+let root: string;
+let stops: (() => void)[];
+beforeEach(() => {
+  // The real path, as Claude Code records it: the temporary folder may itself be behind a link.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "skill-relay-")));
+  stops = [];
+  // Just before the recorded session.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(minutesLater(0)) });
+});
+afterEach(() => {
+  for (const stop of stops) stop();
+  vi.useRealTimers();
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** The transcript of one of the project's sessions. */
+const transcript = (session = "session", project = join(root, "my_project")) => {
+  const folder = join(root, "config", "projects", project.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(folder, { recursive: true });
+  return join(folder, `${session}.jsonl`);
+};
+const follow = (projectDirs = [join(root, "my_project")]) => {
+  const events: AgentEvent[] = [];
+  const adapter = createClaudeCodeAdapter({ configDir: join(root, "config"), projectDirs, pollInterval: 5 });
+  const stop = adapter.followSession((event) => events.push(event));
+  stops.push(stop);
+  return { events, stop };
+};
+/** Waits for exactly these events. */
+const expectEvents = (events: AgentEvent[], expected: AgentEvent[]) => vi.waitFor(() => expect(events).toEqual(expected), 5000);
+
+describe("Following Claude Code's sessions", () => {
+  test("a recorded session yields the Skills started and the Agent's messages", async () => {
+    const { events } = follow();
+    writeFileSync(transcript(), recorded);
+    await expectEvents(events, recordedEvents);
+  });
+
+  test("new entries are followed as they are written, even in pieces", async () => {
+    writeFileSync(transcript(), "");
+    const { events } = follow();
+    appendFileSync(transcript(), says("one"));
+    await expectEvents(events, [message("one")]);
+
+    const bytes = Buffer.from(says("déjà vu"));
+    const middleOfLetter = bytes.indexOf("é") + 1;
+    appendFileSync(transcript(), bytes.subarray(0, middleOfLetter));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    appendFileSync(transcript(), bytes.subarray(middleOfLetter));
+    await expectEvents(events, [message("one"), message("déjà vu")]);
+  });
+
+  test("what happened before is left out", async () => {
+    // One session ended long ago; the other is still being written, or was copied into a new file by a fork.
+    writeFileSync(transcript("ended"), recorded);
+    utimesSync(transcript("ended"), new Date(minutesLater(-60)), new Date(minutesLater(-60)));
+    writeFileSync(transcript("copied"), says("old", { timestamp: minutesLater(-5) }) + says("new"));
+    const { events } = follow();
+    await expectEvents(events, [message("new")]);
+
+    appendFileSync(transcript("ended"), says("resumed"));
+    await expectEvents(events, [message("new"), message("resumed")]);
+  });
+
+  test("a Skill that was refused has not started", async () => {
+    const { events } = follow();
+    const refused =
+      entry("assistant", [{ type: "tool_use", id: "t1", name: "Skill", input: { skill: "tdd" } }]) +
+      entry("user", [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: "Refused" }], {
+        toolUseResult: "Error: Refused",
+      });
+    writeFileSync(transcript(), refused + says("end"));
+    await expectEvents(events, [message("end")]);
+  });
+
+  test("a Skill typed with an image attached is recognised, but not one merely mentioned", async () => {
+    const { events } = follow();
+    const command = "<command-message>tdd</command-message>\n<command-name>/tdd</command-name>";
+    writeFileSync(
+      transcript(),
+      entry("user", `Why does it say ${command}?`) + entry("user", [{ type: "text", text: command }, { type: "image" }]),
+    );
+    await expectEvents(events, [{ type: "skillStarted", skill: { name: "tdd" }, startedBy: "user" }]);
+  });
+
+  test("subagents and unreadable lines are left out", async () => {
+    const { events } = follow();
+    writeFileSync(transcript(), says("from a subagent", { isSidechain: true }) + "{ broken\nnull\n" + says("end"));
+    await expectEvents(events, [message("end")]);
+  });
+
+  test("a transcript that can't be read doesn't hold up the others", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { events } = follow();
+    // A link to itself can't be opened on any system.
+    symlinkSync(transcript("a-broken"), transcript("a-broken"), "junction");
+    writeFileSync(transcript(), says("one"));
+    await expectEvents(events, [message("one")]);
+    logged.mockRestore();
+  });
+
+  test("only the workspace's own sessions are followed", async () => {
+    const { events } = follow();
+    writeFileSync(transcript("other", join(root, "elsewhere")), says("elsewhere"));
+    writeFileSync(transcript(), says("here"));
+    await expectEvents(events, [message("here")]);
+  });
+
+  test("a workspace opened through a link is followed under its real path", async () => {
+    mkdirSync(join(root, "my_project"));
+    symlinkSync(join(root, "my_project"), join(root, "link"), "junction");
+    const { events } = follow([join(root, "link")]);
+    writeFileSync(transcript(), says("here"));
+    await expectEvents(events, [message("here")]);
+  });
+
+  test("nothing more is reported once stopped", async () => {
+    const { events, stop } = follow();
+    writeFileSync(transcript(), says("one"));
+    await expectEvents(events, [message("one")]);
+    stop();
+    appendFileSync(transcript(), says("two"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(events).toEqual([message("one")]);
+  });
+});

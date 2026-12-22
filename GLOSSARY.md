@@ -6,7 +6,7 @@ A packaged set of instructions an **Agent** follows for one kind of task (e.g. g
 
 ## Workflow
 
-An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → tdd → code-review → pr). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it. Steps may lead back to earlier ones only when the user allows loops.
+An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → tdd → code-review → pr). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it, in the graph or by starting a path's Skill themselves. Steps may lead back to earlier ones only when the user allows loops; starting an earlier Step's Skill again takes a **Workflow Run** back to it in any case.
 
 ## Step
 
@@ -42,7 +42,7 @@ The product starts and runs the **Agent** itself, and the whole conversation hap
 
 ## Workflow Run
 
-One execution of a **Workflow** for one piece of work: which Steps are done, skipped or in progress, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it.
+One execution of a **Workflow** for one piece of work: which Steps are done, skipped or in progress, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. The *active* Run is the unfinished one the user last started or opened: it moves along as the Agent starts Skills.
 
 ## Issue Tracker
 

@@ -1,12 +1,16 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { AgentAdapter, InstalledSkill } from "../core";
+import { followSessions } from "./claudeCodeSession";
+import { ifExists } from "./files";
 
 export interface ClaudeCodeOptions {
   /** Claude Code's own folder, normally `~/.claude`. */
   configDir: string;
   /** The folders open in the workspace. */
   projectDirs: string[];
+  /** Milliseconds between two looks at the session transcripts. */
+  pollInterval?: number;
 }
 
 interface PluginInstall {
@@ -15,7 +19,7 @@ interface PluginInstall {
   projectPath?: string;
 }
 
-export function createClaudeCodeAdapter({ configDir, projectDirs }: ClaudeCodeOptions): AgentAdapter {
+export function createClaudeCodeAdapter({ configDir, projectDirs, pollInterval = 1000 }: ClaudeCodeOptions): AgentAdapter {
   /** Later settings win: the user's, then each project's shared and local ones. */
   const enabledPlugins = async (): Promise<Record<string, boolean>> => {
     const files = [
@@ -61,6 +65,7 @@ export function createClaudeCodeAdapter({ configDir, projectDirs }: ClaudeCodeOp
       const [own, fromPlugins] = await Promise.all([Promise.all(ownPlaces.map(skillsIn)), pluginSkills()]);
       return [...own.flat().map((name) => ({ name })), ...fromPlugins];
     },
+    followSession: (listener) => followSessions({ configDir, projectDirs, pollInterval }, listener),
   };
 }
 
@@ -89,15 +94,4 @@ async function isSkill(dir: string): Promise<boolean> {
 async function readJson<T>(file: string): Promise<T | undefined> {
   const text = await ifExists(readFile(file, "utf8"));
   return text === undefined ? undefined : (JSON.parse(text) as T);
-}
-
-/** Undefined when there is no such file. Any other failure is a real error. */
-async function ifExists<T>(reading: Promise<T>): Promise<T | undefined> {
-  try {
-    return await reading;
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
-    throw error;
-  }
 }

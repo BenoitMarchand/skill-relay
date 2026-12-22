@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { parse } from "yaml";
-import { createCore, type CoreDeps, type FromView, type RepoFiles, type ViewState } from "./index";
+import { createCore, type AgentEvent, type CoreDeps, type FromView, type RepoFiles, type ViewState } from "./index";
 
 const pack = `
 skills: [grill, prototype, tdd, review]
@@ -47,8 +47,16 @@ function memoryRepo(files: Record<string, string> = {}) {
 
 /** Opens VS Code on the repo. */
 async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
+  let emit: ((event: AgentEvent) => void) | undefined;
   const core = createCore({
-    adapter: { name: "Fake Agent", listSkills: async () => [] },
+    adapter: {
+      name: "Fake Agent",
+      listSkills: async () => [],
+      followSession: (listener) => {
+        emit = listener;
+        return () => (emit = undefined);
+      },
+    },
     translate,
     defaultSkillPack: pack,
     allowLoops: false,
@@ -57,6 +65,8 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
     ...deps,
   });
   await core.loadRuns();
+  const agentErrors: unknown[] = [];
+  const stopFollowing = core.followAgent((error) => agentErrors.push(error));
   let state: ViewState | undefined;
   const view = core.attachView({ post: (message) => (state = message.state) });
   await view.receive({ type: "ready" });
@@ -67,6 +77,15 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
   };
   return {
     core,
+    agentErrors,
+    stopFollowing,
+    /** The Agent starts a Skill, written like `pack:tdd` or `tdd`. */
+    startSkill: async (skill: string, startedBy: "user" | "agent" = "agent") => {
+      const [name, namespace] = skill.split(":").reverse();
+      emit?.({ type: "skillStarted", skill: { name, namespace }, startedBy });
+      // Changes to the Runs happen in turn, so this one waits for the Skill to be dealt with.
+      await core.loadRuns();
+    },
     send: (message: FromView) => view.receive(message),
     state: () => state,
     shown,
@@ -423,5 +442,198 @@ describe("Keeping Workflow Runs out of git", () => {
     const { send } = await open(repo);
     await send({ type: "startRun", workflowId: "feature", ticket: "" });
     expect(files[".gitignore"]).toBe(`${ENTRY}\n`);
+  });
+});
+
+describe("Detecting the current Step from the Agent's session", () => {
+  const longPack = `
+namespace: team
+skills: [grill, prototype, tdd, review, pr]
+workflows:
+  - id: feature
+    title: New feature
+    steps:
+      - id: grill
+        skill: grill
+        next:
+          - { step: prototype, when: Needs a prototype }
+          - { step: build, when: Design is clear }
+      - { id: prototype, skill: prototype, next: build }
+      - { id: build, skill: tdd, next: review }
+      - { id: review, skill: review, next: pr }
+      - { id: pr, skill: pr }
+setupChecks: []
+questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
+`;
+  /** Opens a repo with a Run whose Steps are in these states. */
+  const openAt = async (steps: object, paths?: object, manifest = longPack) => {
+    const { files, repo } = memoryRepo({
+      [runPath]: JSON.stringify({ workflow: "feature", startedAt: "2026-12-22T14:30:05Z", steps, paths }),
+    });
+    const opened = await open(repo, { defaultSkillPack: manifest, allowLoops: manifest !== longPack });
+    await opened.send({ type: "selectRun", runId: "2026-12-22-143005-feature" });
+    return { ...opened, files, saved: () => parse(files[runPath]) };
+  };
+  const building = [{ grill: "done", build: "in progress" }, { grill: "build" }] as const;
+
+  test("starting the next Step's Skill finishes the current Step and moves there", async () => {
+    const { startSkill, steps, saved } = await openAt(...building);
+    await startSkill("team:review");
+    expect(steps()).toMatchObject({ grill: "done", build: "done", review: "in progress" });
+    expect(saved().steps).toEqual({ grill: "done", build: "done", review: "in progress" });
+  });
+
+  test.each(["tdd", "unknown", "someone-else:review"])("starting %j changes nothing while tdd is in progress", async (skill) => {
+    const { startSkill, files } = await openAt(...building);
+    const before = files[runPath];
+    await startSkill(skill);
+    expect(files[runPath]).toBe(before);
+  });
+
+  test("the pack's Skills are also recognised without their namespace", async () => {
+    const { startSkill, steps } = await openAt(...building);
+    await startSkill("review");
+    expect(steps()).toMatchObject({ review: "in progress" });
+  });
+
+  test("Steps jumped over count as skipped", async () => {
+    const { startSkill, saved } = await openAt(...building);
+    await startSkill("pr");
+    expect(saved().steps).toEqual({ grill: "done", build: "done", review: "skipped", pr: "in progress" });
+  });
+
+  test("at a branch, a Skill the Agent starts finishes the Step but leaves the path to the user", async () => {
+    const { startSkill, steps, actions, click } = await openAt({ grill: "in progress" });
+    await startSkill("prototype");
+    expect(steps()).toMatchObject({ grill: "done", prototype: undefined, build: undefined });
+    expect(actions()).toEqual(["Needs a prototype", "Design is clear"]);
+
+    await startSkill("prototype");
+    expect(steps()).toMatchObject({ grill: "done", prototype: undefined });
+
+    await click("Needs a prototype");
+    expect(steps()).toMatchObject({ prototype: "in progress" });
+  });
+
+  test("Skills the Agent starts while the path is still to choose count once it is chosen", async () => {
+    const { startSkill, click, saved } = await openAt({ grill: "in progress" });
+    for (const skill of ["tdd", "review", "pr"]) await startSkill(skill);
+    expect(saved().steps).toEqual({ grill: "done" });
+    await click("Design is clear");
+    expect(saved().steps).toEqual({ grill: "done", build: "done", review: "done", pr: "in progress" });
+  });
+
+  test("a Skill the Agent started doesn't overrule the path the user then chooses", async () => {
+    const { startSkill, click, saved } = await openAt({ grill: "in progress" });
+    await startSkill("prototype");
+    await click("Design is clear");
+    expect(saved()).toMatchObject({ steps: { grill: "done", build: "in progress" }, paths: { grill: "build" } });
+  });
+
+  test("a Skill the user starts chooses the path that leads to it", async () => {
+    const { startSkill, saved } = await openAt({ grill: "in progress" });
+    await startSkill("prototype", "user");
+    expect(saved()).toMatchObject({ steps: { grill: "done", prototype: "in progress" }, paths: { grill: "prototype" } });
+  });
+
+  test("starting an earlier Step's Skill again goes back to it, and the Steps after it start over", async () => {
+    const { startSkill, saved, click, steps } = await openAt(
+      { grill: "done", build: "skipped", review: "in progress" },
+      { grill: "build" },
+    );
+    await startSkill("tdd");
+    expect(saved()).toMatchObject({ steps: { grill: "done", build: "in progress" }, paths: { grill: "build" } });
+    expect(saved().steps).not.toHaveProperty("review");
+
+    await click("Mark Done");
+    expect(steps()).toMatchObject({ build: "done", review: "in progress" });
+  });
+
+  test("going back to a branch asks for its path again", async () => {
+    const { startSkill, saved, actions, click } = await openAt(...building);
+    await startSkill("grill");
+    expect(saved()).toMatchObject({ steps: { grill: "in progress" }, paths: {} });
+    await click("Mark Done");
+    expect(actions()).toEqual(["Needs a prototype", "Design is clear"]);
+  });
+
+  test("only the user can switch to the path not taken", async () => {
+    const { startSkill, saved } = await openAt(...building);
+    await startSkill("prototype", "agent");
+    expect(saved()).toMatchObject({ steps: { build: "in progress" }, paths: { grill: "build" } });
+
+    await startSkill("prototype", "user");
+    expect(saved().steps).toEqual({ grill: "done", prototype: "in progress" });
+    expect(saved().paths).toEqual({ grill: "prototype" });
+  });
+
+  test("in a loop, a branch passed before asks for its path again", async () => {
+    const looping = longPack.replace(
+      "skill: review, next: pr }",
+      "skill: review, next: [{ step: build, when: Fixes needed }, { step: pr, when: No fixes needed }] }",
+    );
+    const { startSkill, steps, actions } = await openAt(
+      { grill: "done", build: "in progress", review: "done" },
+      { grill: "build", review: "build" },
+      looping,
+    );
+    await startSkill("pr");
+    expect(steps()).toMatchObject({ build: "done", review: "done", pr: undefined });
+    expect(actions()).toEqual(["Fixes needed", "No fixes needed"]);
+  });
+
+  test("marking a Step done or skipping it still works after a detected move", async () => {
+    const { startSkill, click, steps } = await openAt(...building);
+    await startSkill("review");
+    await click("Skip");
+    expect(steps()).toMatchObject({ review: "skipped", pr: "in progress" });
+  });
+
+  test("a finished Run stays finished", async () => {
+    const { startSkill, steps } = await openAt({ grill: "done", build: "done", review: "done", pr: "done" }, { grill: "build" });
+    await startSkill("tdd", "user");
+    expect(steps()).toMatchObject({ build: "done", pr: "done" });
+  });
+
+  test("a Run just started is followed, even while the user looks at a Workflow or a finished Run", async () => {
+    const finished = ".skill-relay/runs/old.yaml";
+    const { files, repo } = memoryRepo({
+      [finished]: JSON.stringify({ workflow: "review", startedAt: "2026-12-01T00:00:00Z", steps: { review: "done" } }),
+    });
+    const { send, startSkill, core } = await open(repo);
+    await send({ type: "startRun", workflowId: "feature", ticket: "" });
+    await send({ type: "selectRun", runId: "old" });
+    await startSkill("prototype", "user");
+    await send({ type: "selectWorkflow", workflowId: "review" });
+    await startSkill("tdd");
+
+    expect(parse(files[runPath]).steps).toEqual({ grill: "done", prototype: "done", build: "in progress" });
+    expect(parse(files[finished]).steps).toEqual({ review: "done" });
+    expect(core.listRuns()[0]).toMatchObject({ status: "tdd" });
+  });
+
+  test("no Run moves until the user starts or opens one", async () => {
+    const { files, repo } = memoryRepo({
+      [runPath]: JSON.stringify({ workflow: "feature", startedAt: "2026-12-22T14:30:05Z", steps: { grill: "in progress" } }),
+    });
+    const { startSkill } = await open(repo);
+    await startSkill("prototype", "user");
+    expect(parse(files[runPath]).steps).toEqual({ grill: "in progress" });
+  });
+
+  test("a move that can't be saved is reported", async () => {
+    const { repo } = memoryRepo();
+    const { send, startSkill, agentErrors } = await open(repo);
+    await send({ type: "startRun", workflowId: "feature", ticket: "" });
+    repo.write = () => Promise.reject(new Error("disk full"));
+    await startSkill("prototype", "user");
+    expect(agentErrors).toEqual([new Error("disk full")]);
+  });
+
+  test("nothing moves once the Agent is no longer followed", async () => {
+    const { startSkill, stopFollowing, steps } = await openAt(...building);
+    stopFollowing();
+    await startSkill("review");
+    expect(steps()).toMatchObject({ build: "in progress" });
   });
 });

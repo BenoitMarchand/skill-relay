@@ -13,3 +13,4 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 - "Allow Loops" setting, off by default, for Workflows whose Steps lead back to earlier ones (#3)
 - Workflow Runs: start one from a Workflow, optionally linked to a Ticket, mark its Steps done or skip them, and choose the path at each branch. Runs are listed in the sidebar and saved as files in `.skill-relay/runs/`, so they can be resumed later and shared (#4)
 - "Keep Runs Out Of Git" setting, off by default, which adds the Runs folder to `.gitignore` (#4)
+- The current Step follows Claude Code: when it starts a Skill of the Workflow Run you last started or opened, the Run moves to that Step. The path at a branch stays yours to choose, by clicking it or by typing the Skill's command (#5)
