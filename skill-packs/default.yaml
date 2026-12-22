@@ -1,0 +1,88 @@
+# The Default Skill Pack, built on the open-source mattpocock-skills (https://github.com/mattpocock/skills).
+# Not affiliated with or endorsed by Matt Pocock.
+#
+# Titles and `when` texts are shown to the user: add each one to l10n/bundle.l10n.json.
+
+# Skills by name, as installed in the Agent. This file never contains copies of them.
+skills:
+  - code-review
+  - codebase-design
+  - diagnosing-bugs
+  - grill-with-docs
+  - improve-codebase-architecture
+  - pr
+  - prototype
+  - tdd
+
+# A Workflow starts at its first Step. `next` is the id of the following Step, or a list of paths when the user has to
+# choose (a branch). A Step without `next` ends the Workflow.
+workflows:
+  - id: new-feature
+    title: New feature
+    steps:
+      - id: grill
+        skill: grill-with-docs
+        next:
+          - { step: prototype, when: Needs a prototype }
+          - { step: tdd, when: Design is clear }
+      - { id: prototype, skill: prototype, next: tdd }
+      - { id: tdd, skill: tdd, next: code-review }
+      - { id: code-review, skill: code-review, next: pr }
+      - { id: pr, skill: pr }
+
+  - id: bug-fix
+    title: Bug fix
+    steps:
+      # This Skill also fixes the bug, unless the code gives it no good place for a regression test.
+      - id: diagnose
+        skill: diagnosing-bugs
+        next:
+          - { step: improve-architecture, when: Hard to test }
+          - { step: code-review, when: Bug is fixed }
+      - { id: improve-architecture, skill: improve-codebase-architecture, next: tdd }
+      - { id: tdd, skill: tdd, next: code-review }
+      - { id: code-review, skill: code-review, next: pr }
+      - { id: pr, skill: pr }
+
+  - id: refactor
+    title: Refactor
+    steps:
+      - id: improve-architecture
+        skill: improve-codebase-architecture
+        next:
+          - { step: design, when: Interface to design }
+          - { step: tdd, when: Design is clear }
+      - { id: design, skill: codebase-design, next: tdd }
+      - { id: tdd, skill: tdd, next: code-review }
+      - { id: code-review, skill: code-review, next: pr }
+      - { id: pr, skill: pr }
+
+  - id: pr-review
+    title: PR review
+    steps:
+      - id: code-review
+        skill: code-review
+        next:
+          - { step: tdd, when: Fixes needed }
+          - { step: pr, when: No fixes needed }
+      - { id: tdd, skill: tdd, next: pr }
+      - { id: pr, skill: pr }
+
+# Each check is either `fileExists`, or a `heading` that must be in at least one of the files of `inAnyOf`.
+setupChecks:
+  - id: issue-tracker
+    title: Issue Tracker chosen
+    fileExists: docs/agents/issue-tracker.md
+  - id: domain-docs
+    title: Domain docs located
+    fileExists: docs/agents/domain.md
+  - id: agent-instructions
+    title: Agent instructions mention the Skills
+    heading: "## Agent skills"
+    inAnyOf: [CLAUDE.md, AGENTS.md]
+
+# Regular expressions (JavaScript, with the `m` and `u` flags) that find where each question and its recommended answer
+# start. `question` must capture `number` and `title`.
+questionRound:
+  question: '^❓ \*\*Q(?<number>\d+)\*\* - \*\*(?<title>.+?)\*\*:'
+  recommendation: '^➡️'

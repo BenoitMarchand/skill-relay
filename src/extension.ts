@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import defaultSkillPack from "../skill-packs/default.yaml";
 import { createCore, type AgentAdapter, type FromView } from "./core";
 
 // Placeholder until the Claude Code Adapter exists (#5).
@@ -8,7 +9,11 @@ const adapter: AgentAdapter = { name: "Claude Code" };
 const emptyTree: vscode.TreeDataProvider<never> = { getTreeItem: (e) => e, getChildren: () => [] };
 
 export function activate(context: vscode.ExtensionContext): void {
-  const core = createCore({ adapter, translate: (message) => vscode.l10n.t(message) });
+  const core = createCore({
+    adapter,
+    translate: (message, ...args) => vscode.l10n.t(message, ...args),
+    defaultSkillPack,
+  });
   let panel: vscode.WebviewPanel | undefined;
 
   const openWorkflow = () => {

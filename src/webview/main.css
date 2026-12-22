@@ -1,0 +1,60 @@
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.workflows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.workflows button {
+  padding: 4px 12px;
+  border: 1px solid var(--vscode-contrastBorder, transparent);
+  border-radius: 2px;
+  font: inherit;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  cursor: pointer;
+}
+
+.workflows button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.workflows button[aria-pressed="true"] {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border-color: var(--vscode-contrastActiveBorder, transparent);
+}
+
+.graph {
+  flex: 1;
+  min-height: 0;
+}
+
+.error {
+  padding: 0 16px;
+}
+
+.error li {
+  white-space: pre-wrap;
+  font-family: var(--vscode-editor-font-family);
+}
+
+/* VS Code's theme decides the graph's colours, whatever colour scheme the operating system uses. */
+.graph .react-flow {
+  --xy-background-color: transparent;
+  --xy-node-color: var(--vscode-editorWidget-foreground);
+  --xy-node-background-color: var(--vscode-editorWidget-background);
+  --xy-node-border: 1px solid var(--vscode-contrastBorder, var(--vscode-descriptionForeground));
+  --xy-edge-stroke: var(--vscode-descriptionForeground);
+  --xy-edge-label-color: var(--vscode-editor-foreground);
+  --xy-edge-label-background-color: var(--vscode-editor-background);
+  --xy-handle-background-color: var(--vscode-descriptionForeground);
+  --xy-handle-border-color: var(--vscode-editor-background);
+}

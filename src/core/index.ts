@@ -4,27 +4,31 @@
  * and the state to display goes out to views.
  */
 
+import { loadSkillPack } from "./skillPack";
+import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
+
+export type { GraphEdge, GraphNode, WorkflowGraph } from "./workflowGraph";
+
 export interface AgentAdapter {
   readonly name: string;
 }
 
-export interface Step {
-  id: string;
-  skill: string;
-}
-
-export interface Workflow {
+export interface WorkflowSummary {
   id: string;
   title: string;
-  steps: Step[];
 }
 
-export interface ViewState {
-  workflow: Workflow;
-}
+export type ViewState =
+  | {
+      kind: "workflows";
+      workflows: WorkflowSummary[];
+      /** The Workflow being viewed. */
+      graph: WorkflowGraph;
+    }
+  | { kind: "error"; title: string; details: string[] };
 
 /** Messages a view sends to the Core. */
-export type FromView = { type: "ready" };
+export type FromView = { type: "ready" } | { type: "selectWorkflow"; workflowId: string };
 
 /** Messages the Core sends to a view. */
 export type ToView = { type: "state"; state: ViewState };
@@ -33,31 +37,37 @@ export interface ViewPort {
   post(message: ToView): void;
 }
 
-// Walking skeleton: a single built-in Workflow until the Default Skill Pack is loaded (#3).
-const skeletonWorkflow: Workflow = {
-  id: "new-feature",
-  title: "New feature",
-  steps: [{ id: "grill", skill: "grill-with-docs" }],
-};
-
 export interface CoreDeps {
   adapter: AgentAdapter;
-  /** Translates a user-facing English string; the shell plugs in VS Code's l10n. */
-  translate: (message: string) => string;
+  /** Translates a user-facing English string, filling `{0}`-style placeholders; the shell plugs in VS Code's l10n. */
+  translate: (message: string, ...args: (string | number)[]) => string;
+  /** The Default Skill Pack's YAML manifest. */
+  defaultSkillPack: string;
 }
 
-export function createCore({ translate }: CoreDeps) {
-  const state = (): ViewState => ({
-    workflow: { ...skeletonWorkflow, title: translate(skeletonWorkflow.title) },
-  });
+export function createCore({ translate, defaultSkillPack }: CoreDeps) {
+  const loaded = loadSkillPack(defaultSkillPack, translate);
+  const workflows = loaded.ok ? loaded.pack.workflows : [];
 
   return {
     attachView(view: ViewPort) {
+      let viewed = workflows[0];
+
+      const state = (): ViewState =>
+        loaded.ok
+          ? {
+              kind: "workflows",
+              workflows: workflows.map(({ id, title }) => ({ id, title: translate(title) })),
+              graph: layOutWorkflow(viewed, translate),
+            }
+          : { kind: "error", title: translate("The Default Skill Pack can't be loaded"), details: loaded.errors };
+
       return {
         receive(message: FromView): void {
-          if (message.type === "ready") {
-            view.post({ type: "state", state: state() });
+          if (message.type === "selectWorkflow") {
+            viewed = workflows.find(({ id }) => id === message.workflowId) ?? viewed;
           }
+          view.post({ type: "state", state: state() });
         },
       };
     },
