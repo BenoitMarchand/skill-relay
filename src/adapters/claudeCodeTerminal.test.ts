@@ -43,6 +43,13 @@ describe("Sending Answers to Claude Code", () => {
     expect([...closed.typed, ...other.typed, ...copied]).toEqual([]);
   });
 
+  test("they reach a terminal that runs Claude Code without a shell", async () => {
+    running("mine");
+    const terminal = fakeTerminal(process.pid);
+    expect(await send(ANSWERS, [terminal])).toEqual({ sentTo: "session", copied: [] });
+    expect(terminal.typed).toHaveLength(2);
+  });
+
   test("control characters can't end the paste early", async () => {
     running("mine");
     const shell = fakeTerminal(process.ppid);

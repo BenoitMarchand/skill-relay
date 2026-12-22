@@ -7,7 +7,7 @@ import { ifExists, readJson } from "./files";
 
 /** The part of VS Code's terminals that matters here. */
 export interface Terminal {
-  /** The terminal's shell. */
+  /** The process the terminal started, normally a shell. */
   readonly processId: PromiseLike<number | undefined>;
   /** Types the text, followed by Enter unless `execute` is false. */
   sendText(text: string, execute?: boolean): void;
@@ -53,7 +53,7 @@ export function createAnswerSender({ configDir, terminals, clipboard }: AnswerSe
   };
 }
 
-/** The terminal whose shell started the session's process, directly or not. */
+/** The terminal that runs the session's process, normally through its shell. */
 async function findTerminal(configDir: string, terminals: readonly Terminal[], session: string): Promise<Terminal | undefined> {
   if (terminals.length === 0) return undefined;
   const pids = await processesOf(configDir, session);
@@ -62,11 +62,11 @@ async function findTerminal(configDir: string, terminals: readonly Terminal[], s
   const [parents, shells] = await Promise.all([parentProcesses(), Promise.all(terminals.map(({ processId }) => processId))]);
   for (const pid of pids) {
     const seen = new Set<number>();
-    // A process that has ended has no parent here.
-    for (let parent = parents.get(pid); parent && !seen.has(parent); parent = parents.get(parent)) {
-      const found = shells.indexOf(parent);
+    // One that has ended isn't in the list, though its file may still be there.
+    for (let current: number | undefined = pid; current && parents.has(current) && !seen.has(current); current = parents.get(current)) {
+      const found = shells.indexOf(current);
       if (found >= 0) return terminals[found];
-      seen.add(parent);
+      seen.add(current);
     }
   }
   return undefined;

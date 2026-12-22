@@ -4,7 +4,7 @@
  * and the state to display goes out to views.
  */
 
-import { Exchanges, type AnswersSentTo, type RoundView } from "./exchanges";
+import { OpenRounds, type AnswersSentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
@@ -17,7 +17,7 @@ import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
 import { choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
-export type { AnswersSentTo, QuestionCard, RoundView } from "./exchanges";
+export type { AnswersSentTo, QuestionCard, RoundView } from "./openRounds";
 export type { RunProgress } from "./runProgress";
 export type { RunSummary } from "./runList";
 export type { SkillStarter } from "./stepDetection";
@@ -135,7 +135,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   /** By Run id: the Skills the Agent has started while the Run waits at a branch. They count once the path is chosen. */
   const heldSkills = new Map<string, string[]>();
 
-  const exchanges = new Exchanges(translate, adapter.name, (text, session) => adapter.sendAnswers(text, session), () => refreshAll());
+  const openRounds = new OpenRounds(translate, adapter.name, (text, session) => adapter.sendAnswers(text, session), () => refreshAll());
 
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
@@ -160,20 +160,26 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const mayBeFromPack = ({ namespace }: InstalledSkill) =>
     namespace === undefined || (loaded.ok && namespace === loaded.pack.namespace);
 
-  const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
-    const runId = activeRunId;
-    if (event.type === "userMessage") exchanges.userWrote(event.session);
-    if (event.type === "agentMessage" && loaded.ok && runId !== undefined && !isFinished(runId)) {
-      exchanges.agentWrote(runId, event, loaded.pack.questionRound);
-    }
-    if (event.type !== "skillStarted" || runId === undefined || !mayBeFromPack(event.skill)) return;
-    const { skill, startedBy } = event;
-    await updateRun(runId, (run, workflow) => {
-      const moved = moveToSkill(run, workflow, skill.name, startedBy);
-      if (positionOf(moved, workflow).at === "branch") heldSkills.set(runId, [...(heldSkills.get(runId) ?? []), skill.name]);
+  const followSkill = async (runId: string, skill: string, startedBy: SkillStarter): Promise<void> =>
+    updateRun(runId, (run, workflow) => {
+      const moved = moveToSkill(run, workflow, skill, startedBy);
+      if (positionOf(moved, workflow).at === "branch") heldSkills.set(runId, [...(heldSkills.get(runId) ?? []), skill]);
       else heldSkills.delete(runId);
       return moved;
     });
+
+  const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
+    const runId = activeRunId;
+    switch (event.type) {
+      case "userMessage":
+        return openRounds.userWrote(event.session);
+      case "agentMessage":
+        if (!loaded.ok || runId === undefined || isFinished(runId)) return;
+        return openRounds.agentWrote(runId, event, loaded.pack.questionRound);
+      case "skillStarted":
+        if (runId === undefined || !mayBeFromPack(event.skill)) return;
+        return followSkill(runId, event.skill.name, event.startedBy);
+    }
   };
 
   return {
@@ -210,7 +216,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             kind: "workflows",
             workflows: summaries,
             ...showProgress(graph, viewed.runId!, run, workflow, translate),
-            ...exchanges.show(viewed.runId!),
+            ...openRounds.show(viewed.runId!),
           };
         }
 
@@ -246,7 +252,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       };
 
       const answer = async (runId: string, roundId: string, answers: string[]) => {
-        const round = await exchanges.answer(runId, roundId, answers);
+        const round = await openRounds.answer(runId, roundId, answers);
         if (!round) return;
         await updateRun(runId, (run, workflow) => {
           const position = positionOf(run, workflow);

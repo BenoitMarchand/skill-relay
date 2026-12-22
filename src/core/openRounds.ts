@@ -1,4 +1,5 @@
-import { formatAnswers, isRecognised, rawRound, readRound, type QuestionRound } from "./questionRound";
+import type { AgentEvent } from "./index";
+import { formatAnswers, isRecognised, labelOf, rawRound, readRound, type QuestionRound } from "./questionRound";
 import type { QuestionRoundPattern } from "./skillPack";
 import type { Translate } from "./translate";
 import { messageOf } from "./yamlText";
@@ -37,10 +38,10 @@ interface OpenRound {
 }
 
 /** What is going on between the Agent and the user in each Workflow Run: a Question Round to answer, or Answers to paste. */
-export class Exchanges {
+export class OpenRounds {
   private readonly rounds = new Map<string, OpenRound>();
   /** By Run id: the session whose Answers wait on the clipboard. */
-  private readonly toPaste = new Map<string, string>();
+  private readonly awaitingPaste = new Map<string, string>();
   private lastId = 0;
 
   constructor(
@@ -51,23 +52,23 @@ export class Exchanges {
   ) {}
 
   /** Opens the Question Round in the Agent's message, if there is one. */
-  agentWrote(runId: string, message: { text: string; endsTurn: boolean; session: string }, pattern: QuestionRoundPattern): void {
+  agentWrote(runId: string, message: Extract<AgentEvent, { type: "agentMessage" }>, pattern: QuestionRoundPattern): void {
     const { text, endsTurn, session } = message;
     // Until its turn ends the Agent isn't waiting for the user, so other questions in its text are only musings.
     const round = readRound(text, pattern) ?? (endsTurn ? rawRound(text) : undefined);
     if (!round) return;
     const open = this.rounds.get(runId);
-    // Such as a reminder that the round is still to be answered.
-    if (open?.session === session && !open.sending && isRecognised(open.round) && !isRecognised(round)) return;
+    // Such as a reminder that the round is still to be answered, or another session's question.
+    if (open && !open.sending && isRecognised(open.round) && !isRecognised(round)) return;
     this.rounds.set(runId, { id: String(++this.lastId), session, round, sending: false });
-    this.toPaste.delete(runId);
+    this.awaitingPaste.delete(runId);
     this.onChange();
   }
 
   /** The user went on in the Agent itself, so nothing there waits for an Answer any more. */
   userWrote(session: string): void {
     for (const [runId, open] of this.rounds) if (open.session === session) this.rounds.delete(runId);
-    for (const [runId, waiting] of this.toPaste) if (waiting === session) this.toPaste.delete(runId);
+    for (const [runId, waiting] of this.awaitingPaste) if (waiting === session) this.awaitingPaste.delete(runId);
     this.onChange();
   }
 
@@ -81,7 +82,7 @@ export class Exchanges {
     open.sending = true;
     try {
       const sentTo = await this.send(text, open.session);
-      if (sentTo === "clipboard") this.toPaste.set(runId, open.session);
+      if (sentTo === "clipboard") this.awaitingPaste.set(runId, open.session);
     } catch (error) {
       open.sending = false;
       open.error = this.translate("The Answers could not be sent: {0}", messageOf(error));
@@ -96,7 +97,7 @@ export class Exchanges {
     const open = this.rounds.get(runId);
     return {
       ...(open && { round: this.showRound(open) }),
-      ...(this.toPaste.has(runId) && {
+      ...(this.awaitingPaste.has(runId) && {
         notice: this.translate("Your Answers are on the clipboard: paste them into {0}", this.agentName),
       }),
     };
@@ -107,11 +108,11 @@ export class Exchanges {
       id,
       ...(intro && { intro }),
       ...(outro && { outro }),
-      cards: questions.map(({ number, title, text, recommendation }) => ({
-        ...(number !== undefined && { label: `Q${number}`, title }),
-        question: text,
-        ...(recommendation && { recommendation }),
-      })),
+      cards: questions.map((question) => {
+        const { title, text, recommendation } = question;
+        const label = labelOf(question);
+        return { ...(label && { label, title }), question: text, ...(recommendation && { recommendation }) };
+      }),
       recommendationLabel: this.translate("Recommended"),
       acceptLabel: this.translate("Accept Recommendation"),
       answerLabel: this.translate("Your Answer"),

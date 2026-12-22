@@ -6,10 +6,7 @@ import "./main.css";
 import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RoundView, StartForm, ToView, ViewState, WorkflowGraph, WorkflowSummary } from "../core";
 
 /** Answers being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
-interface Drafts {
-  roundId: string;
-  answers: string[];
-}
+type Drafts = Record<RoundView["id"], string[]>;
 
 declare function acquireVsCodeApi(): {
   postMessage(message: FromView): void;
@@ -120,16 +117,13 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
 
 /** The Question Cards of a round, whose Answers are sent together. */
 function Round({ round }: { round: RoundView }) {
-  const [answers, setAnswers] = useState(() => {
-    const drafts = vscode.getState();
-    return drafts?.roundId === round.id ? drafts.answers : round.cards.map(() => "");
-  });
+  const [answers, setAnswers] = useState(() => vscode.getState()?.[round.id] ?? round.cards.map(() => ""));
   // Every reply of the Core brings a new round, so this also tells whether one is still awaited.
   const [submitted, setSubmitted] = useState<RoundView>();
   const setAnswer = (index: number, answer: string) => {
     const changed = answers.map((other, i) => (i === index ? answer : other));
     setAnswers(changed);
-    vscode.setState({ roundId: round.id, answers: changed });
+    vscode.setState({ ...vscode.getState(), [round.id]: changed });
   };
   return (
     <form

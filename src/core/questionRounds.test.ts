@@ -117,6 +117,22 @@ describe("Showing a Question Round", () => {
     expect(cards()).toEqual([{ question: text }]);
   });
 
+  test("a line across the last question doesn't cut it", async () => {
+    const { says, cards } = await openRun();
+    says("❓ **Q1** - **A**: One?\n\n---\n\nMore.\n\n➡️ Yes.");
+    expect(cards()).toEqual([{ label: "Q1", title: "A", question: "One?\n\n---\n\nMore.", recommendation: "Yes." }]);
+  });
+
+  test.each([
+    ["first", "❓ **Q1** **A**\nOne?\n\n➡️ Yes.\n\n❓ **Q2** - **B**: Two?\n\n➡️ No."],
+    ["middle", "❓ **Q1** - **A**: One?\n\n❓ **Q2** **B**\nTwo?\n\n❓ **Q3** - **C**: Three?"],
+    ["last", "❓ **Q1** - **A**: One?\n\n➡️ Yes.\n\n❓ **Q2** **B**\nTwo?\n\n➡️ No."],
+  ])("when only the %s question is written in another way, the whole text is shown instead", async (_, text) => {
+    const { says, cards } = await openRun();
+    says(text);
+    expect(cards()).toEqual([{ question: text }]);
+  });
+
   test.each([
     ["asks nothing", "Done. All tests pass.", true],
     ["only has a question mark in code", "Done, with `a?.b`:\n```ts\nconst x = a ? b : c;\n```\nand https://example.com/?q=1", true],
@@ -127,10 +143,11 @@ describe("Showing a Question Round", () => {
     expect(cards()).toBeUndefined();
   });
 
-  test("a later round replaces it, but a passing question from the same session doesn't", async () => {
+  test("a later round replaces it, but a passing question from any session doesn't", async () => {
     const { says, cards } = await openRun();
     says(round);
     says("The search is over. Could you answer the questions above?");
+    says("Shall I merge?", { session: "s2" });
     expect(cards()).toHaveLength(2);
     says("❓ **Q3** - **Next**: Go on?");
     expect(cards()).toMatchObject([{ label: "Q3" }]);
