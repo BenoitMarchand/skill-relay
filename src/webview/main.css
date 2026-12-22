@@ -24,15 +24,16 @@ h2 {
   font-size: 1.2em;
 }
 
-form {
+header form {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-input {
-  width: 18em;
+input,
+textarea {
+  box-sizing: border-box;
   padding: 4px 6px;
   border: 1px solid var(--vscode-input-border, var(--vscode-descriptionForeground));
   border-radius: 2px;
@@ -41,7 +42,17 @@ input {
   background: var(--vscode-input-background);
 }
 
-input::placeholder {
+input {
+  width: 18em;
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+input::placeholder,
+textarea::placeholder {
   color: var(--vscode-input-placeholderForeground);
 }
 
@@ -65,17 +76,64 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+textarea:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
 
-form button,
+header form button,
+.submit button,
 .actions button,
 .workflows button[aria-pressed="true"] {
   color: var(--vscode-button-foreground);
   background: var(--vscode-button-background);
   border-color: var(--vscode-contrastActiveBorder, transparent);
+}
+
+.notice:empty {
+  display: none;
+}
+
+.round {
+  max-height: 65%;
+  overflow-y: auto;
+  padding: 0 16px 12px;
+}
+
+.round > * {
+  max-width: 60em;
+}
+
+.card {
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-descriptionForeground)));
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background);
+}
+
+.card h3 {
+  margin: 0;
+  font-size: 1.1em;
+}
+
+.recommendation {
+  margin-top: 12px;
+}
+
+/* The Agent's own text, line breaks included. */
+.text {
+  margin: 8px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .graph {

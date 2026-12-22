@@ -1,8 +1,9 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { AgentAdapter, InstalledSkill } from "../core";
 import { followSessions } from "./claudeCodeSession";
-import { ifExists } from "./files";
+import { createAnswerSender, type Clipboard, type Terminal } from "./claudeCodeTerminal";
+import { ifExists, readJson } from "./files";
 
 export interface ClaudeCodeOptions {
   /** Claude Code's own folder, normally `~/.claude`. */
@@ -11,6 +12,9 @@ export interface ClaudeCodeOptions {
   projectDirs: string[];
   /** Milliseconds between two looks at the session transcripts. */
   pollInterval?: number;
+  /** The integrated terminals open now. */
+  terminals: () => readonly Terminal[];
+  clipboard: Clipboard;
 }
 
 interface PluginInstall {
@@ -19,7 +23,13 @@ interface PluginInstall {
   projectPath?: string;
 }
 
-export function createClaudeCodeAdapter({ configDir, projectDirs, pollInterval = 1000 }: ClaudeCodeOptions): AgentAdapter {
+export function createClaudeCodeAdapter({
+  configDir,
+  projectDirs,
+  pollInterval = 1000,
+  terminals,
+  clipboard,
+}: ClaudeCodeOptions): AgentAdapter {
   /** Later settings win: the user's, then each project's shared and local ones. */
   const enabledPlugins = async (): Promise<Record<string, boolean>> => {
     const files = [
@@ -66,6 +76,7 @@ export function createClaudeCodeAdapter({ configDir, projectDirs, pollInterval =
       return [...own.flat().map((name) => ({ name })), ...fromPlugins];
     },
     followSession: (listener) => followSessions({ configDir, projectDirs, pollInterval }, listener),
+    sendAnswers: createAnswerSender({ configDir, terminals, clipboard }),
   };
 }
 
@@ -89,9 +100,4 @@ async function skillsIn(dir: string): Promise<string[]> {
 
 async function isSkill(dir: string): Promise<boolean> {
   return (await ifExists(stat(join(dir, "SKILL.md")))) !== undefined;
-}
-
-async function readJson<T>(file: string): Promise<T | undefined> {
-  const text = await ifExists(readFile(file, "utf8"));
-  return text === undefined ? undefined : (JSON.parse(text) as T);
 }

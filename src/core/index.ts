@@ -4,6 +4,8 @@
  * and the state to display goes out to views.
  */
 
+import { Exchanges, type AnswersSentTo, type RoundView } from "./exchanges";
+import { toSavedAnswers } from "./questionRound";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
@@ -15,6 +17,7 @@ import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
 import { choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
+export type { AnswersSentTo, QuestionCard, RoundView } from "./exchanges";
 export type { RunProgress } from "./runProgress";
 export type { RunSummary } from "./runList";
 export type { SkillStarter } from "./stepDetection";
@@ -29,8 +32,10 @@ export interface InstalledSkill {
 /** Something that happened in the Agent's session. */
 export type AgentEvent =
   | { type: "skillStarted"; skill: InstalledSkill; startedBy: SkillStarter }
-  /** Text the Agent wrote to the user. */
-  | { type: "agentMessage"; text: string };
+  /** Text the Agent wrote to the user. When it ends the Agent's turn, the Agent now waits for the user. */
+  | { type: "agentMessage"; text: string; endsTurn: boolean; session: string }
+  /** The user wrote to the Agent, whether by hand or through `sendAnswers`. */
+  | { type: "userMessage"; session: string };
 
 /** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
@@ -39,6 +44,8 @@ export interface AgentAdapter {
   listSkills(): Promise<InstalledSkill[]>;
   /** Calls back for each event of the Agent's sessions in this workspace from now on. Returns a function that stops this. */
   followSession(listener: (event: AgentEvent) => void): () => void;
+  /** Hands the text to the session, named as in its events, or else to the clipboard. */
+  sendAnswers(text: string, session: string): Promise<AnswersSentTo>;
 }
 
 export interface WorkflowSummary {
@@ -58,6 +65,10 @@ export type ViewState =
       start?: StartForm;
       /** What the user should know or do now. */
       hint?: string;
+      /** The Question Round to answer in this Run. */
+      round?: RoundView;
+      /** What became of the Answers, when the user still has to do something with them. */
+      notice?: string;
     }
   | {
       kind: "error";
@@ -82,7 +93,9 @@ export type FromView =
   | { type: "selectRun"; runId: string }
   | { type: "startRun"; workflowId: string; ticket: string }
   | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
-  | { type: "choosePath"; runId: string; from: string; to: string };
+  | { type: "choosePath"; runId: string; from: string; to: string }
+  /** One Answer per card, in the same order. Blank ones are left out. */
+  | { type: "sendAnswers"; roundId: string; answers: string[] };
 
 /** Messages the Core sends to a view. */
 export type ToView = { type: "state"; state: ViewState };
@@ -122,6 +135,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   /** By Run id: the Skills the Agent has started while the Run waits at a branch. They count once the path is chosen. */
   const heldSkills = new Map<string, string[]>();
 
+  const exchanges = new Exchanges(translate, adapter.name, (text, session) => adapter.sendAnswers(text, session), () => refreshAll());
+
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
   };
@@ -147,6 +162,10 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
     const runId = activeRunId;
+    if (event.type === "userMessage") exchanges.userWrote(event.session);
+    if (event.type === "agentMessage" && loaded.ok && runId !== undefined && !isFinished(runId)) {
+      exchanges.agentWrote(runId, event, loaded.pack.questionRound);
+    }
     if (event.type !== "skillStarted" || runId === undefined || !mayBeFromPack(event.skill)) return;
     const { skill, startedBy } = event;
     await updateRun(runId, (run, workflow) => {
@@ -191,6 +210,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             kind: "workflows",
             workflows: summaries,
             ...showProgress(graph, viewed.runId!, run, workflow, translate),
+            ...exchanges.show(viewed.runId!),
           };
         }
 
@@ -225,6 +245,16 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         viewed = { workflowId, runId: activeRunId };
       };
 
+      const answer = async (runId: string, roundId: string, answers: string[]) => {
+        const round = await exchanges.answer(runId, roundId, answers);
+        if (!round) return;
+        await updateRun(runId, (run, workflow) => {
+          const position = positionOf(run, workflow);
+          const step = position.at === "end" ? undefined : position.step.id;
+          return { ...run, answers: [...(run.answers ?? []), ...toSavedAnswers(round, answers, step, new Date())] };
+        });
+      };
+
       /** Undefined when the message only concerns what this view shows. */
       const handleRunMessage = (message: FromView): Promise<void> | undefined => {
         switch (message.type) {
@@ -234,6 +264,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             return updateRun(message.runId, (run, workflow) =>
               finishStep(run, workflow, message.stepId, message.state),
             );
+          case "sendAnswers":
+            return viewed.runId === undefined ? undefined : answer(viewed.runId, message.roundId, message.answers);
           case "choosePath":
             return updateRun(message.runId, (run, workflow) => {
               const chosen = choosePath(run, workflow, message.from, message.to);

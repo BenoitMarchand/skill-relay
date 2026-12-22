@@ -59,5 +59,11 @@
   "Open Workflow Run": "Open Workflow Run",
   "The Workflow Run could not be saved: {0}": "The Workflow Run could not be saved: {0}",
   "The Workflow Runs could not be read: {0}": "The Workflow Runs could not be read: {0}",
-  "The .gitignore file could not be changed: {0}": "The .gitignore file could not be changed: {0}"
+  "The .gitignore file could not be changed: {0}": "The .gitignore file could not be changed: {0}",
+  "Recommended": "Recommended",
+  "Accept Recommendation": "Accept Recommendation",
+  "Your Answer": "Your Answer",
+  "Send Answers": "Send Answers",
+  "The Answers could not be sent: {0}": "The Answers could not be sent: {0}",
+  "Your Answers are on the clipboard: paste them into {0}": "Your Answers are on the clipboard: paste them into {0}"
 }

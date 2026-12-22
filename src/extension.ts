@@ -22,6 +22,8 @@ export function activate(context: vscode.ExtensionContext): void {
     adapter: createClaudeCodeAdapter({
       configDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
       projectDirs: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
+      terminals: () => vscode.window.terminals,
+      clipboard: vscode.env.clipboard,
     }),
     translate: (message, ...args) => vscode.l10n.t(message, ...args),
     defaultSkillPack,
