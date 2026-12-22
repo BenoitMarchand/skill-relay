@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join, relative, resolve } from "node:path";
-import type { AgentAdapter } from "../core";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import type { AgentAdapter, InstalledSkill } from "../core";
 
 export interface ClaudeCodeOptions {
   /** Claude Code's own folder, normally `~/.claude`. */
@@ -29,13 +29,14 @@ export function createClaudeCodeAdapter({ configDir, projectDirs }: ClaudeCodeOp
     return Object.assign({}, ...settings.map((s) => s?.enabledPlugins));
   };
 
-  const pluginSkills = async (): Promise<string[]> => {
+  const pluginSkills = async (): Promise<InstalledSkill[]> => {
     const [installed, enabled] = await Promise.all([
       readJson<{ plugins?: Record<string, PluginInstall[]> }>(join(configDir, "plugins", "installed_plugins.json")),
       enabledPlugins(),
     ]);
     const installs = Object.entries(installed?.plugins ?? {})
-      .filter(([id]) => enabled[id] !== false)
+      // Like Claude Code, take a plugin that the settings don't mention as disabled.
+      .filter(([id]) => enabled[id])
       .flatMap(([id, entries]) => entries.map((entry) => ({ id, ...entry })))
       .filter(({ projectPath }) => !projectPath || projectDirs.some((dir) => relative(dir, projectPath) === ""));
 
@@ -46,7 +47,7 @@ export function createClaudeCodeAdapter({ configDir, projectDirs }: ClaudeCodeOp
         );
         const plugin = manifest?.name ?? id.split("@")[0];
         const places = ["skills", ...[manifest?.skills ?? []].flat()].map((place) => resolve(installPath, place));
-        return (await Promise.all(places.map(skillsIn))).flat().map((skill) => `${plugin}:${skill}`);
+        return (await Promise.all(places.map(skillsIn))).flat().map((name) => ({ namespace: plugin, name }));
       }),
     );
     return skills.flat();
@@ -55,11 +56,22 @@ export function createClaudeCodeAdapter({ configDir, projectDirs }: ClaudeCodeOp
   return {
     name: "Claude Code",
     async listSkills() {
-      const ownPlaces = [configDir, ...projectDirs.map((dir) => join(dir, ".claude"))].map((dir) => join(dir, "skills"));
-      const skills = await Promise.all([...ownPlaces.map(skillsIn), pluginSkills()]);
-      return [...new Set(skills.flat())];
+      const projectPlaces = (await Promise.all(projectDirs.map(upToRepoRoot))).flat().map((dir) => join(dir, ".claude"));
+      const ownPlaces = [...new Set([configDir, ...projectPlaces])].map((dir) => join(dir, "skills"));
+      const [own, fromPlugins] = await Promise.all([Promise.all(ownPlaces.map(skillsIn)), pluginSkills()]);
+      return [...own.flat().map((name) => ({ name })), ...fromPlugins];
     },
   };
+}
+
+/** The folder and its parents up to the root of its repo, where Claude Code looks for Skills. Only itself outside a repo. */
+async function upToRepoRoot(folder: string): Promise<string[]> {
+  const folders: string[] = [];
+  for (let dir = resolve(folder); ; dir = dirname(dir)) {
+    folders.push(dir);
+    if (await ifExists(stat(join(dir, ".git")))) return folders;
+    if (dirname(dir) === dir) return [folder];
+  }
 }
 
 /** The Skill at this folder, or else the Skills directly inside it. */

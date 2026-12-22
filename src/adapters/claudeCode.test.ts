@@ -13,11 +13,13 @@ const write = (file: string, content: unknown = "") => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content));
 };
-const listSkills = async () => {
-  const adapter = createClaudeCodeAdapter({ configDir: join(root, "config"), projectDirs: [join(root, "project")] });
-  return (await adapter.listSkills()).sort();
+/** The installed Skills, written the way Claude Code shows them. */
+const listSkills = async (projectDir = "project") => {
+  const adapter = createClaudeCodeAdapter({ configDir: join(root, "config"), projectDirs: [join(root, projectDir)] });
+  const skills = await adapter.listSkills();
+  return skills.map(({ namespace, name }) => (namespace ? `${namespace}:${name}` : name)).sort();
 };
-/** Installs a plugin with the Skill "tdd" at its default place and "pr" at a place its manifest declares. */
+/** Installs and enables a plugin with the Skill "tdd" at its default place and "pr" at a place its manifest declares. */
 const installPlugin = (entry: object = { scope: "user" }) => {
   write("plugin/.claude-plugin/plugin.json", { name: "pack", skills: ["./extra/pr"] });
   write("plugin/skills/tdd/SKILL.md");
@@ -26,6 +28,7 @@ const installPlugin = (entry: object = { scope: "user" }) => {
     version: 2,
     plugins: { "pack@market": [{ installPath: join(root, "plugin"), ...entry }] },
   });
+  write("config/settings.json", { enabledPlugins: { "pack@market": true } });
 };
 
 describe("Installed Skills in Claude Code", () => {
@@ -49,6 +52,27 @@ describe("Installed Skills in Claude Code", () => {
     installPlugin();
     write("config/settings.json", { enabledPlugins: { "pack@market": false } });
     expect(await listSkills()).toEqual([]);
+  });
+
+  test("a plugin that was never enabled is not listed", async () => {
+    installPlugin();
+    write("config/settings.json", {});
+    expect(await listSkills()).toEqual([]);
+  });
+
+  test("opening a subfolder of a repo also lists the Skills of its parent folders, up to the repo's root", async () => {
+    write("skills-above/.claude/skills/outside/SKILL.md");
+    write("skills-above/repo/.git/HEAD");
+    write("skills-above/repo/.claude/skills/shared/SKILL.md");
+    write("skills-above/repo/packages/.claude/skills/packages/SKILL.md");
+    write("skills-above/repo/packages/app/.claude/skills/app/SKILL.md");
+    expect(await listSkills("skills-above/repo/packages/app")).toEqual(["app", "packages", "shared"]);
+  });
+
+  test("outside a repo, parent folders are left alone", async () => {
+    write("folder/.claude/skills/outside/SKILL.md");
+    write("folder/app/.claude/skills/app/SKILL.md");
+    expect(await listSkills("folder/app")).toEqual(["app"]);
   });
 
   test("the project's settings win over the user's", async () => {

@@ -36,7 +36,7 @@ export interface QuestionRoundPattern {
 }
 
 export interface SkillPack {
-  /** What the Agent puts before the Skills' names when they come from a plugin, as in `namespace:skill`. */
+  /** Where the Skills come from, such as a plugin's name, to tell them apart from others of the same name. */
   namespace?: string;
   /** The web page that explains how to install the Skills. */
   installUrl?: string;
@@ -175,7 +175,7 @@ class ManifestReader {
     const { reached, loops } = walkSteps(steps);
     if (!this.allowLoops) {
       for (const loop of loops) {
-        this.error('"{0}": the Steps loop: {1}. The "Allow Loops" setting permits this.', path, loop.join(" → "));
+        this.error('"{0}": the Steps loop: {1}. The "Allow Loops" setting permits this.', path, loop.trail.join(" → "));
       }
     }
     steps.forEach(({ id }, i) => {

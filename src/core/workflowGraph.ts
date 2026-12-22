@@ -38,10 +38,10 @@ export function layOutWorkflow(workflow: Workflow, translate: Translate): Workfl
     step.next.map(({ step: to, when }) => ({ from: step.id, to, ...(when && { label: translate(when) }) })),
   );
 
-  const loops = walkSteps(steps).loops.map((loop) => ({ from: loop[loop.length - 2], to: loop[0] }));
-  const loopIndex = (edge: { from: string; to: string }) =>
-    loops.findIndex(({ from, to }) => from === edge.from && to === edge.to);
-  const forwardEdges = edges.filter((edge) => loopIndex(edge) < 0);
+  const { loops } = walkSteps(steps);
+  const loopOf = (edge: { from: string; to: string }) =>
+    loops.find(({ from, to }) => from === edge.from && to === edge.to);
+  const forwardEdges = edges.filter((edge) => !loopOf(edge));
 
   // Each Step goes one column after the last Step that leads forward to it.
   const columns = new Map<string, number>();
@@ -71,8 +71,8 @@ export function layOutWorkflow(workflow: Workflow, translate: Translate): Workfl
 
   const lastRow = (Math.max(...slots.map((column) => column.length)) - 1) / 2;
   const route = (edge: Omit<GraphEdge, "via">): GraphEdge => {
-    const loop = loopIndex(edge);
-    if (loop >= 0) return { ...edge, via: [], loopRow: lastRow + 1 + loop };
+    const loop = loopOf(edge);
+    if (loop) return { ...edge, via: [], loopRow: lastRow + 1 + loops.indexOf(loop) };
     return { ...edge, via: skippedBy(edge).map((column) => positionIn(column, edge)) };
   };
 

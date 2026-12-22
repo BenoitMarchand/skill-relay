@@ -3,9 +3,14 @@ import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { createCore, type AgentAdapter, type CoreDeps, type ToView } from "./index";
 
+/** Installed Skills are given as `name` or `namespace:name`. */
 const fakeAdapter = (installed: string[] = []): AgentAdapter => ({
   name: "Fake Agent",
-  listSkills: async () => installed,
+  listSkills: async () =>
+    installed.map((skill) => {
+      const [name, namespace] = skill.split(":").reverse();
+      return { namespace, name };
+    }),
 });
 /** Fills in `{0}`-style placeholders, like VS Code's l10n does, without translating. */
 const untranslated: CoreDeps["translate"] = (message, ...args) =>

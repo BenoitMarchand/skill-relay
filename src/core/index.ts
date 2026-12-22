@@ -10,10 +10,16 @@ import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
 
 export type { GraphEdge, GraphNode, GridPosition, WorkflowGraph } from "./workflowGraph";
 
+export interface InstalledSkill {
+  name: string;
+  /** Tells apart Skills of the same name, for example the plugin a Skill comes from. */
+  namespace?: string;
+}
+
 export interface AgentAdapter {
   readonly name: string;
-  /** Names of the installed Skills, written `namespace:skill` for those that come from a plugin. */
-  listSkills(): Promise<string[]>;
+  /** The Skills the Agent can run. The same Skill may be listed more than once. */
+  listSkills(): Promise<InstalledSkill[]>;
 }
 
 export interface WorkflowSummary {
@@ -49,14 +55,16 @@ export interface CoreDeps {
   allowLoops: boolean;
 }
 
-export interface MissingSkills {
+/** Ready to show to the user. */
+export interface MissingSkillsNotice {
   message: string;
   /** The web page that explains how to install them. */
   installUrl?: string;
 }
 
 export function createCore({ adapter, translate, defaultSkillPack, allowLoops }: CoreDeps) {
-  let loaded = loadSkillPack(defaultSkillPack, translate, allowLoops);
+  const load = (allow: boolean) => loadSkillPack(defaultSkillPack, translate, allow);
+  let loaded = load(allowLoops);
   const refreshers = new Set<() => void>();
 
   return {
@@ -94,16 +102,19 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops }:
 
     /** Reloads the Skill Pack and updates every view. */
     setAllowLoops(allow: boolean): void {
-      loaded = loadSkillPack(defaultSkillPack, translate, allow);
+      loaded = load(allow);
       for (const refresh of refreshers) refresh();
     },
 
     /** Compares the Skill Pack with what is installed in the Agent. Undefined when nothing is missing. */
-    async findMissingSkills(): Promise<MissingSkills | undefined> {
+    async findMissingSkills(): Promise<MissingSkillsNotice | undefined> {
       if (!loaded.ok) return undefined;
       const { skills, namespace, installUrl } = loaded.pack;
-      const installed = new Set(await adapter.listSkills());
-      const missing = skills.filter((skill) => !installed.has(skill) && !installed.has(`${namespace}:${skill}`));
+      const installed = await adapter.listSkills();
+      // Without a namespace, a Skill is one the user installed directly, which may be a copy of the pack's.
+      const usable = installed.filter((skill) => skill.namespace === undefined || skill.namespace === namespace);
+      const names = new Set(usable.map(({ name }) => name));
+      const missing = skills.filter((skill) => !names.has(skill));
       if (missing.length === 0) return undefined;
       return {
         message: translate(
