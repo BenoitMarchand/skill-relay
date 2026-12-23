@@ -14,7 +14,7 @@ One position in a **Workflow**: a single **Skill** to run at that point. The sam
 
 ## Skill Pack
 
-A set of **Skills** together with the **Workflows** built from them, its **Setup Checks**, and how its **Question Rounds** are written. It may also name where its Skills come from (its *namespace*, such as a plugin), to tell them apart from other Skills of the same name, and the page that explains how to install them. Users can add their own or third-party Skill Packs. A Skill Pack refers to Skills installed in the Agent; it does not contain copies of them.
+A set of **Skills** together with the **Workflows** built from them, its **Setup Checks**, and how its **Question Rounds** are written. It may also name where its Skills come from (its *namespace*, such as a plugin), to tell them apart from other Skills of the same name, and the page that explains how to install them. Users can add their own or third-party Skill Packs, to one repo or, in their home folder, for all their repos. A Skill Pack refers to Skills installed in the Agent; it does not contain copies of them.
 
 ## Default Skill Pack
 

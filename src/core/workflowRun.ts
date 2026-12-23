@@ -7,7 +7,7 @@ export type StepState = (typeof STEP_STATES)[number];
 
 /** One execution of a Workflow, exactly as its file in the repo describes it. */
 export interface WorkflowRun {
-  /** The Workflow's id. */
+  /** The Workflow's id, which starts with the Skill Pack's name and a `/` when a user added the pack. */
   workflow: string;
   /** A number such as `#4`, or a web address. */
   ticket?: string;
@@ -130,7 +130,7 @@ export function matchRun(loaded: LoadedRun, workflows: Workflow[], translate: Tr
   const { run } = loaded;
   const workflow = workflows.find(({ id }) => id === run.workflow);
   if (!workflow) {
-    return { ok: false, errors: [translate('There is no Workflow "{0}" in the Default Skill Pack', run.workflow)] };
+    return { ok: false, errors: [translate('There is no Workflow "{0}" in any Skill Pack', run.workflow)] };
   }
   const errors = findMismatches(run, workflow, translate);
   return errors.length > 0 ? { ok: false, errors } : { ok: true, run, workflow };

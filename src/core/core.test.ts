@@ -64,9 +64,14 @@ describe("Workflow graph", () => {
         type: "state",
         state: {
           kind: "workflows",
-          workflows: [
-            { id: "feature", title: "New feature" },
-            { id: "review", title: "PR review" },
+          packs: [
+            {
+              title: "Default Skill Pack",
+              workflows: [
+                { id: "feature", title: "New feature" },
+                { id: "review", title: "PR review" },
+              ],
+            },
           ],
           graph: {
             workflowId: "feature",
@@ -155,7 +160,7 @@ questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
     const { state } = openView(packWithTwoWorkflows, (message) => french[message] ?? message);
 
     expect(state()).toMatchObject({
-      workflows: [{ title: "Nouvelle fonctionnalité" }, { title: "PR review" }],
+      packs: [{ workflows: [{ title: "Nouvelle fonctionnalité" }, { title: "PR review" }] }],
       graph: {
         title: "Nouvelle fonctionnalité",
         edges: [{ label: "Needs a prototype" }, { label: "La conception est claire" }, {}],
@@ -193,12 +198,10 @@ describe("Invalid Skill Pack manifest", () => {
     expect(errorsFor(yaml)).toEqual(["The manifest must be a mapping"]);
   });
 
-  test("every missing section is reported at once", () => {
+  test("every missing section is reported at once, save the optional ones", () => {
     expect(errorsFor("{}")).toEqual([
       '"skills" must be a non-empty list',
       '"workflows" must be a non-empty list',
-      '"setupChecks" must be a list',
-      '"questionRound" must be a mapping',
     ]);
   });
 
@@ -225,6 +228,7 @@ describe("Invalid Skill Pack manifest", () => {
     ["a Step nothing leads to", "skill: review }", "skill: review }\n      - { id: lost, skill: tdd }", ['"workflows[1].steps[1]": no path leads to the Step "lost"']],
     ["a Setup Check that checks nothing", ", fileExists: docs/tracker.md", "", ['"setupChecks[0]" must have either "fileExists" or "heading" with "inAnyOf"']],
     ["a Setup Check that checks two things", "fileExists: docs/tracker.md", "fileExists: x, heading: y, inAnyOf: [z]", ['"setupChecks[0]" must have either "fileExists" or "heading" with "inAnyOf"']],
+    ["Setup Checks that aren't a list", "  - { id: tracker, title: Tracker chosen, fileExists: docs/tracker.md }", "  tracker: x", ['"setupChecks" must be a list']],
     ["a misspelt key", "skill: review }", "skill: review, nxt: x }", ['"workflows[1].steps[0]": unknown key "nxt"']],
     ["an install page that isn't a web address", "skills:", "installUrl: 'file:///x'\nskills:", ['"installUrl" must be an https address']],
     ["an unknown section", "skills:", "name: x\nskills:", ['"manifest": unknown key "name"']],
@@ -328,7 +332,7 @@ describe("Default Skill Pack", () => {
   test("offers the four Default Workflows", () => {
     expect(openView(manifest).state()).toMatchObject({
       kind: "workflows",
-      workflows: [{ title: "New feature" }, { title: "Bug fix" }, { title: "Refactor" }, { title: "PR review" }],
+      packs: [{ workflows: [{ title: "New feature" }, { title: "Bug fix" }, { title: "Refactor" }, { title: "PR review" }] }],
     });
   });
 
@@ -367,7 +371,7 @@ describe("Default Skill Pack", () => {
     });
     const shown = state();
     if (shown.kind !== "workflows") throw new Error("The Default Skill Pack is invalid");
-    for (const { id } of shown.workflows) view.receive({ type: "selectWorkflow", workflowId: id });
+    for (const { id } of shown.packs[0].workflows) view.receive({ type: "selectWorkflow", workflowId: id });
     for (const { title } of parse(manifest).setupChecks) {
       if (!(title in l10nBundle)) missing.add(title);
     }

@@ -12,7 +12,8 @@ import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
 import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
-import { loadSkillPack, type SkillPack, type Workflow } from "./skillPack";
+import type { QuestionRoundPattern, SkillPack, Workflow } from "./skillPack";
+import { isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
@@ -26,6 +27,7 @@ export type { RecommendationView, RecommendedOption, RequestView } from "./recom
 export type { RunProgress } from "./runProgress";
 export type { RunSummary } from "./runList";
 export type { SetupItem, SetupStatus } from "./setup";
+export { SKILL_PACKS_FOLDER, type PackFiles, type PackProblem } from "./skillPacks";
 export type { SkillStarter } from "./stepDetection";
 export type { GraphEdge, GraphNode, GridPosition, StepAction, WorkflowGraph } from "./workflowGraph";
 
@@ -85,10 +87,20 @@ export interface WorkflowSummary {
   title: string;
 }
 
-export type ViewState =
+/** The Workflows of one Skill Pack. */
+export interface PackSummary {
+  title: string;
+  workflows: WorkflowSummary[];
+}
+
+export type ViewState = {
+  /** The Skill Packs that can be used. */
+  packs: PackSummary[];
+  /** The Skill Packs that can't. */
+  problems?: PackProblem[];
+} & (
   | {
       kind: "workflows";
-      workflows: WorkflowSummary[];
       /** The Workflow being viewed. */
       graph: WorkflowGraph;
       /** The Workflow Run being viewed, whose progress the graph shows. */
@@ -108,9 +120,8 @@ export type ViewState =
       kind: "error";
       title: string;
       details: string[];
-      /** The Workflows the user can go to instead, if any. */
-      workflows?: WorkflowSummary[];
-    };
+    }
+);
 
 /** The texts of the form that starts a Workflow Run. */
 export interface StartForm {
@@ -152,6 +163,8 @@ export interface CoreDeps {
   allowLoops: boolean;
   /** Where Workflow Runs are kept. Undefined when no folder is open. */
   repo?: RepoFiles;
+  /** The user's home folder, where they keep Skill Packs for all their repos. */
+  home?: PackFiles;
   /** Whether git should ignore the Workflow Runs. */
   keepRunsOutOfGit: boolean;
 }
@@ -163,9 +176,11 @@ export interface MissingSkillsNotice {
   installUrl?: string;
 }
 
-export function createCore({ adapter, translate, defaultSkillPack, allowLoops, repo, keepRunsOutOfGit }: CoreDeps) {
-  const load = (allow: boolean) => loadSkillPack(defaultSkillPack, translate, allow);
-  let loaded = load(allowLoops);
+/** Recognises nothing, so that a round is shown as it is. */
+const NO_QUESTIONS: QuestionRoundPattern = { question: /(?!)/mu, recommendation: /(?!)/mu };
+
+export function createCore({ adapter, translate, defaultSkillPack, allowLoops, repo, home, keepRunsOutOfGit }: CoreDeps) {
+  const packs = new SkillPacks(defaultSkillPack, translate, allowLoops, repo, home);
   const refreshers = new Set<() => void>();
   const store = repo && new RunStore(repo, translate, () => refreshAll(), keepRunsOutOfGit);
 
@@ -196,8 +211,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
   };
-  const match = (run: LoadedRun): MatchedRun =>
-    loaded.ok ? matchRun(run, loaded.pack.workflows, translate) : { ok: false, errors: loaded.errors };
+  const match = (run: LoadedRun): MatchedRun => matchRun(run, packs.workflows, translate);
+  /** The Skill Pack of the Workflow this Run follows. */
+  const packOf = (runId: string): UsablePack | undefined => {
+    const run = store?.runs.get(runId);
+    return run?.ok ? packs.withWorkflow(run.run.workflow) : undefined;
+  };
 
   /** Changes a Run, unless it doesn't fit its Workflow. */
   const updateRun = async (id: string, change: (run: WorkflowRun, workflow: Workflow) => WorkflowRun) =>
@@ -211,10 +230,6 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     const matched = run && match(run);
     return !!matched?.ok && positionOf(matched.run, matched.workflow).at === "end";
   };
-
-  /** Without a namespace, a Skill is one the user installed directly, which may be a copy of the pack's. */
-  const mayBeFromPack = ({ namespace }: InstalledSkill) =>
-    namespace === undefined || (loaded.ok && namespace === loaded.pack.namespace);
 
   const followSkill = async (runId: string, skill: string, startedBy: SkillStarter): Promise<void> =>
     updateRun(runId, (run, workflow) => {
@@ -235,13 +250,14 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     }
   };
 
-  /** Starts one of the pack's Skills with this call to the Agent. Yields what the user should know, if anything. */
+  /** Starts one of a pack's Skills with this call to the Agent. Yields what the user should know, if anything. */
   const startByName = async (
     name: string,
+    pack: SkillPack,
     startIn: (skill: InstalledSkill) => Promise<LaunchResult | undefined>,
   ): Promise<{ text: string; untilRunning?: boolean } | undefined> => {
     try {
-      const candidates = (await adapter.listSkills()).filter((skill) => skill.name === name && mayBeFromPack(skill));
+      const candidates = (await adapter.listSkills()).filter((skill) => isListedAs(name, skill, pack));
       const skill = candidates.find(({ namespace }) => namespace !== undefined) ?? candidates[0];
       if (!skill) return { text: translate("The Skill {0} is not installed in {1}", name, adapter.name) };
       const result = await startIn(skill);
@@ -269,28 +285,30 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   ): Promise<void> => {
     const run = store?.runs.get(runId);
     const matched = run && match(run);
-    if (!matched?.ok || starting.has(runId)) return;
+    const pack = packOf(runId);
+    if (!matched?.ok || !pack || starting.has(runId)) return;
     const position = positionOf(matched.run, matched.workflow);
     if (position.at !== "step" || position.step.id !== stepId) return;
 
     starting.add(runId);
     notices.clear(runId);
-    const problem = await startByName(position.step.skill, startIn);
+    const problem = await startByName(position.step.skill, pack, startIn);
     starting.delete(runId);
     if (problem?.untilRunning) notices.setUntilRunning(runId, problem.text);
     else if (problem) notices.set(runId, problem.text);
   };
 
   /** What the Setup Checks and the look at the installed Skills last found. */
-  let setupItems: SetupItem[] = [];
+  let setups: { pack: UsablePack; items: SetupItem[] }[] = [];
   let lastRefresh = 0;
   let settingUp = false;
   const setupListeners = new Set<() => void>();
 
-  const checkSkills = async ({ skills, installUrl }: SkillPack): Promise<SetupItem> => {
+  const checkSkills = async (pack: SkillPack, installed: Promise<InstalledSkill[]>): Promise<SetupItem> => {
     const item = { id: "skills", label: translate("Skills installed in {0}", adapter.name) };
     try {
-      const missing = await missingSkills(skills);
+      const missing = missingSkills(pack, await installed);
+      const { installUrl } = pack;
       if (missing.length === 0) return { ...item, passed: true };
       return { ...item, passed: false, detail: translate("Missing: {0}", missing.join(", ")), ...(installUrl && { installUrl }) };
     } catch (error) {
@@ -299,13 +317,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   };
 
   /** The setup Skill, when a Setup Check of the repo fails. */
-  const neededSetupSkill = (): string | undefined =>
-    loaded.ok && setupItems.some(({ id, passed }) => id !== "skills" && !passed) ? loaded.pack.setupSkill : undefined;
+  const neededSetupSkill = ({ pack, items }: (typeof setups)[number]): string | undefined =>
+    items.some(({ id, passed }) => id !== "skills" && !passed) ? pack.setupSkill : undefined;
 
-  const missingSkills = async (skills: string[]): Promise<string[]> => {
-    const names = new Set((await adapter.listSkills()).filter(mayBeFromPack).map(({ name }) => name));
-    return skills.filter((skill) => !names.has(skill));
-  };
+  const missingSkills = (pack: SkillPack, installed: InstalledSkill[]): string[] =>
+    pack.skills.filter((listed) => !installed.some((skill) => isListedAs(listed, skill, pack)));
 
   const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
     if (event.type === "running") {
@@ -324,13 +340,15 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         recommendations.userWrote(event.session);
         return openRounds.userWrote(event.session);
       case "agentMessage":
-        if (!loaded.ok) return;
-        if (recommendations.agentWrote(event, loaded.pack.workflows)) return refreshAll();
+        if (recommendations.agentWrote(event, packs.workflows)) return refreshAll();
         if (runId === undefined || isFinished(runId)) return;
-        return openRounds.agentWrote(runId, event, loaded.pack.questionRound);
-      case "skillStarted":
-        if (runId === undefined || !mayBeFromPack(event.skill)) return;
-        return followSkill(runId, event.skill.name, event.startedBy);
+        return openRounds.agentWrote(runId, event, packOf(runId)?.questionRound ?? packs.default?.questionRound ?? NO_QUESTIONS);
+      case "skillStarted": {
+        const pack = runId === undefined ? undefined : packOf(runId);
+        const skill = pack && listedName(event.skill, pack);
+        if (runId === undefined || skill === undefined) return;
+        return followSkill(runId, skill, event.startedBy);
+      }
     }
   };
 
@@ -345,11 +363,17 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       let ticketError: string | undefined;
 
       const state = (): ViewState => {
-        if (!loaded.ok) {
-          return { kind: "error", title: translate("The Default Skill Pack can't be loaded"), details: loaded.errors };
-        }
-        const { workflows } = loaded.pack;
-        const summaries = workflows.map(({ id, title }) => ({ id, title: translate(title) }));
+        const { workflows } = packs;
+        // Without any Workflow, the first problem is the whole story: the Default Skill Pack can't be loaded.
+        const [first, ...others] = packs.problems;
+        if (workflows.length === 0) return { kind: "error", packs: [], ...first, ...(others.length > 0 && { problems: others }) };
+        const summaries = {
+          packs: packs.usable.map((pack) => ({
+            title: pack.title,
+            workflows: pack.workflows.map(({ id, title }) => ({ id, title: translate(title) })),
+          })),
+          ...(first && { problems: packs.problems }),
+        };
 
         const viewedRun = viewed.runId === undefined ? undefined : store?.runs.get(viewed.runId);
         if (viewedRun) {
@@ -359,7 +383,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
               kind: "error",
               title: translate("The Workflow Run {0} can't be opened", viewed.runId!),
               details: matched.errors,
-              workflows: summaries,
+              ...summaries,
             };
           }
           const { run, workflow } = matched;
@@ -368,7 +392,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           const notice = notices.get(viewed.runId!);
           return {
             kind: "workflows",
-            workflows: summaries,
+            ...summaries,
             ...showProgress(graph, viewed.runId!, run, workflow, { name: adapter.name, running: agentRunning }, translate),
             ...(round && { round }),
             ...(notice && { notice }),
@@ -378,7 +402,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         const workflow = workflows.find(({ id }) => id === viewed.workflowId) ?? workflows[0];
         return {
           kind: "workflows",
-          workflows: summaries,
+          ...summaries,
           graph: layOutWorkflow(workflow, translate),
           ...(store
             ? {
@@ -387,7 +411,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
                   submitLabel: translate("Start Workflow Run"),
                   ...(ticketError && { error: ticketError }),
                 },
-                request: recommendations.show(workflows),
+                request: recommendations.show(packs.usable),
               }
             : { hint: translate("Open a folder to start a Workflow Run") }),
         };
@@ -396,7 +420,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       refreshers.add(refresh);
 
       const start = async (workflowId: string, ticketText: string) => {
-        const workflow = loaded.ok && loaded.pack.workflows.find(({ id }) => id === workflowId);
+        const workflow = packs.workflows.find(({ id }) => id === workflowId);
         if (!workflow || !store) return;
         const ticket = readTicket(ticketText.trim());
         if (ticketText.trim() && !ticket) {
@@ -410,8 +434,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
       const requestWorkflow = async (text: string) => {
         const request = text.trim();
-        if (!loaded.ok || !request) return;
-        const instructions = recommenderInstructions(loaded.pack.workflows);
+        if (!request || packs.workflows.length === 0) return;
+        const instructions = recommenderInstructions(packs.workflows);
         await recommendations.request(() => adapter.ask(instructions, request, lastSession));
       };
 
@@ -457,8 +481,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         /** Settles once the message is dealt with. Rejects when a change can't be saved. */
         async receive(message: FromView): Promise<void> {
           if (message.type !== "ready") ticketError = undefined;
-          if (message.type === "selectWorkflow" && loaded.ok) {
-            const exists = loaded.pack.workflows.some(({ id }) => id === message.workflowId);
+          if (message.type === "selectWorkflow") {
+            const exists = packs.workflows.some(({ id }) => id === message.workflowId);
             if (exists) viewed = { workflowId: message.workflowId };
           }
           if (message.type === "selectRun" && store?.runs.has(message.runId)) {
@@ -480,6 +504,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       };
     },
 
+    /** Looks for the user's Skill Packs, in the repo and in their home folder. Refresh the setup afterwards. */
+    async loadSkillPacks(): Promise<void> {
+      if (await packs.load()) refreshAll();
+    },
+
     /** Reads the Workflow Runs saved in the repo. */
     async loadRuns(): Promise<void> {
       await store?.load();
@@ -494,9 +523,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return () => void refreshers.delete(listener);
     },
 
-    /** Reloads the Skill Pack and updates every view. */
+    /** Checks the Skill Packs again and updates every view. Refresh the setup afterwards. */
     setAllowLoops(allow: boolean): void {
-      loaded = load(allow);
+      packs.setAllowLoops(allow);
       refreshAll();
     },
 
@@ -505,23 +534,39 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       await store?.setKeepOutOfGit(keep);
     },
 
-    /** Whether the repo and the Agent are ready for the Skill Pack, as of the last refresh. */
-    setupStatus(): SetupStatus {
-      const run = neededSetupSkill() && { label: translate("Run Project Setup in {0}", adapter.name) };
-      return { items: setupItems, ...(run && { run }) };
+    /** Whether the repo and the Agent are ready for each Skill Pack, as of the last refresh. */
+    setupStatus(): SetupStatus[] {
+      return [
+        ...setups.map((setup) => {
+          const { pack, items } = setup;
+          const run = neededSetupSkill(setup) && { label: translate("Run Project Setup in {0}", adapter.name) };
+          return { packId: pack.id, title: pack.title, items, ...(run && { run }) };
+        }),
+        ...packs.problems.map(({ title, details }) => ({
+          packId: title,
+          title,
+          items: details.map((label, i) => ({ id: `problem:${i}`, label, passed: false })),
+        })),
+      ];
     },
 
     /** The files of the repo that the Setup Checks look at. Refresh when one changes. */
-    setupFiles: (): string[] => (loaded.ok ? [...new Set(loaded.pack.setupChecks.flatMap(filesOf))] : []),
+    setupFiles: (): string[] => [...new Set(packs.usable.flatMap(({ setupChecks }) => setupChecks.flatMap(filesOf)))],
 
     async refreshSetup(): Promise<void> {
       const refresh = ++lastRefresh;
-      const pack = loaded.ok ? loaded.pack : undefined;
-      const checks = pack && repo ? pack.setupChecks.map((check) => runCheck(check, repo, translate)) : [];
-      const items = await Promise.all([...checks, ...(pack ? [checkSkills(pack)] : [])]);
+      const installed = adapter.listSkills();
+      // Each pack tells about a failure. Without any pack, nobody is there to.
+      installed.catch(() => {});
+      const found = await Promise.all(
+        packs.usable.map(async (pack) => {
+          const checks = repo ? pack.setupChecks.map((check) => runCheck(check, repo, translate)) : [];
+          return { pack, items: await Promise.all([...checks, checkSkills(pack, installed)]) };
+        }),
+      );
       // A later refresh has seen newer files.
       if (refresh !== lastRefresh) return;
-      setupItems = items;
+      setups = found;
       for (const listener of setupListeners) listener();
     },
 
@@ -531,21 +576,23 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return () => void setupListeners.delete(listener);
     },
 
-    /** Starts the Skill Pack's setup in the Agent. Yields what the user should know, if anything. */
-    async runSetup(): Promise<string | undefined> {
-      const skill = neededSetupSkill();
+    /** Starts this Skill Pack's setup in the Agent. Yields what the user should know, if anything. */
+    async runSetup(packId: string): Promise<string | undefined> {
+      const setup = setups.find(({ pack }) => pack.id === packId);
+      const skill = setup && neededSetupSkill(setup);
       if (!skill || settingUp) return undefined;
       settingUp = true;
-      const problem = await startByName(skill, agentRunning ? (found) => adapter.startSkill(found, lastSession) : launch);
+      const problem = await startByName(skill, setup.pack, agentRunning ? (found) => adapter.startSkill(found, lastSession) : launch);
       settingUp = false;
       return problem?.text;
     },
 
-    /** Compares the Skill Pack with what is installed in the Agent. Undefined when nothing is missing. */
+    /** Compares the Default Skill Pack with what is installed in the Agent. Undefined when nothing is missing. */
     async findMissingSkills(): Promise<MissingSkillsNotice | undefined> {
-      if (!loaded.ok) return undefined;
-      const { skills, installUrl } = loaded.pack;
-      const missing = await missingSkills(skills);
+      const pack = packs.default;
+      if (!pack) return undefined;
+      const { installUrl } = pack;
+      const missing = missingSkills(pack, await adapter.listSkills());
       if (missing.length === 0) return undefined;
       return {
         message: translate(
