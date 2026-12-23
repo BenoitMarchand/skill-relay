@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
-import type { AnswersSentTo } from "../core";
-import { ifExists, readJson } from "./files";
+import type { SentTo } from "../core";
+import { ifExists, readJson, withRealPaths } from "./files";
 
 /** The part of VS Code's terminals that matters here. */
 export interface Terminal {
@@ -11,14 +11,16 @@ export interface Terminal {
   readonly processId: PromiseLike<number | undefined>;
   /** Types the text, followed by Enter unless `execute` is false. */
   sendText(text: string, execute?: boolean): void;
+  show(preserveFocus?: boolean): void;
 }
 
 export interface Clipboard {
   writeText(text: string): PromiseLike<void>;
 }
 
-interface AnswerSenderOptions {
+interface TerminalSenderOptions {
   configDir: string;
+  projectDirs: string[];
   terminals: () => readonly Terminal[];
   clipboard: Clipboard;
 }
@@ -33,15 +35,20 @@ const ENTER_DELAY_MS = 200;
 const CONTROL_CHARACTERS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
 /**
- * Types Answers into the integrated terminal that runs the session. Any other terminal could run them as shell commands,
- * so without certainty they go to the clipboard instead.
+ * Types into the integrated terminal that runs Claude Code. Any other terminal could run the text as shell commands, so
+ * without certainty it goes to the clipboard instead.
  */
-export function createAnswerSender({ configDir, terminals, clipboard }: AnswerSenderOptions) {
-  return async (text: string, session: string): Promise<AnswersSentTo> => {
-    const terminal = await findTerminal(configDir, terminals(), session).catch((error) => {
+export function createTerminalSender({ configDir, projectDirs, terminals, clipboard }: TerminalSenderOptions) {
+  /** Undefined when the search fails, which is no reason to keep the text from the user. */
+  const search = async (find: (located: LocatedSession[]) => Terminal | undefined | Promise<Terminal | undefined>) => {
+    try {
+      return await find(await locateSessions(configDir, terminals()));
+    } catch (error) {
       console.error("Skill Relay could not look for Claude Code's terminal:", error);
       return undefined;
-    });
+    }
+  };
+  const send = async (text: string, terminal: Terminal | undefined): Promise<SentTo> => {
     if (!terminal) {
       await clipboard.writeText(text);
       return "clipboard";
@@ -51,36 +58,68 @@ export function createAnswerSender({ configDir, terminals, clipboard }: AnswerSe
     terminal.sendText("", true);
     return "session";
   };
+  const terminalOf = (session: string, located: LocatedSession[]) =>
+    located.find(({ sessionId, terminal }) => sessionId === session && terminal)?.terminal;
+
+  return {
+    async sendToSession(text: string, session: string): Promise<SentTo> {
+      return send(text, await search((located) => terminalOf(session, located)));
+    },
+
+    /** Without the session, or once it has ended, takes the only one running in this workspace's terminals. */
+    async sendCommand(command: string, session: string | undefined): Promise<SentTo> {
+      const terminal = await search(async (located) => {
+        if (session !== undefined && located.some(({ sessionId }) => sessionId === session)) return terminalOf(session, located);
+        const folders = await withRealPaths(projectDirs);
+        const candidates = located.filter(({ terminal, cwd }) => terminal && folders.some((folder) => relative(folder, cwd) === ""));
+        return candidates.length === 1 ? candidates[0].terminal : undefined;
+      });
+      // The Skill's work is there to watch, and may be out of sight.
+      terminal?.show(true);
+      return send(command, terminal);
+    },
+  };
 }
 
-/** The terminal that runs the session's process, normally through its shell. */
-async function findTerminal(configDir: string, terminals: readonly Terminal[], session: string): Promise<Terminal | undefined> {
-  if (terminals.length === 0) return undefined;
-  const pids = await processesOf(configDir, session);
-  if (pids.length === 0) return undefined;
+/** What Claude Code notes down about each of its running processes. */
+interface RunningSession {
+  pid: number;
+  sessionId: string;
+  cwd: string;
+}
 
-  const [parents, shells] = await Promise.all([parentProcesses(), Promise.all(terminals.map(({ processId }) => processId))]);
-  for (const pid of pids) {
+/** A running session, with the integrated terminal it runs in, normally through a shell. */
+interface LocatedSession extends RunningSession {
+  terminal?: Terminal;
+}
+
+async function locateSessions(configDir: string, terminals: readonly Terminal[]): Promise<LocatedSession[]> {
+  if (terminals.length === 0) return [];
+  const sessions = await notedSessions(configDir);
+  if (sessions.length === 0) return [];
+
+  const [parents, pids] = await Promise.all([parentProcesses(), Promise.all(terminals.map(({ processId }) => processId))]);
+  const terminalOf = (pid: number): Terminal | undefined => {
     const seen = new Set<number>();
-    // One that has ended isn't in the list, though its file may still be there.
     for (let current: number | undefined = pid; current && parents.has(current) && !seen.has(current); current = parents.get(current)) {
-      const found = shells.indexOf(current);
+      const found = pids.indexOf(current);
       if (found >= 0) return terminals[found];
       seen.add(current);
     }
-  }
-  return undefined;
+    return undefined;
+  };
+  // The note of a process that has ended may still be there.
+  return sessions.filter(({ pid }) => parents.has(pid)).map((session) => ({ ...session, terminal: terminalOf(session.pid) }));
 }
 
-/** Claude Code keeps a file for each of its running processes, naming its current session. */
-async function processesOf(configDir: string, session: string): Promise<number[]> {
+async function notedSessions(configDir: string): Promise<RunningSession[]> {
   const folder = join(configDir, "sessions");
   const files = ((await ifExists(readdir(folder))) ?? []).filter((name) => name.endsWith(".json"));
-  const running = await Promise.all(
-    // One that is being written can't be read, and only matters if it is this session's.
-    files.map((name) => readJson<{ pid?: number; sessionId?: string }>(join(folder, name)).catch(() => undefined)),
+  const notes = await Promise.all(
+    // One that is being written can't be read. It is then as if that session wasn't running.
+    files.map((name) => readJson<Partial<RunningSession>>(join(folder, name)).catch(() => undefined)),
   );
-  return running.flatMap((process) => (process?.sessionId === session && process.pid ? [process.pid] : []));
+  return notes.flatMap((note) => (note?.pid && note.sessionId ? [{ pid: note.pid, sessionId: note.sessionId, cwd: note.cwd ?? "" }] : []));
 }
 
 /** The parent of every process on this machine, by process id. */

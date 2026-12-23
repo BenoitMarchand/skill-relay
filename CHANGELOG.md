@@ -15,3 +15,4 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 - "Keep Runs Out Of Git" setting, off by default, which adds the Runs folder to `.gitignore` (#4)
 - The current Step follows Claude Code: when it starts a Skill of the Workflow Run you last started or opened, the Run moves to that Step. The path at a branch stays yours to choose, by clicking it or by typing the Skill's command (#5)
 - Question Cards: when a Skill asks a round of questions during a Workflow Run, each one is shown as a card where you write your Answer or accept the recommendation. Your Answers go together to the integrated terminal running Claude Code, or to the clipboard when it runs elsewhere, and are saved in the Run (#6)
+- "Start in Claude Code" on the current Step: types its Skill's command into the integrated terminal running Claude Code, or copies it to the clipboard when that terminal can't be determined (#18)

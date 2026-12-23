@@ -1,8 +1,8 @@
-import { open, readdir, realpath, stat } from "node:fs/promises";
+import { open, readdir, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import type { AgentEvent, InstalledSkill } from "../core";
 import type { ClaudeCodeOptions } from "./claudeCode";
-import { ifExists } from "./files";
+import { ifExists, withRealPaths } from "./files";
 
 /** How far before a scan the entries of a session that is new to it may have been written. */
 const SLACK_MS = 10_000;
@@ -79,9 +79,7 @@ export function followSessions(
 
 /** Claude Code names a project's folder after its path, normally the real one behind any link. */
 async function transcriptFolders(configDir: string, projectDirs: string[]): Promise<string[]> {
-  const paths = await Promise.all(projectDirs.map(async (dir) => [dir, (await ifExists(realpath(dir))) ?? dir]));
-  return paths
-    .flat()
+  return (await withRealPaths(projectDirs))
     .map((path) => join(configDir, "projects", path.replace(/[^a-zA-Z0-9]/g, "-")))
     // Compared as paths, since Windows ignores case.
     .filter((folder, i, all) => all.findIndex((other) => relative(other, folder) === "") === i);

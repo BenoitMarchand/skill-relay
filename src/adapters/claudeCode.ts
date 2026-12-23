@@ -2,7 +2,7 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { AgentAdapter, InstalledSkill } from "../core";
 import { followSessions } from "./claudeCodeSession";
-import { createAnswerSender, type Clipboard, type Terminal } from "./claudeCodeTerminal";
+import { createTerminalSender, type Clipboard, type Terminal } from "./claudeCodeTerminal";
 import { ifExists, readJson } from "./files";
 
 export interface ClaudeCodeOptions {
@@ -30,6 +30,8 @@ export function createClaudeCodeAdapter({
   terminals,
   clipboard,
 }: ClaudeCodeOptions): AgentAdapter {
+  const sender = createTerminalSender({ configDir, projectDirs, terminals, clipboard });
+
   /** Later settings win: the user's, then each project's shared and local ones. */
   const enabledPlugins = async (): Promise<Record<string, boolean>> => {
     const files = [
@@ -76,7 +78,8 @@ export function createClaudeCodeAdapter({
       return [...own.flat().map((name) => ({ name })), ...fromPlugins];
     },
     followSession: (listener) => followSessions({ configDir, projectDirs, pollInterval }, listener),
-    sendAnswers: createAnswerSender({ configDir, terminals, clipboard }),
+    sendAnswers: sender.sendToSession,
+    startSkill: ({ name, namespace }, session) => sender.sendCommand(`/${namespace ? `${namespace}:` : ""}${name}`, session),
   };
 }
 
