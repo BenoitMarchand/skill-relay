@@ -9,6 +9,7 @@ const fakeAdapter = (installed: string[] = []): AgentAdapter => ({
   followSession: () => () => {},
   sendAnswers: async () => "session",
   startSkill: async () => "session",
+  launch: async () => "session",
   listSkills: async () =>
     installed.map((skill) => {
       const [name, namespace] = skill.split(":").reverse();

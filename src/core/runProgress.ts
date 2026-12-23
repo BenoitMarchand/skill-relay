@@ -17,7 +17,7 @@ export function showProgress(
   runId: string,
   run: WorkflowRun,
   workflow: Workflow,
-  agentName: string,
+  agent: { name: string; running: boolean },
   translate: Translate,
 ): { graph: WorkflowGraph; run: RunProgress; hint?: string } {
   const position = positionOf(run, workflow);
@@ -33,7 +33,7 @@ export function showProgress(
           ...node,
           ...(state && { progress: { state, label: translate(STATE_LABELS[state]) } }),
           ...(position.at !== "end" &&
-            position.step.id === node.id && { actions: actionsAt(position, runId, agentName, translate) }),
+            position.step.id === node.id && { actions: actionsAt(position, runId, agent, translate) }),
         };
       }),
       edges: graph.edges.map((edge) => {
@@ -51,7 +51,7 @@ export function showProgress(
 function actionsAt(
   position: Exclude<RunPosition, { at: "end" }>,
   runId: string,
-  agentName: string,
+  agent: { name: string; running: boolean },
   translate: Translate,
 ): StepAction[] {
   const { step } = position;
@@ -62,7 +62,9 @@ function actionsAt(
     }));
   }
   return [
-    { label: translate("Start in {0}", agentName), message: { type: "startSkill", runId, stepId: step.id } },
+    agent.running
+      ? { label: translate("Start in {0}", agent.name), message: { type: "startSkill", runId, stepId: step.id } }
+      : { label: translate("Launch {0} and start", agent.name), message: { type: "launchAgent", runId, stepId: step.id } },
     { label: translate("Mark Done"), message: { type: "finishStep", runId, stepId: step.id, state: "done" } },
     { label: translate("Skip"), message: { type: "finishStep", runId, stepId: step.id, state: "skipped" } },
   ];

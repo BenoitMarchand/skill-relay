@@ -67,6 +67,8 @@
   "The Answers could not be sent: {0}": "The Answers could not be sent: {0}",
   "Your Answers are on the clipboard: paste them into {0}": "Your Answers are on the clipboard: paste them into {0}",
   "Start in {0}": "Start in {0}",
+  "Launch {0} and start": "Launch {0} and start",
+  "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed": "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
   "The Skill {0} is not installed in {1}": "The Skill {0} is not installed in {1}",
   "The command that starts {0} is on the clipboard: paste it into {1}": "The command that starts {0} is on the clipboard: paste it into {1}",
   "{0} could not be started: {1}": "{0} could not be started: {1}"

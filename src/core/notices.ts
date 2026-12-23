@@ -1,10 +1,19 @@
 /** What the user should know about something meant for the Agent, for each Workflow Run. */
 export class Notices {
-  private readonly byRun = new Map<string, { text: string; session?: string }>();
+  private readonly byRun = new Map<string, { text: string; session?: string; untilRunning?: boolean }>();
 
   /** The notice goes once the user writes to this session of the Agent, or to any when none is given. */
   set(runId: string, text: string, session?: string): void {
     this.byRun.set(runId, { text, session });
+  }
+
+  /** The notice goes once the Agent runs, too. */
+  setUntilRunning(runId: string, text: string): void {
+    this.byRun.set(runId, { text, untilRunning: true });
+  }
+
+  agentRuns(): void {
+    for (const [runId, { untilRunning }] of this.byRun) if (untilRunning) this.byRun.delete(runId);
   }
 
   clear(runId: string): void {
