@@ -4,7 +4,8 @@
  * and the state to display goes out to views.
  */
 
-import { OpenRounds, type AnswersSentTo, type RoundView } from "./openRounds";
+import { Notices } from "./notices";
+import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
@@ -15,9 +16,10 @@ import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
 import { choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
+import { messageOf } from "./yamlText";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
-export type { AnswersSentTo, QuestionCard, RoundView } from "./openRounds";
+export type { SentTo, QuestionCard, RoundView } from "./openRounds";
 export type { RunProgress } from "./runProgress";
 export type { RunSummary } from "./runList";
 export type { SkillStarter } from "./stepDetection";
@@ -45,7 +47,12 @@ export interface AgentAdapter {
   /** Calls back for each event of the Agent's sessions in this workspace from now on. Returns a function that stops this. */
   followSession(listener: (event: AgentEvent) => void): () => void;
   /** Hands the text to the session, named as in its events, or else to the clipboard. */
-  sendAnswers(text: string, session: string): Promise<AnswersSentTo>;
+  sendAnswers(text: string, session: string): Promise<SentTo>;
+  /**
+   * Starts a Skill, as `listSkills` names it, in this session. When there is no such session any more, in the only one the
+   * user runs in this workspace. When that isn't clear, the command goes to the clipboard.
+   */
+  startSkill(skill: InstalledSkill, session: string | undefined): Promise<SentTo>;
 }
 
 export interface WorkflowSummary {
@@ -67,7 +74,7 @@ export type ViewState =
       hint?: string;
       /** The Question Round to answer in this Run. */
       round?: RoundView;
-      /** What became of the Answers, when the user still has to do something with them. */
+      /** What became of something meant for the Agent, when the user has to do something about it. */
       notice?: string;
     }
   | {
@@ -93,6 +100,7 @@ export type FromView =
   | { type: "selectRun"; runId: string }
   | { type: "startRun"; workflowId: string; ticket: string }
   | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
+  | { type: "startSkill"; runId: string; stepId: string }
   | { type: "choosePath"; runId: string; from: string; to: string }
   /** One Answer per card, in the same order. Blank ones are left out. */
   | { type: "sendAnswers"; roundId: string; answers: string[] };
@@ -135,7 +143,18 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   /** By Run id: the Skills the Agent has started while the Run waits at a branch. They count once the path is chosen. */
   const heldSkills = new Map<string, string[]>();
 
-  const openRounds = new OpenRounds(translate, adapter.name, (text, session) => adapter.sendAnswers(text, session), () => refreshAll());
+  const notices = new Notices();
+  const openRounds = new OpenRounds(
+    translate,
+    adapter.name,
+    (text, session) => adapter.sendAnswers(text, session),
+    notices,
+    () => refreshAll(),
+  );
+  /** By Run id: the Agent's session last heard from while the Run was active. */
+  const sessions = new Map<string, string>();
+  /** The Runs whose Skill is being started. */
+  const starting = new Set<string>();
 
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
@@ -168,10 +187,39 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return moved;
     });
 
+  /** Starts the Skill of the Step in progress. What goes wrong is told in a notice. */
+  const startSkill = async (runId: string, stepId: string): Promise<void> => {
+    const run = store?.runs.get(runId);
+    const matched = run && match(run);
+    if (!matched?.ok || starting.has(runId)) return;
+    const position = positionOf(matched.run, matched.workflow);
+    if (position.at !== "step" || position.step.id !== stepId) return;
+    const { skill: name } = position.step;
+
+    starting.add(runId);
+    notices.clear(runId);
+    try {
+      const candidates = (await adapter.listSkills()).filter((skill) => skill.name === name && mayBeFromPack(skill));
+      const skill = candidates.find(({ namespace }) => namespace !== undefined) ?? candidates[0];
+      if (!skill) {
+        notices.set(runId, translate("The Skill {0} is not installed in {1}", name, adapter.name));
+      } else if ((await adapter.startSkill(skill, sessions.get(runId))) === "clipboard") {
+        const notice = translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name);
+        notices.set(runId, notice);
+      }
+    } catch (error) {
+      notices.set(runId, translate("{0} could not be started: {1}", name, messageOf(error)));
+    } finally {
+      starting.delete(runId);
+    }
+  };
+
   const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
     const runId = activeRunId;
+    if (event.type !== "skillStarted" && runId !== undefined) sessions.set(runId, event.session);
     switch (event.type) {
       case "userMessage":
+        notices.userWrote(event.session);
         return openRounds.userWrote(event.session);
       case "agentMessage":
         if (!loaded.ok || runId === undefined || isFinished(runId)) return;
@@ -212,11 +260,14 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           }
           const { run, workflow } = matched;
           const graph = layOutWorkflow(workflow, translate);
+          const round = openRounds.show(viewed.runId!);
+          const notice = notices.get(viewed.runId!);
           return {
             kind: "workflows",
             workflows: summaries,
-            ...showProgress(graph, viewed.runId!, run, workflow, translate),
-            ...openRounds.show(viewed.runId!),
+            ...showProgress(graph, viewed.runId!, run, workflow, adapter.name, translate),
+            ...(round && { round }),
+            ...(notice && { notice }),
           };
         }
 
@@ -270,6 +321,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             return updateRun(message.runId, (run, workflow) =>
               finishStep(run, workflow, message.stepId, message.state),
             );
+          case "startSkill":
+            return startSkill(message.runId, message.stepId);
           case "sendAnswers":
             return viewed.runId === undefined ? undefined : answer(viewed.runId, message.roundId, message.answers);
           case "choosePath":

@@ -1,0 +1,132 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, test } from "vitest";
+import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type ViewState } from "./index";
+
+const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
+const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
+const START = "Start in Fake Agent";
+const fromPlugin = (name: string): InstalledSkill => ({ name, namespace: "mattpocock-skills" });
+
+/** Opens VS Code on a repo with one Run, which the user opens. */
+async function openRun({ steps = { grill: "in progress" } as object, installed = ["grill-with-docs", "prototype"].map(fromPlugin) } = {}) {
+  const files: Record<string, string> = {
+    ".skill-relay/runs/run.yaml": JSON.stringify({ workflow: "new-feature", startedAt: "2026-12-22T14:30:05Z", steps }),
+  };
+  const repo: RepoFiles = {
+    list: async () => ["run.yaml"],
+    read: async (file) => files[file],
+    write: async (file, text) => void (files[file] = text),
+  };
+  const started: { skill: InstalledSkill; session?: string }[] = [];
+  const agent = { startSkill: async (): Promise<"session" | "clipboard"> => "session" };
+  let emit!: (event: AgentEvent) => void;
+  const core = createCore({
+    adapter: {
+      name: "Fake Agent",
+      listSkills: async () => installed,
+      followSession: (listener) => ((emit = listener), () => {}),
+      sendAnswers: async () => "session",
+      startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
+    },
+    translate: (message, ...args) => {
+      expect(l10nBundle).toHaveProperty([message]);
+      return message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
+    },
+    defaultSkillPack,
+    allowLoops: false,
+    repo,
+    keepRunsOutOfGit: false,
+  });
+  await core.loadRuns();
+  core.followAgent((error) => {
+    throw error;
+  });
+  let state: ViewState | undefined;
+  const view = core.attachView({ post: (message) => (state = message.state) });
+  await view.receive({ type: "selectRun", runId: "run" });
+
+  const shown = () => {
+    if (state?.kind !== "workflows") throw new Error(`Expected a graph, got ${JSON.stringify(state)}`);
+    return state;
+  };
+  const action = (label: string) => shown().graph.nodes.flatMap(({ actions }) => actions ?? []).find((a) => a.label === label);
+  return {
+    core,
+    agent,
+    started,
+    shown,
+    action,
+    emit: (event: AgentEvent) => emit(event),
+    click: (label: string) => view.receive(action(label)!.message),
+    steps: () => Object.fromEntries(shown().graph.nodes.flatMap(({ id, progress }) => (progress ? [[id, progress.state]] : []))),
+  };
+}
+
+describe("Starting the current Step's Skill", () => {
+  test("starts it as installed, in the session last heard from", async () => {
+    const { click, started, emit, shown } = await openRun();
+    emit({ type: "agentMessage", text: "Hi.", endsTurn: true, session: "s1" });
+    emit({ type: "userMessage", session: "s2" });
+    await click(START);
+    expect(started).toEqual([{ skill: fromPlugin("grill-with-docs"), session: "s2" }]);
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("a copy the user installed directly will do, but not another plugin's Skill of the same name", async () => {
+    const other = { name: "grill-with-docs", namespace: "someone-else" };
+    const { click, started } = await openRun({ installed: [other, { name: "grill-with-docs" }] });
+    await click(START);
+    expect(started).toEqual([{ skill: { name: "grill-with-docs" }, session: undefined }]);
+  });
+
+  test("only a Step in progress offers it, and choosing a path starts nothing", async () => {
+    const { click, action, started, shown } = await openRun();
+    await click("Mark Done");
+    expect(action(START)).toBeUndefined();
+    await click("Needs a prototype");
+    expect(started).toEqual([]);
+    expect(shown().graph.nodes.filter(({ actions }) => actions).map(({ id }) => id)).toEqual(["prototype"]);
+    await click(START);
+    expect(started).toMatchObject([{ skill: fromPlugin("prototype") }]);
+  });
+
+  test("the Run stays on the Step once the Agent reports the Skill", async () => {
+    const { click, emit, steps, core } = await openRun();
+    await click(START);
+    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user" });
+    await core.loadRuns();
+    expect(steps()).toEqual({ grill: "in progress" });
+  });
+
+  test("a notice tells when the command is on the clipboard, until the user writes to the Agent", async () => {
+    const { click, agent, shown, emit } = await openRun();
+    agent.startSkill = async () => "clipboard";
+    await click(START);
+    expect(shown().notice).toBe("The command that starts grill-with-docs is on the clipboard: paste it into Fake Agent");
+    emit({ type: "userMessage", session: "new" });
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("a Skill that isn't installed is reported, not started", async () => {
+    const { click, started, shown } = await openRun({ installed: [] });
+    await click(START);
+    expect(started).toEqual([]);
+    expect(shown().notice).toBe("The Skill grill-with-docs is not installed in Fake Agent");
+  });
+
+  test("a failure is reported, and it can be tried again", async () => {
+    const { click, agent, shown } = await openRun();
+    agent.startSkill = () => Promise.reject(new Error("no clipboard"));
+    await click(START);
+    expect(shown().notice).toBe("grill-with-docs could not be started: no clipboard");
+    agent.startSkill = async () => "session";
+    await click(START);
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("a double click starts it once", async () => {
+    const { click, started } = await openRun();
+    await Promise.all([click(START), click(START)]);
+    expect(started).toHaveLength(1);
+  });
+});

@@ -1,4 +1,5 @@
 import type { AgentEvent } from "./index";
+import type { Notices } from "./notices";
 import { formatAnswers, isRecognised, labelOf, rawRound, readRound, type QuestionRound } from "./questionRound";
 import type { QuestionRoundPattern } from "./skillPack";
 import type { Translate } from "./translate";
@@ -26,8 +27,8 @@ export interface QuestionCard {
   recommendation?: string;
 }
 
-/** Where Answers ended up: in the Agent's session, or on the clipboard for the user to paste. */
-export type AnswersSentTo = "session" | "clipboard";
+/** Where something meant for the Agent ended up: in its session, or on the clipboard for the user to paste. */
+export type SentTo = "session" | "clipboard";
 
 interface OpenRound {
   id: string;
@@ -37,17 +38,16 @@ interface OpenRound {
   error?: string;
 }
 
-/** What is going on between the Agent and the user in each Workflow Run: a Question Round to answer, or Answers to paste. */
+/** The Question Round that waits for Answers in each Workflow Run. */
 export class OpenRounds {
   private readonly rounds = new Map<string, OpenRound>();
-  /** By Run id: the session whose Answers wait on the clipboard. */
-  private readonly awaitingPaste = new Map<string, string>();
   private lastId = 0;
 
   constructor(
     private readonly translate: Translate,
     private readonly agentName: string,
-    private readonly send: (text: string, session: string) => Promise<AnswersSentTo>,
+    private readonly send: (text: string, session: string) => Promise<SentTo>,
+    private readonly notices: Notices,
     private readonly onChange: () => void,
   ) {}
 
@@ -61,14 +61,13 @@ export class OpenRounds {
     // Such as a reminder that the round is still to be answered, or another session's question.
     if (open && !open.sending && isRecognised(open.round) && !isRecognised(round)) return;
     this.rounds.set(runId, { id: String(++this.lastId), session, round, sending: false });
-    this.awaitingPaste.delete(runId);
+    this.notices.clear(runId);
     this.onChange();
   }
 
   /** The user went on in the Agent itself, so nothing there waits for an Answer any more. */
   userWrote(session: string): void {
     for (const [runId, open] of this.rounds) if (open.session === session) this.rounds.delete(runId);
-    for (const [runId, waiting] of this.awaitingPaste) if (waiting === session) this.awaitingPaste.delete(runId);
     this.onChange();
   }
 
@@ -82,7 +81,10 @@ export class OpenRounds {
     open.sending = true;
     try {
       const sentTo = await this.send(text, open.session);
-      if (sentTo === "clipboard") this.awaitingPaste.set(runId, open.session);
+      if (sentTo === "clipboard") {
+        const notice = this.translate("Your Answers are on the clipboard: paste them into {0}", this.agentName);
+        this.notices.set(runId, notice, open.session);
+      }
     } catch (error) {
       open.sending = false;
       open.error = this.translate("The Answers could not be sent: {0}", messageOf(error));
@@ -93,17 +95,10 @@ export class OpenRounds {
     return open.round;
   }
 
-  show(runId: string): { round?: RoundView; notice?: string } {
+  show(runId: string): RoundView | undefined {
     const open = this.rounds.get(runId);
-    return {
-      ...(open && { round: this.showRound(open) }),
-      ...(this.awaitingPaste.has(runId) && {
-        notice: this.translate("Your Answers are on the clipboard: paste them into {0}", this.agentName),
-      }),
-    };
-  }
-
-  private showRound({ id, round: { questions, intro, outro }, error }: OpenRound): RoundView {
+    if (!open) return undefined;
+    const { id, round: { questions, intro, outro }, error } = open;
     return {
       id,
       ...(intro && { intro }),
