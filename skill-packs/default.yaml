@@ -16,6 +16,7 @@ skills:
   - improve-codebase-architecture
   - pr
   - prototype
+  - setup-matt-pocock-skills
   - tdd
 
 # A Workflow starts at its first Step. `next` is the id of the following Step, or a list of paths when the user has to
@@ -85,6 +86,9 @@ setupChecks:
     title: Agent instructions mention the Skills
     heading: "## Agent skills"
     inAnyOf: [CLAUDE.md, AGENTS.md]
+
+# The Skill that prepares a repo so that the checks pass. Offered when one fails.
+setupSkill: setup-matt-pocock-skills
 
 # Regular expressions (JavaScript, with the `m` and `u` flags) that find where each question and its recommended answer
 # start. `question` must capture `number` and `title`. The Agent doesn't always put the same parts in bold.

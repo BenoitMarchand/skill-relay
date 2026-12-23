@@ -227,6 +227,7 @@ describe("Invalid Skill Pack manifest", () => {
     ["a misspelt key", "skill: review }", "skill: review, nxt: x }", ['"workflows[1].steps[0]": unknown key "nxt"']],
     ["an install page that isn't a web address", "skills:", "installUrl: 'file:///x'\nskills:", ['"installUrl" must be an https address']],
     ["an unknown section", "skills:", "name: x\nskills:", ['"manifest": unknown key "name"']],
+    ["a setup Skill that isn't listed", "setupChecks:", "setupSkill: other\nsetupChecks:", ['"setupSkill": the Skill "other" is not listed in "skills"']],
     ["a heading Setup Check without files", "fileExists: docs/tracker.md", "heading: '## Setup'", ['"setupChecks[0].inAnyOf" must be a non-empty list']],
     ["a question pattern without its named groups", "'^Q(?<number>\\d+): (?<title>.+)$'", "'^Q'", [
       '"questionRound.question" must have a named group "number"',

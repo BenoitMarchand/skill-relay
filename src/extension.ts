@@ -3,7 +3,7 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import defaultSkillPack from "../skill-packs/default.yaml";
 import { createClaudeCodeAdapter } from "./adapters/claudeCode";
-import { createCore, RUNS_FOLDER, type FromView, type RunSummary } from "./core";
+import { createCore, RUNS_FOLDER, type FromView, type RunSummary, type SetupItem } from "./core";
 import { messageOf } from "./core/yamlText";
 import { createRepoFiles } from "./repoFiles";
 
@@ -12,6 +12,8 @@ const setting = (name: "allowLoops" | "keepRunsOutOfGit") =>
 
 /** Run by clicking a Run in the list; takes its id. */
 const OPEN_RUN = "skillRelay.openRun";
+
+const RUN_SETUP = "skillRelay.runSetup";
 
 /** Empty tree: the view shows its welcome content instead. */
 const emptyTree: vscode.TreeDataProvider<never> = { getTreeItem: (e) => e, getChildren: () => [] };
@@ -73,8 +75,27 @@ export function activate(context: vscode.ExtensionContext): void {
     getChildren: (parent) => (parent ? [] : core.listRuns()),
     getTreeItem: runItem,
   };
+  const setupChanged = new vscode.EventEmitter<void>();
+  const setupTree: vscode.TreeDataProvider<SetupItem | { label: string }> = {
+    onDidChangeTreeData: setupChanged.event,
+    getChildren: (parent) => {
+      if (parent) return [];
+      const { items, run } = core.setupStatus();
+      return run ? [...items, run] : items;
+    },
+    getTreeItem: (item) => ("id" in item ? setupItem(item) : setupButton(item.label)),
+  };
+  const refreshSetup = () => {
+    core.refreshSetup().catch((error) => console.error("Skill Relay could not check the setup:", error));
+  };
+  const runSetup = async () => {
+    const problem = await core.runSetup();
+    if (problem) void vscode.window.showWarningMessage(problem);
+  };
+  const setupSection = vscode.window.createTreeView("skillRelay.setup", { treeDataProvider: setupTree });
   const sections = [
     vscode.window.createTreeView("skillRelay.runs", { treeDataProvider: runsTree }),
+    setupSection,
     vscode.window.createTreeView("skillRelay.about", { treeDataProvider: emptyTree }),
   ];
   let sidebarOpen = false;
@@ -90,22 +111,26 @@ export function activate(context: vscode.ExtensionContext): void {
   if (folder) {
     // Teammates and Agents may change the Runs too, for example through a git pull.
     // Deleting a folder is reported for that folder only, so the folders are watched as well.
-    const folders = RUNS_FOLDER.split("/").map((_, i, names) => names.slice(0, i + 1).join("/"));
-    const watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(folder, `{${[...folders, `${RUNS_FOLDER}/*`].join(",")}}`),
-    );
-    context.subscriptions.push(
-      watcher,
-      watcher.onDidCreate(loadRuns),
-      watcher.onDidChange(loadRuns),
-      watcher.onDidDelete(loadRuns),
-    );
+    const watch = (paths: string[], onChange: () => void) => {
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, `{${paths.join(",")}}`));
+      context.subscriptions.push(watcher, watcher.onDidCreate(onChange), watcher.onDidChange(onChange), watcher.onDidDelete(onChange));
+    };
+    watch([...withParents(RUNS_FOLDER), `${RUNS_FOLDER}/*`], loadRuns);
+    const setupFiles = [...new Set(core.setupFiles().flatMap(withParents))];
+    if (setupFiles.length > 0) watch(setupFiles, refreshSetup);
   }
 
   context.subscriptions.push(
     ...sections,
     runsChanged,
+    setupChanged,
     { dispose: core.onRunsChange(() => runsChanged.fire()) },
+    { dispose: core.onSetupChange(() => setupChanged.fire()) },
+    // Skills are installed outside the repo, where nothing is watched.
+    setupSection.onDidChangeVisibility(({ visible }) => visible && refreshSetup()),
+    vscode.window.onDidChangeWindowState(({ focused }) => focused && setupSection.visible && refreshSetup()),
+    vscode.commands.registerCommand("skillRelay.refreshSetup", refreshSetup),
+    vscode.commands.registerCommand(RUN_SETUP, runSetup),
     { dispose: core.followAgent(showSaveError) },
     vscode.commands.registerCommand(OPEN_RUN, (runId: string) => {
       openWorkflow();
@@ -123,6 +148,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   loadRuns();
+  refreshSetup();
   notifyMissingSkills(core).catch((error) => console.error("Skill Relay could not list the installed Skills:", error));
 }
 
@@ -139,6 +165,34 @@ function runItem({ id, title, status, ticket, startedAt }: RunSummary): vscode.T
   item.command = { command: OPEN_RUN, title: vscode.l10n.t("Open Workflow Run"), arguments: [id] };
   return item;
 }
+
+function setupItem({ id, label, passed, detail, installUrl }: SetupItem): vscode.TreeItem {
+  const item = new vscode.TreeItem(label);
+  item.id = id;
+  item.iconPath = passed
+    ? new vscode.ThemeIcon("pass", new vscode.ThemeColor("testing.iconPassed"))
+    : new vscode.ThemeIcon("error", new vscode.ThemeColor("testing.iconFailed"));
+  // The icon alone says nothing to a screen reader.
+  item.accessibilityInformation = { label: [label, passed ? vscode.l10n.t("Passed") : vscode.l10n.t("Failed"), detail].filter(Boolean).join(", ") };
+  item.description = detail;
+  item.tooltip = detail;
+  if (installUrl) {
+    const title = vscode.l10n.t("How to Install");
+    item.tooltip = `${detail}\n${title}: ${installUrl}`;
+    item.command = { command: "vscode.open", title, arguments: [vscode.Uri.parse(installUrl)] };
+  }
+  return item;
+}
+
+function setupButton(label: string): vscode.TreeItem {
+  const item = new vscode.TreeItem(label);
+  item.iconPath = new vscode.ThemeIcon("play");
+  item.command = { command: RUN_SETUP, title: label };
+  return item;
+}
+
+/** The path and the folders it is in. */
+const withParents = (path: string) => path.split("/").map((_, i, names) => names.slice(0, i + 1).join("/"));
 
 function showError(message: string): void {
   void vscode.window.showErrorMessage(message);

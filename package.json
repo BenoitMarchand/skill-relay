@@ -35,6 +35,10 @@
           "name": "%view.runs%"
         },
         {
+          "id": "skillRelay.setup",
+          "name": "%view.setup%"
+        },
+        {
           "id": "skillRelay.about",
           "name": "%view.about%"
         }
@@ -71,13 +75,35 @@
         "title": "%command.openWorkflow%",
         "category": "Skill Relay",
         "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "skillRelay.refreshSetup",
+        "title": "%command.refreshSetup%",
+        "category": "Skill Relay",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "skillRelay.runSetup",
+        "title": "%command.runSetup%",
+        "category": "Skill Relay"
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "skillRelay.runSetup",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
           "command": "skillRelay.openWorkflow",
           "when": "view == skillRelay.runs",
+          "group": "navigation"
+        },
+        {
+          "command": "skillRelay.refreshSetup",
+          "when": "view == skillRelay.setup",
           "group": "navigation"
         }
       ]
