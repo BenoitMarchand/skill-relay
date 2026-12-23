@@ -10,16 +10,18 @@ const recorded = readFileSync(join(__dirname, "fixtures", "session.jsonl"), "utf
 /** What the recorded session amounts to. */
 const recordedEvents: AgentEvent[] = [
   { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "implement" }, startedBy: "user" },
-  { type: "agentMessage", text: "The `--comments` view left out the ticket body, so I'll fetch it as JSON." },
+  { type: "agentMessage", text: "The `--comments` view left out the ticket body, so I'll fetch it as JSON.", endsTurn: false, session: "session" },
   { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "tdd" }, startedBy: "agent" },
   { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "code-review" }, startedBy: "agent" },
+  { type: "agentMessage", text: "❓ **Q1** - **Storage**: Is the repo fine?\n\n➡️ Yes.", endsTurn: true, session: "session" },
+  { type: "userMessage", session: "session" },
 ];
 
 const minutesLater = (minutes: number) => new Date(Date.parse("2026-12-22T21:10:00Z") + minutes * 60_000).toISOString();
 const entry = (type: "user" | "assistant", content: unknown, more: object = {}) =>
   `${JSON.stringify({ type, isSidechain: false, timestamp: minutesLater(30), message: { role: type, content }, ...more })}\n`;
 const says = (text: string, more?: object) => entry("assistant", [{ type: "text", text }], more);
-const message = (text: string): AgentEvent => ({ type: "agentMessage", text });
+const message = (text: string, session = "session"): AgentEvent => ({ type: "agentMessage", text, endsTurn: false, session });
 
 let root: string;
 let stops: (() => void)[];
@@ -44,7 +46,7 @@ const transcript = (session = "session", project = join(root, "my_project")) => 
 };
 const follow = (projectDirs = [join(root, "my_project")]) => {
   const events: AgentEvent[] = [];
-  const adapter = createClaudeCodeAdapter({ configDir: join(root, "config"), projectDirs, pollInterval: 5 });
+  const adapter = createClaudeCodeAdapter({ configDir: join(root, "config"), projectDirs, pollInterval: 5, terminals: () => [], clipboard: { writeText: async () => {} } });
   const stop = adapter.followSession((event) => events.push(event));
   stops.push(stop);
   return { events, stop };
@@ -79,10 +81,10 @@ describe("Following Claude Code's sessions", () => {
     utimesSync(transcript("ended"), new Date(minutesLater(-60)), new Date(minutesLater(-60)));
     writeFileSync(transcript("copied"), says("old", { timestamp: minutesLater(-5) }) + says("new"));
     const { events } = follow();
-    await expectEvents(events, [message("new")]);
+    await expectEvents(events, [message("new", "copied")]);
 
     appendFileSync(transcript("ended"), says("resumed"));
-    await expectEvents(events, [message("new"), message("resumed")]);
+    await expectEvents(events, [message("new", "copied"), message("resumed", "ended")]);
   });
 
   test("a Skill that was refused has not started", async () => {

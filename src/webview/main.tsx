@@ -1,11 +1,18 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useId, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
-import type { FromView, GraphEdge, GraphNode, GridPosition, StartForm, ToView, ViewState, WorkflowGraph, WorkflowSummary } from "../core";
+import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RoundView, StartForm, ToView, ViewState, WorkflowGraph, WorkflowSummary } from "../core";
 
-declare function acquireVsCodeApi(): { postMessage(message: FromView): void };
+/** Answers being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
+type Drafts = Record<RoundView["id"], string[]>;
+
+declare function acquireVsCodeApi(): {
+  postMessage(message: FromView): void;
+  getState(): Drafts | undefined;
+  setState(drafts: Drafts): void;
+};
 const vscode = acquireVsCodeApi();
 
 /** Pixels between grid positions; the column width leaves room for edge labels. */
@@ -46,7 +53,7 @@ function App() {
     );
   }
 
-  const { workflows, graph, run, start, hint } = state;
+  const { workflows, graph, run, start, hint, round, notice } = state;
   const key = run?.id ?? graph.workflowId;
   return (
     <div className="app">
@@ -56,10 +63,12 @@ function App() {
         {run?.ticket && (run.ticket.url ? <a href={run.ticket.url}>{run.ticket.label}</a> : <span>{run.ticket.label}</span>)}
         {start && <StartRun key={key} form={start} workflowId={graph.workflowId} />}
         <span role="status">{hint}</span>
+        <span className="notice" role="status">{notice}</span>
       </header>
+      {round && <Round key={round.id} round={round} />}
       <div className="graph">
-        {/* Remounted for each Workflow and each Run, so that it is fitted to the view again. */}
-        <Graph key={key} graph={graph} />
+        {/* Remounted for each Workflow and each Run, and when cards take or free up room, so that it is fitted to the view again. */}
+        <Graph key={`${key} ${round !== undefined}`} graph={graph} />
       </div>
     </div>
   );
@@ -103,6 +112,74 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
       <button disabled={submitted === form}>{form.submitLabel}</button>
       {form.error && <span className="invalid" role="alert">{form.error}</span>}
     </form>
+  );
+}
+
+/** The Question Cards of a round, whose Answers are sent together. */
+function Round({ round }: { round: RoundView }) {
+  const [answers, setAnswers] = useState(() => vscode.getState()?.[round.id] ?? round.cards.map(() => ""));
+  // Every reply of the Core brings a new round, so this also tells whether one is still awaited.
+  const [submitted, setSubmitted] = useState<RoundView>();
+  const setAnswer = (index: number, answer: string) => {
+    const changed = answers.map((other, i) => (i === index ? answer : other));
+    setAnswers(changed);
+    vscode.setState({ ...vscode.getState(), [round.id]: changed });
+  };
+  return (
+    <form
+      className="round"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setSubmitted(round);
+        vscode.postMessage({ type: "sendAnswers", roundId: round.id, answers });
+      }}
+    >
+      {round.intro && <p className="text">{round.intro}</p>}
+      {round.cards.map((card, i) => (
+        <Card key={i} card={card} round={round} answer={answers[i]} onAnswer={(answer) => setAnswer(i, answer)} />
+      ))}
+      {round.outro && <p className="text">{round.outro}</p>}
+      <div className="submit">
+        <button disabled={submitted === round || answers.every((answer) => !answer.trim())}>{round.submitLabel}</button>
+        {round.error && <span className="invalid" role="alert">{round.error}</span>}
+      </div>
+    </form>
+  );
+}
+
+interface CardProps {
+  card: QuestionCard;
+  round: RoundView;
+  answer: string;
+  onAnswer: (answer: string) => void;
+}
+
+function Card({ card: { label, title, question, recommendation }, round, answer, onAnswer }: CardProps) {
+  const questionId = useId();
+  return (
+    <section className="card">
+      <div id={questionId}>
+        {label && <h3>{`${label} - ${title}`}</h3>}
+        <p className="text">{question}</p>
+      </div>
+      <textarea
+        rows={3}
+        value={answer}
+        onChange={(event) => onAnswer(event.target.value)}
+        placeholder={round.answerLabel}
+        aria-label={round.answerLabel}
+        aria-describedby={questionId}
+      />
+      {recommendation && (
+        <div className="recommendation">
+          <strong>{round.recommendationLabel}</strong>
+          <p className="text">{recommendation}</p>
+          <button type="button" onClick={() => onAnswer(recommendation)}>
+            {round.acceptLabel}
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -7,6 +7,7 @@ import { createCore, type AgentAdapter, type CoreDeps, type ToView } from "./ind
 const fakeAdapter = (installed: string[] = []): AgentAdapter => ({
   name: "Fake Agent",
   followSession: () => () => {},
+  sendAnswers: async () => "session",
   listSkills: async () =>
     installed.map((skill) => {
       const [name, namespace] = skill.split(":").reverse();

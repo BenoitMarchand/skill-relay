@@ -56,6 +56,7 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
         emit = listener;
         return () => (emit = undefined);
       },
+      sendAnswers: async () => "session",
     },
     translate,
     defaultSkillPack: pack,
@@ -365,6 +366,7 @@ paths: { grill: prototype }
       '"steps.grill" must be one of: in progress, done, skipped',
       '"paths.grill" must be non-empty text',
     ]],
+    ["Answers that aren't a list", `${older}answers: yes`, ['"answers" must be a list']],
     ["an unknown Workflow", older.replace("feature", "gone"), ['There is no Workflow "gone" in the Default Skill Pack']],
     ["Steps the Workflow no longer has", older.replaceAll("prototype", "sketch"), [
       '"steps.sketch": there is no Step "sketch" in this Workflow',

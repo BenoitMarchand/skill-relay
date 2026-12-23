@@ -1,5 +1,5 @@
 import { open, readdir, realpath, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import type { AgentEvent, InstalledSkill } from "../core";
 import type { ClaudeCodeOptions } from "./claudeCode";
 import { ifExists } from "./files";
@@ -12,7 +12,7 @@ const SLACK_MS = 10_000;
  * added to. They are polled, because file system events are unreliable for files that stay open while they grow.
  */
 export function followSessions(
-  { configDir, projectDirs, pollInterval }: Required<ClaudeCodeOptions>,
+  { configDir, projectDirs, pollInterval }: Required<Pick<ClaudeCodeOptions, "configDir" | "projectDirs" | "pollInterval">>,
   listener: (event: AgentEvent) => void,
 ): () => void {
   /** For each transcript, how many bytes have been dealt with, and since when its entries count as news. */
@@ -39,7 +39,7 @@ export function followSessions(
     for (const line of text.split("\n")) {
       const entry = parseEntry(line);
       if (!entry || Date.parse(entry.timestamp ?? "") < transcript.since) continue;
-      for (const event of eventsIn(entry)) if (!stopped) listener(event);
+      for (const event of eventsIn(entry, basename(file, ".jsonl"))) if (!stopped) listener(event);
     }
   };
 
@@ -105,7 +105,13 @@ interface Entry {
   timestamp?: string;
   /** Written by a subagent. */
   isSidechain?: boolean;
-  message?: { content?: string | { type: string; text?: string }[] };
+  message?: {
+    content?: string | { type: string; text?: string }[];
+    /** Why the model stopped: `end_turn` when it now waits for the user. */
+    stop_reason?: string | null;
+  };
+  /** Who a user entry comes from: subagents and finished background tasks write some too. */
+  origin?: { kind?: string };
   /** What a tool returned, in the entry that hands it to the model. */
   toolUseResult?: unknown;
 }
@@ -118,12 +124,15 @@ function parseEntry(line: string): Entry | undefined {
   }
 }
 
-function eventsIn({ type, isSidechain, message, toolUseResult }: Entry): AgentEvent[] {
+function eventsIn({ type, isSidechain, message, origin, toolUseResult }: Entry, session: string): AgentEvent[] {
   if (isSidechain) return [];
   const content = message?.content ?? [];
   const texts = typeof content === "string" ? [content] : content.flatMap((block) => (block.type === "text" && block.text) || []);
 
-  if (type === "assistant") return texts.map((text) => ({ type: "agentMessage", text }));
+  if (type === "assistant") {
+    const endsTurn = message?.stop_reason === "end_turn";
+    return texts.map((text) => ({ type: "agentMessage", text, endsTurn, session }));
+  }
   if (type !== "user") return [];
 
   // Only the Skill tool's result tells that the Skill was found and allowed to start.
@@ -131,7 +140,10 @@ function eventsIn({ type, isSidechain, message, toolUseResult }: Entry): AgentEv
   if (success && commandName) return [{ type: "skillStarted", skill: readSkill(commandName), startedBy: "agent" }];
   // Built-in commands such as /clear put the name first instead.
   const typed = texts.map((text) => /^<command-message>[^<]*<\/command-message>\s*<command-name>\/([^<]+)</.exec(text)?.[1]);
-  return typed.flatMap((name) => (name ? [{ type: "skillStarted", skill: readSkill(name), startedBy: "user" }] : []));
+  return [
+    ...(origin?.kind === "human" ? [{ type: "userMessage" as const, session }] : []),
+    ...typed.flatMap((name): AgentEvent[] => (name ? [{ type: "skillStarted", skill: readSkill(name), startedBy: "user" }] : [])),
+  ];
 }
 
 /** Reads a name such as `tdd` or, for a plugin's Skill, `plugin:tdd`. */

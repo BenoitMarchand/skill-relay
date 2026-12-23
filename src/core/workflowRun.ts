@@ -16,6 +16,18 @@ export interface WorkflowRun {
   steps: Record<string, StepState>;
   /** The path chosen at each branch: from Step id to Step id. */
   paths?: Record<string, string>;
+  /** What the user answered to the Agent's Question Rounds, oldest first. */
+  answers?: SavedAnswer[];
+}
+
+/** Kept with its question, so that the decision can be understood later. */
+export interface SavedAnswer {
+  /** The Step's id. Missing when the Run had ended. */
+  step?: string;
+  answeredAt: string;
+  question: string;
+  recommendation?: string;
+  answer: string;
 }
 
 /** Where a Workflow Run stands: at a Step, at a branch waiting for the user's choice, or finished. */
@@ -84,7 +96,7 @@ export function readRun(text: string, translate: Translate): LoadedRun {
   if (!isMapping(root)) return { ok: false, errors: [translate("The Run file must be a mapping")] };
 
   const errors: string[] = [];
-  const { workflow, ticket, startedAt, steps, paths = {} } = root;
+  const { workflow, ticket, startedAt, steps, paths = {}, answers = [] } = root;
   const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
 
   if (!isText(workflow)) errors.push(translate('"{0}" must be non-empty text', "workflow"));
@@ -107,6 +119,8 @@ export function readRun(text: string, translate: Translate): LoadedRun {
       if (!isText(to)) errors.push(translate('"{0}" must be non-empty text', `paths.${id}`));
     }
   }
+  // Only ever added to, so what each one holds doesn't matter here.
+  if (!Array.isArray(answers)) errors.push(translate('"{0}" must be a list', "answers"));
   return errors.length > 0 ? { ok: false, errors } : { ok: true, run: root as unknown as WorkflowRun };
 }
 

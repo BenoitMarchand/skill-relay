@@ -15,7 +15,12 @@ const write = (file: string, content: unknown = "") => {
 };
 /** The installed Skills, written the way Claude Code shows them. */
 const listSkills = async (projectDir = "project") => {
-  const adapter = createClaudeCodeAdapter({ configDir: join(root, "config"), projectDirs: [join(root, projectDir)] });
+  const adapter = createClaudeCodeAdapter({
+    configDir: join(root, "config"),
+    projectDirs: [join(root, projectDir)],
+    terminals: () => [],
+    clipboard: { writeText: async () => {} },
+  });
   const skills = await adapter.listSkills();
   return skills.map(({ namespace, name }) => (namespace ? `${namespace}:${name}` : name)).sort();
 };

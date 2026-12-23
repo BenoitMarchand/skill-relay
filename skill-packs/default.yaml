@@ -87,7 +87,7 @@ setupChecks:
     inAnyOf: [CLAUDE.md, AGENTS.md]
 
 # Regular expressions (JavaScript, with the `m` and `u` flags) that find where each question and its recommended answer
-# start. `question` must capture `number` and `title`.
+# start. `question` must capture `number` and `title`. The Agent doesn't always put the same parts in bold.
 questionRound:
-  question: '^❓ \*\*Q(?<number>\d+)\*\* - \*\*(?<title>.+?)\*\*:'
-  recommendation: '^➡️'
+  question: '^❓ \*\*Q(?<number>\d+)(?:\*\*)? [-–—] (?:\*\*)?(?<title>.+?)(?:\*\*:|:\*\*)'
+  recommendation: '^➡\uFE0F?'
