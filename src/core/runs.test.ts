@@ -59,6 +59,7 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
       sendAnswers: async () => "session",
       startSkill: async () => "session",
       launch: async () => "session",
+      ask: async () => "session",
     },
     translate,
     defaultSkillPack: pack,

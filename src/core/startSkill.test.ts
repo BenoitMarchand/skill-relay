@@ -33,6 +33,7 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
       sendAnswers: async () => "session",
       startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
       launch: (skill) => (launched.push(skill), agent.launch()),
+      ask: async () => "session",
     },
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);

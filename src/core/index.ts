@@ -7,6 +7,7 @@
 import { Notices } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
+import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
@@ -21,6 +22,7 @@ import { messageOf } from "./yamlText";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
 export type { SentTo, QuestionCard, RoundView } from "./openRounds";
+export type { RecommendationView, RecommendedOption, RequestView } from "./recommendation";
 export type { RunProgress } from "./runProgress";
 export type { RunSummary } from "./runList";
 export type { SetupItem, SetupStatus } from "./setup";
@@ -46,6 +48,14 @@ export type AgentEvent =
 /** Unconfirmed when the Agent was launched but no session has shown up. */
 export type LaunchResult = SentTo | "unconfirmed";
 
+/** Skill Relay's own instructions for the Agent, in Markdown. Each Adapter installs them the way its Agent expects. */
+export interface AgentInstructions {
+  /** In lower case, with hyphens. */
+  name: string;
+  description: string;
+  text: string;
+}
+
 /** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
   readonly name: string;
@@ -62,6 +72,12 @@ export interface AgentAdapter {
   startSkill(skill: InstalledSkill, session: string | undefined): Promise<SentTo>;
   /** Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. */
   launch(skill: InstalledSkill): Promise<LaunchResult>;
+  /**
+   * Installs or updates the instructions, then hands the Agent the request to follow them for: in this session or else as
+   * `startSkill` does, launching the Agent when it isn't running. Unless it settles as "session", the request is on the
+   * clipboard.
+   */
+  ask(instructions: AgentInstructions, request: string, session: string | undefined): Promise<LaunchResult>;
 }
 
 export interface WorkflowSummary {
@@ -79,6 +95,8 @@ export type ViewState =
       run?: RunProgress;
       /** Present when a Run of this Workflow can be started. */
       start?: StartForm;
+      /** Present when a Workflow can be recommended and its Run started. */
+      request?: RequestView;
       /** What the user should know or do now. */
       hint?: string;
       /** The Question Round to answer in this Run. */
@@ -108,6 +126,8 @@ export type FromView =
   | { type: "selectWorkflow"; workflowId: string }
   | { type: "selectRun"; runId: string }
   | { type: "startRun"; workflowId: string; ticket: string }
+  /** What the user wants to do, to have a Workflow recommended for it. */
+  | { type: "requestWorkflow"; text: string }
   | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
   | { type: "startSkill"; runId: string; stepId: string }
   /** Like `startSkill`, when the Agent isn't running. */
@@ -162,6 +182,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     notices,
     () => refreshAll(),
   );
+  const recommendations = new Recommendations(translate, adapter.name, () => refreshAll());
   /** By Run id: the Agent's session last heard from while the Run was active. */
   const sessions = new Map<string, string>();
   /** The Agent's session last heard from. */
@@ -300,9 +321,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     switch (event.type) {
       case "userMessage":
         notices.userWrote(event.session);
+        recommendations.userWrote(event.session);
         return openRounds.userWrote(event.session);
       case "agentMessage":
-        if (!loaded.ok || runId === undefined || isFinished(runId)) return;
+        if (!loaded.ok) return;
+        if (recommendations.agentWrote(event, loaded.pack.workflows)) return refreshAll();
+        if (runId === undefined || isFinished(runId)) return;
         return openRounds.agentWrote(runId, event, loaded.pack.questionRound);
       case "skillStarted":
         if (runId === undefined || !mayBeFromPack(event.skill)) return;
@@ -363,6 +387,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
                   submitLabel: translate("Start Workflow Run"),
                   ...(ticketError && { error: ticketError }),
                 },
+                request: recommendations.show(workflows),
               }
             : { hint: translate("Open a folder to start a Workflow Run") }),
         };
@@ -380,6 +405,14 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         }
         activeRunId = await store.add(startRun(workflow, ticket, new Date()));
         viewed = { workflowId, runId: activeRunId };
+        recommendations.clear();
+      };
+
+      const requestWorkflow = async (text: string) => {
+        const request = text.trim();
+        if (!loaded.ok || !request) return;
+        const instructions = recommenderInstructions(loaded.pack.workflows);
+        await recommendations.request(() => adapter.ask(instructions, request, lastSession));
       };
 
       const answer = async (runId: string, roundId: string, answers: string[]) => {
@@ -397,6 +430,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         switch (message.type) {
           case "startRun":
             return start(message.workflowId, message.ticket);
+          case "requestWorkflow":
+            return requestWorkflow(message.text);
           case "finishStep":
             return updateRun(message.runId, (run, workflow) =>
               finishStep(run, workflow, message.stepId, message.state),

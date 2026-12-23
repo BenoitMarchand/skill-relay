@@ -44,6 +44,7 @@ async function openRun({ sentTo = "session" as "session" | "clipboard", steps = 
       sendAnswers: (text, session) => agent.sendAnswers(text, session),
       startSkill: async () => "session",
       launch: async () => "session",
+      ask: async () => "session",
     },
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);

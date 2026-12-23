@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -16,9 +16,9 @@ afterEach(() => rmSync(configDir, { recursive: true, force: true }));
 /** The folder open in VS Code. */
 const projectDir = () => join(configDir, "project");
 /** A session that Claude Code runs in this process. This test's own process stands in for it. */
-const running = (sessionId: string, pid = process.pid, cwd = projectDir()) => {
+const running = (sessionId: string, pid = process.pid, cwd = projectDir(), startedAt = Date.now() + 60_000) => {
   mkdirSync(join(configDir, "sessions"), { recursive: true });
-  writeFileSync(join(configDir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId, cwd }));
+  writeFileSync(join(configDir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId, cwd, startedAt }));
 };
 /** Records everything typed, with Enter as `\r` like VS Code does. */
 const fakeTerminal = (processId: number | undefined) => {
@@ -210,5 +210,68 @@ describe("Telling whether Claude Code runs in the workspace", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(events).toEqual([]);
     stop();
+  });
+});
+
+describe("Asking Claude Code with Skill Relay's own instructions", () => {
+  const instructions = { name: "relay-ask", description: 'Says "hi": always', text: "Do it." };
+  const skillFile = () => join(configDir, "skills", "relay-ask", "SKILL.md");
+  const pasted = (text: string) => `\x1b[200~${text}\x1b[201~`;
+  const REQUEST = "Fix it\n\n- now";
+  const COMPLETE = `Do it.\n\n## The request\n\n${REQUEST}`;
+
+  test("they are installed as a Skill, and only written again when they change", async () => {
+    running("mine");
+    const { adapter } = adapterFor([fakeTerminal(process.ppid)]);
+    await adapter.ask(instructions, REQUEST, "mine");
+    expect(readFileSync(skillFile(), "utf8")).toMatch(
+      /^---\nname: relay-ask\ndescription: "Says \\"hi\\": always"\ndisable-model-invocation: true\n---\n[^]*\nDo it\.\n$/,
+    );
+    writeFileSync(skillFile(), readFileSync(skillFile(), "utf8"));
+    utimesSync(skillFile(), 1, 1);
+    await adapter.ask(instructions, REQUEST, "mine");
+    expect(statSync(skillFile()).mtimeMs).toBe(1000);
+    await adapter.ask({ ...instructions, text: "Do more." }, REQUEST, "mine");
+    expect(readFileSync(skillFile(), "utf8")).toContain("Do more.");
+  });
+
+  test("a session started since then gets the Skill's command, with the request pasted after it", async () => {
+    running("mine");
+    const terminal = fakeTerminal(process.ppid);
+    const { adapter, copied } = adapterFor([terminal]);
+    expect(await adapter.ask(instructions, REQUEST, "mine")).toBe("session");
+    // The command has to be typed: a long paste isn't taken as one. Typed right after a launch, the space gets lost.
+    expect(terminal.typed).toEqual(["/relay-ask", pasted(` ${REQUEST}`), "\r"]);
+    expect(copied).toEqual([]);
+  });
+
+  test("an older session, which may not know the Skill yet, gets the instructions along with the request", async () => {
+    running("mine", process.pid, projectDir(), Date.now() - 60_000);
+    const terminal = fakeTerminal(process.ppid);
+    await adapterFor([terminal]).adapter.ask(instructions, REQUEST, "mine");
+    expect(terminal.typed).toEqual(["Follow these instructions:", pasted(` ${COMPLETE}`), "\r"]);
+  });
+
+  test("without a clear terminal the whole request goes to the clipboard", async () => {
+    running("mine");
+    const { adapter, copied } = adapterFor([]);
+    expect(await adapter.ask(instructions, REQUEST, "mine")).toBe("clipboard");
+    expect(copied).toEqual([COMPLETE]);
+  });
+
+  test("Claude Code is launched first when it isn't running", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(undefined);
+    const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
+    expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("session");
+    expect(opened.typed).toEqual(["claude\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
+    expect(copied).toEqual([]);
+  });
+
+  test("the request is on the clipboard when the launch isn't confirmed", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const { adapter, copied } = adapterFor([], () => fakeTerminal(undefined));
+    expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("unconfirmed");
+    expect(copied).toEqual([COMPLETE]);
   });
 });

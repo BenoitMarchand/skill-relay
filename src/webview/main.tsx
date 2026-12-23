@@ -3,10 +3,11 @@ import { createRoot } from "react-dom/client";
 import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
-import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RoundView, StartForm, ToView, ViewState, WorkflowGraph, WorkflowSummary } from "../core";
+import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, WorkflowSummary } from "../core";
 
 /** Answers being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
-type Drafts = Record<RoundView["id"], string[]>;
+type Drafts = Record<RoundView["id"] | typeof REQUEST, string[]>;
+const REQUEST = "request";
 
 declare function acquireVsCodeApi(): {
   postMessage(message: FromView): void;
@@ -53,10 +54,11 @@ function App() {
     );
   }
 
-  const { workflows, graph, run, start, hint, round, notice } = state;
+  const { workflows, graph, run, start, request, hint, round, notice } = state;
   const key = run?.id ?? graph.workflowId;
   return (
     <div className="app">
+      {request && <Request request={request} />}
       <WorkflowPicker workflows={workflows} chosenId={run ? undefined : graph.workflowId} />
       <header>
         <h2>{graph.title}</h2>
@@ -67,8 +69,8 @@ function App() {
       </header>
       {round && <Round key={round.id} round={round} />}
       <div className="graph">
-        {/* Remounted for each Workflow and each Run, and when cards take or free up room, so that it is fitted to the view again. */}
-        <Graph key={`${key} ${round !== undefined}`} graph={graph} />
+        {/* Remounted for each Workflow and each Run, and when cards or a recommendation take or free up room, so that it is fitted to the view again. */}
+        <Graph key={`${key} ${round !== undefined} ${request?.recommendation !== undefined}`} graph={graph} />
       </div>
     </div>
   );
@@ -112,6 +114,70 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
       <button disabled={submitted === form}>{form.submitLabel}</button>
       {form.error && <span className="invalid" role="alert">{form.error}</span>}
     </form>
+  );
+}
+
+/** Asks for a Workflow Recommendation, and shows it. */
+function Request({ request }: { request: RequestView }) {
+  const [text, setText] = useState(() => vscode.getState()?.[REQUEST]?.[0] ?? "");
+  // Every answer of the Core brings a new request view, so this also tells whether one is still awaited.
+  const [submitted, setSubmitted] = useState<RequestView>();
+  return (
+    <section className="request">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted(request);
+          vscode.postMessage({ type: "requestWorkflow", text });
+        }}
+      >
+        <textarea
+          rows={2}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            vscode.setState({ ...vscode.getState(), [REQUEST]: [event.target.value] });
+          }}
+          placeholder={request.label}
+          aria-label={request.label}
+        />
+        <div className="submit">
+          <button disabled={request.sending || submitted === request || !text.trim()}>{request.submitLabel}</button>
+          <span role="status">{request.status}</span>
+          {request.error && <span className="invalid" role="alert">{request.error}</span>}
+        </div>
+      </form>
+      {request.recommendation && <Recommendation recommendation={request.recommendation} />}
+    </section>
+  );
+}
+
+function Recommendation({ recommendation }: { recommendation: RecommendationView }) {
+  if ("raw" in recommendation) {
+    return (
+      <section className="card">
+        <h3>{recommendation.title}</h3>
+        <p className="text">{recommendation.raw}</p>
+      </section>
+    );
+  }
+  return (
+    <div className="options">
+      {recommendation.options.map(({ title, reason, badge, actions }) => (
+        <section key={title} className={badge ? "card recommended" : "card"}>
+          {badge && <strong>{badge}</strong>}
+          <h3>{title}</h3>
+          <p className="text">{reason}</p>
+          <div className="submit">
+            {actions.map(({ label, message }) => (
+              <button key={label} onClick={() => vscode.postMessage(message)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
   );
 }
 
