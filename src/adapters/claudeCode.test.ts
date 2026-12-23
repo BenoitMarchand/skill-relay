@@ -19,6 +19,7 @@ const listSkills = async (projectDir = "project") => {
     configDir: join(root, "config"),
     projectDirs: [join(root, projectDir)],
     terminals: () => [],
+    openTerminal: () => expect.unreachable(),
     clipboard: { writeText: async () => {} },
   });
   const skills = await adapter.listSkills();

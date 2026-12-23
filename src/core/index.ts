@@ -37,7 +37,12 @@ export type AgentEvent =
   /** Text the Agent wrote to the user. When it ends the Agent's turn, the Agent now waits for the user. */
   | { type: "agentMessage"; text: string; endsTurn: boolean; session: string }
   /** The user wrote to the Agent, whether by hand or through `sendAnswers`. */
-  | { type: "userMessage"; session: string };
+  | { type: "userMessage"; session: string }
+  /** Whether the user runs the Agent in this workspace, told at first and at each change. Not told when there is no telling. */
+  | { type: "running"; running: boolean };
+
+/** Unconfirmed when the Agent was launched but no session has shown up. */
+export type LaunchResult = SentTo | "unconfirmed";
 
 /** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
@@ -53,6 +58,8 @@ export interface AgentAdapter {
    * user runs in this workspace. When that isn't clear, the command goes to the clipboard.
    */
   startSkill(skill: InstalledSkill, session: string | undefined): Promise<SentTo>;
+  /** Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. */
+  launch(skill: InstalledSkill): Promise<LaunchResult>;
 }
 
 export interface WorkflowSummary {
@@ -101,6 +108,8 @@ export type FromView =
   | { type: "startRun"; workflowId: string; ticket: string }
   | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
   | { type: "startSkill"; runId: string; stepId: string }
+  /** Like `startSkill`, when the Agent isn't running. */
+  | { type: "launchAgent"; runId: string; stepId: string }
   | { type: "choosePath"; runId: string; from: string; to: string }
   /** One Answer per card, in the same order. Blank ones are left out. */
   | { type: "sendAnswers"; roundId: string; answers: string[] };
@@ -155,6 +164,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const sessions = new Map<string, string>();
   /** The Runs whose Skill is being started. */
   const starting = new Set<string>();
+  /** Until the Agent is known not to run, it is taken to. */
+  let agentRunning = true;
+  let launching = false;
 
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
@@ -187,8 +199,23 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return moved;
     });
 
-  /** Starts the Skill of the Step in progress. What goes wrong is told in a notice. */
-  const startSkill = async (runId: string, stepId: string): Promise<void> => {
+  const launch = async (skill: InstalledSkill): Promise<LaunchResult | undefined> => {
+    // Another Run may be launching it.
+    if (launching) return undefined;
+    launching = true;
+    try {
+      return await adapter.launch(skill);
+    } finally {
+      launching = false;
+    }
+  };
+
+  /** Starts the Skill of the Step in progress with this call to the Agent. What goes wrong is told in a notice. */
+  const startSkill = async (
+    runId: string,
+    stepId: string,
+    startIn: (skill: InstalledSkill) => Promise<LaunchResult | undefined>,
+  ): Promise<void> => {
     const run = store?.runs.get(runId);
     const matched = run && match(run);
     if (!matched?.ok || starting.has(runId)) return;
@@ -203,9 +230,18 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       const skill = candidates.find(({ namespace }) => namespace !== undefined) ?? candidates[0];
       if (!skill) {
         notices.set(runId, translate("The Skill {0} is not installed in {1}", name, adapter.name));
-      } else if ((await adapter.startSkill(skill, sessions.get(runId))) === "clipboard") {
+        return;
+      }
+      const result = await startIn(skill);
+      if (result === "clipboard") {
         const notice = translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name);
         notices.set(runId, notice);
+      } else if (result === "unconfirmed" && !agentRunning) {
+        const notice = translate(
+          "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
+          adapter.name,
+        );
+        notices.setUntilRunning(runId, notice);
       }
     } catch (error) {
       notices.set(runId, translate("{0} could not be started: {1}", name, messageOf(error)));
@@ -215,6 +251,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   };
 
   const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
+    if (event.type === "running") {
+      agentRunning = event.running;
+      if (agentRunning) notices.agentRuns();
+      return refreshAll();
+    }
     const runId = activeRunId;
     if (event.type !== "skillStarted" && runId !== undefined) sessions.set(runId, event.session);
     switch (event.type) {
@@ -265,7 +306,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           return {
             kind: "workflows",
             workflows: summaries,
-            ...showProgress(graph, viewed.runId!, run, workflow, adapter.name, translate),
+            ...showProgress(graph, viewed.runId!, run, workflow, { name: adapter.name, running: agentRunning }, translate),
             ...(round && { round }),
             ...(notice && { notice }),
           };
@@ -322,7 +363,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
               finishStep(run, workflow, message.stepId, message.state),
             );
           case "startSkill":
-            return startSkill(message.runId, message.stepId);
+            return startSkill(message.runId, message.stepId, (skill) => adapter.startSkill(skill, sessions.get(message.runId)));
+          case "launchAgent":
+            return startSkill(message.runId, message.stepId, launch);
           case "sendAnswers":
             return viewed.runId === undefined ? undefined : answer(viewed.runId, message.roundId, message.answers);
           case "choosePath":

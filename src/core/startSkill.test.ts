@@ -5,6 +5,7 @@ import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
 const START = "Start in Fake Agent";
+const LAUNCH = "Launch Fake Agent and start";
 const fromPlugin = (name: string): InstalledSkill => ({ name, namespace: "mattpocock-skills" });
 
 /** Opens VS Code on a repo with one Run, which the user opens. */
@@ -18,7 +19,11 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
     write: async (file, text) => void (files[file] = text),
   };
   const started: { skill: InstalledSkill; session?: string }[] = [];
-  const agent = { startSkill: async (): Promise<"session" | "clipboard"> => "session" };
+  const launched: InstalledSkill[] = [];
+  const agent = {
+    startSkill: async (): Promise<"session" | "clipboard"> => "session",
+    launch: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
+  };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: {
@@ -27,6 +32,7 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async () => "session",
       startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
+      launch: (skill) => (launched.push(skill), agent.launch()),
     },
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);
@@ -54,6 +60,7 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
     core,
     agent,
     started,
+    launched,
     shown,
     action,
     emit: (event: AgentEvent) => emit(event),
@@ -128,5 +135,67 @@ describe("Starting the current Step's Skill", () => {
     const { click, started } = await openRun();
     await Promise.all([click(START), click(START)]);
     expect(started).toHaveLength(1);
+  });
+});
+
+describe("Launching the Agent when it isn't running", () => {
+  const openWithoutAgent = async (options?: Parameters<typeof openRun>[0]) => {
+    const run = await openRun(options);
+    run.emit({ type: "running", running: false });
+    return run;
+  };
+
+  test("the Step in progress offers it only while the Agent isn't running", async () => {
+    const { action, emit } = await openWithoutAgent();
+    expect(action(LAUNCH)).toBeDefined();
+    expect(action(START)).toBeUndefined();
+    emit({ type: "running", running: true });
+    expect(action(LAUNCH)).toBeUndefined();
+    expect(action(START)).toBeDefined();
+  });
+
+  test("the Agent is launched with the Step's Skill as installed", async () => {
+    const { click, launched, started, shown } = await openWithoutAgent();
+    await click(LAUNCH);
+    expect(launched).toEqual([fromPlugin("grill-with-docs")]);
+    expect(started).toEqual([]);
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("a Skill that isn't installed is reported, and nothing is launched", async () => {
+    const { click, launched, shown } = await openWithoutAgent({ installed: [] });
+    await click(LAUNCH);
+    expect(launched).toEqual([]);
+    expect(shown().notice).toBe("The Skill grill-with-docs is not installed in Fake Agent");
+  });
+
+  test("a notice points to the terminal when the Agent doesn't get going, until it does", async () => {
+    const { click, agent, shown, emit } = await openWithoutAgent();
+    agent.launch = async () => "unconfirmed";
+    await click(LAUNCH);
+    expect(shown().notice).toBe(
+      "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
+    );
+    emit({ type: "running", running: true });
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("the Agent getting going leaves other notices alone", async () => {
+    const { click, agent, shown, emit } = await openWithoutAgent();
+    agent.launch = async () => "clipboard";
+    await click(LAUNCH);
+    emit({ type: "running", running: true });
+    expect(shown().notice).toBe("The command that starts grill-with-docs is on the clipboard: paste it into Fake Agent");
+  });
+
+  test("clicking again while it is being launched does nothing", async () => {
+    const { click, agent, launched } = await openWithoutAgent();
+    let finish!: () => void;
+    agent.launch = () => new Promise((resolve) => (finish = () => resolve("session")));
+    const first = click(LAUNCH);
+    await click(LAUNCH);
+    finish();
+    await first;
+    expect(launched).toHaveLength(1);
   });
 });

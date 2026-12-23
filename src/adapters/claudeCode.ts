@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { AgentAdapter, InstalledSkill } from "../core";
+import { followRunning } from "./claudeCodeRunning";
 import { followSessions } from "./claudeCodeSession";
 import { createTerminalSender, type Clipboard, type Terminal } from "./claudeCodeTerminal";
 import { ifExists, readJson } from "./files";
@@ -14,6 +15,10 @@ export interface ClaudeCodeOptions {
   pollInterval?: number;
   /** The integrated terminals open now. */
   terminals: () => readonly Terminal[];
+  /** Opens an integrated terminal running the user's shell. */
+  openTerminal: (options: { name: string; cwd: string }) => Terminal;
+  /** Milliseconds a launched Claude Code gets to start a session. */
+  launchTimeout?: number;
   clipboard: Clipboard;
 }
 
@@ -28,9 +33,11 @@ export function createClaudeCodeAdapter({
   projectDirs,
   pollInterval = 1000,
   terminals,
+  openTerminal,
+  launchTimeout = 20_000,
   clipboard,
 }: ClaudeCodeOptions): AgentAdapter {
-  const sender = createTerminalSender({ configDir, projectDirs, terminals, clipboard });
+  const sender = createTerminalSender({ configDir, projectDirs, terminals, openTerminal, launchTimeout, clipboard });
 
   /** Later settings win: the user's, then each project's shared and local ones. */
   const enabledPlugins = async (): Promise<Record<string, boolean>> => {
@@ -77,11 +84,19 @@ export function createClaudeCodeAdapter({
       const [own, fromPlugins] = await Promise.all([Promise.all(ownPlaces.map(skillsIn)), pluginSkills()]);
       return [...own.flat().map((name) => ({ name })), ...fromPlugins];
     },
-    followSession: (listener) => followSessions({ configDir, projectDirs, pollInterval }, listener),
+    followSession(listener) {
+      const options = { configDir, projectDirs, pollInterval };
+      const stops = [followSessions(options, listener), followRunning(options, (running) => listener({ type: "running", running }))];
+      return () => stops.forEach((stop) => stop());
+    },
     sendAnswers: sender.sendToSession,
-    startSkill: ({ name, namespace }, session) => sender.sendCommand(`/${namespace ? `${namespace}:` : ""}${name}`, session),
+    startSkill: (skill, session) => sender.sendCommand(commandOf(skill), session),
+    launch: (skill) => sender.launch(commandOf(skill)),
   };
 }
+
+/** What the user types to start the Skill. */
+const commandOf = ({ name, namespace }: InstalledSkill) => `/${namespace ? `${namespace}:` : ""}${name}`;
 
 /** The folder and its parents up to the root of its repo, where Claude Code looks for Skills. Only itself outside a repo. */
 async function upToRepoRoot(folder: string): Promise<string[]> {

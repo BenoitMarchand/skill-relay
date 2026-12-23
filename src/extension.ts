@@ -23,6 +23,7 @@ export function activate(context: vscode.ExtensionContext): void {
       configDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
       projectDirs: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
       terminals: () => vscode.window.terminals,
+      openTerminal: (options) => vscode.window.createTerminal(options),
       clipboard: vscode.env.clipboard,
     }),
     translate: (message, ...args) => vscode.l10n.t(message, ...args),

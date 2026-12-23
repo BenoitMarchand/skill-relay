@@ -46,7 +46,7 @@ const transcript = (session = "session", project = join(root, "my_project")) => 
 };
 const follow = (projectDirs = [join(root, "my_project")]) => {
   const events: AgentEvent[] = [];
-  const adapter = createClaudeCodeAdapter({ configDir: join(root, "config"), projectDirs, pollInterval: 5, terminals: () => [], clipboard: { writeText: async () => {} } });
+  const adapter = createClaudeCodeAdapter({ configDir: join(root, "config"), projectDirs, pollInterval: 5, terminals: () => [], openTerminal: () => expect.unreachable(), clipboard: { writeText: async () => {} } });
   const stop = adapter.followSession((event) => events.push(event));
   stops.push(stop);
   return { events, stop };
