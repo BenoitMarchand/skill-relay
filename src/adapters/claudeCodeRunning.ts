@@ -7,6 +7,8 @@ export interface RunningSession {
   pid: number;
   sessionId: string;
   cwd: string;
+  /** In milliseconds, as for `Date`. */
+  startedAt: number;
 }
 
 /** Undefined when Claude Code has never noted down any. The note of a process that has ended may still be there. */
@@ -17,7 +19,7 @@ export async function notedSessions(configDir: string): Promise<RunningSession[]
     // One that is being written can't be read. It is then as if that session wasn't running.
     files.map((name) => readJson<Partial<RunningSession>>(join(folder, name)).catch(() => undefined)),
   ));
-  return notes?.flatMap((note) => (note?.pid && note.sessionId ? [{ pid: note.pid, sessionId: note.sessionId, cwd: note.cwd ?? "" }] : []));
+  return notes?.flatMap((note) => (note?.pid && note.sessionId ? [{ pid: note.pid, sessionId: note.sessionId, cwd: note.cwd ?? "", startedAt: note.startedAt ?? 0 }] : []));
 }
 
 export async function inProjects<T extends RunningSession>(sessions: T[], projectDirs: string[]): Promise<T[]> {

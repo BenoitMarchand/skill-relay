@@ -1,6 +1,6 @@
-import { readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import type { AgentAdapter, InstalledSkill } from "../core";
+import type { AgentAdapter, AgentInstructions, InstalledSkill } from "../core";
 import { followRunning } from "./claudeCodeRunning";
 import { followSessions } from "./claudeCodeSession";
 import { createTerminalSender, type Clipboard, type Terminal } from "./claudeCodeTerminal";
@@ -92,7 +92,38 @@ export function createClaudeCodeAdapter({
     sendAnswers: sender.sendToSession,
     startSkill: (skill, session) => sender.sendCommand(commandOf(skill), session),
     launch: (skill) => sender.launch(commandOf(skill)),
+    async ask(instructions, request, session) {
+      const changedAt = await installSkill(configDir, instructions);
+      return sender.sendRequest({ command: commandOf(instructions), instructions: instructions.text, changedAt, request }, session);
+    },
   };
+}
+
+/**
+ * Installs the instructions as a Skill of the user's, for all projects. An unchanged one is left alone. Returns when it was
+ * last written, in milliseconds.
+ */
+async function installSkill(configDir: string, { name, description, text }: AgentInstructions): Promise<number> {
+  const folder = join(configDir, "skills", name);
+  const file = join(folder, "SKILL.md");
+  const content = [
+    "---",
+    `name: ${name}`,
+    `description: ${JSON.stringify(description)}`,
+    // Only for when the user asks: Claude never picks it by itself.
+    "disable-model-invocation: true",
+    "---",
+    "",
+    "<!-- Written by the Skill Relay extension, which overwrites any change. -->",
+    "",
+    text,
+    "",
+  ].join("\n");
+  if ((await ifExists(readFile(file, "utf8"))) !== content) {
+    await mkdir(folder, { recursive: true });
+    await writeFile(file, content);
+  }
+  return (await stat(file)).mtimeMs;
 }
 
 /** What the user types to start the Skill. */

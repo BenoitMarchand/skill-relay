@@ -3,6 +3,17 @@ import { promisify } from "node:util";
 import type { LaunchResult, SentTo } from "../core";
 import { inProjects, isRunning, notedSessions, type RunningSession } from "./claudeCodeRunning";
 
+/** A request to follow a Skill for, in the two ways to put it to Claude Code. */
+export interface SkillRequest {
+  /** Such as `/tdd`, for a session that knows the Skill. */
+  command: string;
+  /** What the Skill says, for one that may not: a session only notices a new or changed Skill after a while, or not at all. */
+  instructions: string;
+  /** When the Skill was last written, in milliseconds. */
+  changedAt: number;
+  request: string;
+}
+
 /** The part of VS Code's terminals that matters here. */
 export interface Terminal {
   /** The process the terminal started, normally a shell. */
@@ -31,6 +42,9 @@ const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 /** An Enter that comes along with a paste may be taken as part of it. */
 const ENTER_DELAY_MS = 200;
+const PASTE_DELAY_MS = 200;
+/** Typed, since Claude Code tells Claude which part of a message was pasted. */
+const FOLLOW_THESE = "Follow these instructions:";
 const LAUNCH_CHECK_MS = 250;
 /** Commands that mean the same in every shell, between double quotes. */
 const SHELL_SAFE = /^\/[\w:.-]+$/;
@@ -51,7 +65,7 @@ export function createTerminalSender({
   clipboard,
 }: TerminalSenderOptions) {
   /** Undefined when the search fails, which is no reason to keep the text from the user. */
-  const search = async (find: (located: LocatedSession[]) => Terminal | undefined | Promise<Terminal | undefined>) => {
+  const search = async (find: (located: LocatedSession[]) => TerminalSession | undefined | Promise<TerminalSession | undefined>) => {
     try {
       return await find(await locateSessions(configDir, terminals()));
     } catch (error) {
@@ -64,31 +78,43 @@ export function createTerminalSender({
       await clipboard.writeText(text);
       return "clipboard";
     }
-    terminal.sendText(`${PASTE_START}${text.replace(CONTROL_CHARACTERS, "")}${PASTE_END}`, false);
-    await new Promise((resolve) => setTimeout(resolve, ENTER_DELAY_MS));
-    terminal.sendText("", true);
+    await paste(text, terminal);
     return "session";
   };
-  const terminalOf = (session: string, located: LocatedSession[]) =>
-    located.find(({ sessionId, terminal }) => sessionId === session && terminal)?.terminal;
+  const inTerminal = (located: LocatedSession[]) => located.filter((session): session is TerminalSession => !!session.terminal);
 
   /** Without the session, or once it has ended, takes the only one running in this workspace's terminals. */
-  const sendCommand = async (command: string, session: string | undefined): Promise<SentTo> => {
-    const terminal = await search(async (located) => {
-      if (session !== undefined && located.some(({ sessionId }) => sessionId === session)) return terminalOf(session, located);
-      const candidates = (await inProjects(located, projectDirs)).filter(({ terminal }) => terminal);
-      return candidates.length === 1 ? candidates[0].terminal : undefined;
+  const findSession = async (session: string | undefined): Promise<TerminalSession | undefined> => {
+    const found = await search(async (located) => {
+      const known = located.find(({ sessionId }) => sessionId === session);
+      const candidates = inTerminal(known ? [known] : await inProjects(located, projectDirs));
+      return candidates.length === 1 ? candidates[0] : undefined;
     });
     // The Skill's work is there to watch, and may be out of sight.
-    terminal?.show(true);
-    return send(command, terminal);
+    found?.terminal.show(true);
+    return found;
+  };
+  const sendCommand = async (command: string, session: string | undefined): Promise<SentTo> =>
+    send(command, (await findSession(session))?.terminal);
+
+  /** Opens a terminal in the project and starts Claude Code there. Tells whether a session shows up in time. */
+  const launchWith = async (commandLine: string): Promise<{ terminal: Terminal; started: boolean }> => {
+    const terminal = openTerminal({ name: "Claude Code", cwd: projectDirs[0] });
+    terminal.show(true);
+    // Through the user's shell, which knows where `claude` is.
+    terminal.sendText(commandLine);
+    for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
+      if (await isRunning(configDir, projectDirs)) return { terminal, started: true };
+    }
+    return { terminal, started: false };
   };
 
   return {
     sendCommand,
 
     async sendToSession(text: string, session: string): Promise<SentTo> {
-      return send(text, await search((located) => terminalOf(session, located)));
+      return send(text, (await search((located) => inTerminal(located).find(({ sessionId }) => sessionId === session)))?.terminal);
     },
 
     /** Starts Claude Code in a new terminal, with the command as its first prompt, unless it runs here already. */
@@ -96,23 +122,56 @@ export function createTerminalSender({
       if (await isRunning(configDir, projectDirs)) return sendCommand(command, undefined);
       if (!SHELL_SAFE.test(command)) return send(command, undefined);
 
-      const terminal = openTerminal({ name: "Claude Code", cwd: projectDirs[0] });
-      terminal.show(true);
-      // Through the user's shell, which knows where `claude` is. Git Bash would take a first `/` for a path and change it.
-      terminal.sendText(`claude " ${command}"`);
-      for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
-        if (await isRunning(configDir, projectDirs)) return "session";
+      // Git Bash would take a first `/` for a path and change it.
+      const { started } = await launchWith(`claude " ${command}"`);
+      return started ? "session" : "unconfirmed";
+    },
+
+    /** Launches Claude Code when it isn't running. The request is typed there: a shell could run parts of it. */
+    async sendRequest({ command, instructions, changedAt, request }: SkillRequest, session: string | undefined): Promise<LaunchResult> {
+      // Claude Code would ask for permission to read the Skill's file.
+      const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
+      const toClipboard = () => clipboard.writeText(withInstructions);
+      if ((await isRunning(configDir, projectDirs)) === false) {
+        const { terminal, started } = await launchWith("claude");
+        if (started) await typeRequest(command, request, terminal);
+        else await toClipboard();
+        return started ? "session" : "unconfirmed";
       }
-      return "unconfirmed";
+      const found = await findSession(session);
+      if (!found) {
+        await toClipboard();
+        return "clipboard";
+      }
+      if (found.startedAt > changedAt) await typeRequest(command, request, found.terminal);
+      else await typeRequest(FOLLOW_THESE, withInstructions, found.terminal);
+      return "session";
     },
   };
+}
+
+/** Pastes the text as one message and submits it. */
+async function paste(text: string, terminal: Terminal): Promise<void> {
+  terminal.sendText(`${PASTE_START}${text.replace(CONTROL_CHARACTERS, "")}${PASTE_END}`, false);
+  await new Promise((resolve) => setTimeout(resolve, ENTER_DELAY_MS));
+  terminal.sendText("", true);
+}
+
+/**
+ * Only the request is pasted, since a command inside a long paste isn't run. The space between them goes with the paste:
+ * typed while Claude Code is still starting, it can get lost.
+ */
+async function typeRequest(start: string, request: string, terminal: Terminal): Promise<void> {
+  terminal.sendText(start, false);
+  await new Promise((resolve) => setTimeout(resolve, PASTE_DELAY_MS));
+  await paste(` ${request}`, terminal);
 }
 
 /** A running session, with the integrated terminal it runs in, normally through a shell. */
 interface LocatedSession extends RunningSession {
   terminal?: Terminal;
 }
+type TerminalSession = LocatedSession & { terminal: Terminal };
 
 async function locateSessions(configDir: string, terminals: readonly Terminal[]): Promise<LocatedSession[]> {
   if (terminals.length === 0) return [];

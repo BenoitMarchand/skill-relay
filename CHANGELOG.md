@@ -18,3 +18,4 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 - "Start in Claude Code" on the current Step: types its Skill's command into the integrated terminal running Claude Code, or copies it to the clipboard when that terminal can't be determined (#18)
 - "Launch Claude Code and start" on the current Step when Claude Code isn't running in the workspace: opens a terminal and starts Claude Code there with the Step's Skill (#20)
 - Setup view in the sidebar: shows whether the repo passes the Skill Pack's Setup Checks and whether its Skills are installed in Claude Code, with a button that runs the Project Setup when a check fails (#7)
+- Workflow Recommendation: describe what you want to do, and Claude Code recommends a Workflow with its reason and the alternatives, each of which you can start from there. The first request adds a small Skill, `skill-relay-recommend`, to your Claude Code folder (#8)
