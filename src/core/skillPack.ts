@@ -44,6 +44,8 @@ export interface SkillPack {
   skills: string[];
   workflows: Workflow[];
   setupChecks: SetupCheck[];
+  /** The Skill that prepares a repo so that the checks pass. */
+  setupSkill?: string;
   questionRound: QuestionRoundPattern;
 }
 
@@ -86,7 +88,7 @@ class ManifestReader {
   ) {}
 
   skillPack(root: Mapping): SkillPack {
-    this.checkKeys(root, "manifest", ["namespace", "installUrl", "skills", "workflows", "setupChecks", "questionRound"]);
+    this.checkKeys(root, "manifest", ["namespace", "installUrl", "skills", "workflows", "setupChecks", "setupSkill", "questionRound"]);
     const skills = this.list(root.skills, "skills").map((skill, i) => this.text(skill, `skills[${i}]`));
     return {
       namespace: root.namespace === undefined ? undefined : this.text(root.namespace, "namespace"),
@@ -94,6 +96,7 @@ class ManifestReader {
       skills,
       workflows: this.workflows(root.workflows, skills),
       setupChecks: this.setupChecks(root.setupChecks),
+      setupSkill: root.setupSkill === undefined ? undefined : this.skill(root.setupSkill, "setupSkill", skills),
       questionRound: this.questionRound(root.questionRound),
     };
   }
@@ -128,10 +131,7 @@ class ManifestReader {
       const stepPath = `${path}[${i}]`;
       const step = this.mapping(item, stepPath, ["id", "skill", "next"]);
       const id = this.uniqueText(step.id, `${stepPath}.id`, ids);
-      const skill = this.text(step.skill, `${stepPath}.skill`);
-      if (skill && !skills.includes(skill)) {
-        this.error('"{0}": the Skill "{1}" is not listed in "skills"', `${stepPath}.skill`, skill);
-      }
+      const skill = this.skill(step.skill, `${stepPath}.skill`, skills);
       return { id, skill, next: this.next(step.next, `${stepPath}.next`, targets) };
     });
 
@@ -143,6 +143,12 @@ class ManifestReader {
     // The shape of the graph only makes sense once every Step and path is sound.
     if (this.errors.length === errorsBefore) this.checkShape(steps, path);
     return steps;
+  }
+
+  private skill(value: unknown, path: string, skills: string[]): string {
+    const skill = this.text(value, path);
+    if (skill && !skills.includes(skill)) this.error('"{0}": the Skill "{1}" is not listed in "skills"', path, skill);
+    return skill;
   }
 
   private next(value: unknown, path: string, targets: StepReference[]): NextStep[] {

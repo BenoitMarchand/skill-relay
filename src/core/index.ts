@@ -10,7 +10,8 @@ import { toSavedAnswers } from "./questionRound";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
-import { loadSkillPack, type Workflow } from "./skillPack";
+import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
+import { loadSkillPack, type SkillPack, type Workflow } from "./skillPack";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
@@ -22,6 +23,7 @@ export { RUNS_FOLDER, type RepoFiles } from "./runStore";
 export type { SentTo, QuestionCard, RoundView } from "./openRounds";
 export type { RunProgress } from "./runProgress";
 export type { RunSummary } from "./runList";
+export type { SetupItem, SetupStatus } from "./setup";
 export type { SkillStarter } from "./stepDetection";
 export type { GraphEdge, GraphNode, GridPosition, StepAction, WorkflowGraph } from "./workflowGraph";
 
@@ -162,6 +164,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   );
   /** By Run id: the Agent's session last heard from while the Run was active. */
   const sessions = new Map<string, string>();
+  /** The Agent's session last heard from. */
+  let lastSession: string | undefined;
   /** The Runs whose Skill is being started. */
   const starting = new Set<string>();
   /** Until the Agent is known not to run, it is taken to. */
@@ -210,6 +214,32 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     }
   };
 
+  /** Starts one of the pack's Skills with this call to the Agent. Yields what the user should know, if anything. */
+  const startByName = async (
+    name: string,
+    startIn: (skill: InstalledSkill) => Promise<LaunchResult | undefined>,
+  ): Promise<{ text: string; untilRunning?: boolean } | undefined> => {
+    try {
+      const candidates = (await adapter.listSkills()).filter((skill) => skill.name === name && mayBeFromPack(skill));
+      const skill = candidates.find(({ namespace }) => namespace !== undefined) ?? candidates[0];
+      if (!skill) return { text: translate("The Skill {0} is not installed in {1}", name, adapter.name) };
+      const result = await startIn(skill);
+      if (result === "clipboard") {
+        return { text: translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name) };
+      }
+      if (result === "unconfirmed" && !agentRunning) {
+        const text = translate(
+          "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
+          adapter.name,
+        );
+        return { text, untilRunning: true };
+      }
+      return undefined;
+    } catch (error) {
+      return { text: translate("{0} could not be started: {1}", name, messageOf(error)) };
+    }
+  };
+
   /** Starts the Skill of the Step in progress with this call to the Agent. What goes wrong is told in a notice. */
   const startSkill = async (
     runId: string,
@@ -221,33 +251,39 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     if (!matched?.ok || starting.has(runId)) return;
     const position = positionOf(matched.run, matched.workflow);
     if (position.at !== "step" || position.step.id !== stepId) return;
-    const { skill: name } = position.step;
 
     starting.add(runId);
     notices.clear(runId);
+    const problem = await startByName(position.step.skill, startIn);
+    starting.delete(runId);
+    if (problem?.untilRunning) notices.setUntilRunning(runId, problem.text);
+    else if (problem) notices.set(runId, problem.text);
+  };
+
+  /** What the Setup Checks and the look at the installed Skills last found. */
+  let setupItems: SetupItem[] = [];
+  let lastRefresh = 0;
+  let settingUp = false;
+  const setupListeners = new Set<() => void>();
+
+  const checkSkills = async ({ skills, installUrl }: SkillPack): Promise<SetupItem> => {
+    const item = { id: "skills", label: translate("Skills installed in {0}", adapter.name) };
     try {
-      const candidates = (await adapter.listSkills()).filter((skill) => skill.name === name && mayBeFromPack(skill));
-      const skill = candidates.find(({ namespace }) => namespace !== undefined) ?? candidates[0];
-      if (!skill) {
-        notices.set(runId, translate("The Skill {0} is not installed in {1}", name, adapter.name));
-        return;
-      }
-      const result = await startIn(skill);
-      if (result === "clipboard") {
-        const notice = translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name);
-        notices.set(runId, notice);
-      } else if (result === "unconfirmed" && !agentRunning) {
-        const notice = translate(
-          "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
-          adapter.name,
-        );
-        notices.setUntilRunning(runId, notice);
-      }
+      const missing = await missingSkills(skills);
+      if (missing.length === 0) return { ...item, passed: true };
+      return { ...item, passed: false, detail: translate("Missing: {0}", missing.join(", ")), ...(installUrl && { installUrl }) };
     } catch (error) {
-      notices.set(runId, translate("{0} could not be started: {1}", name, messageOf(error)));
-    } finally {
-      starting.delete(runId);
+      return { ...item, passed: false, detail: translate("Can't be read: {0}", messageOf(error)) };
     }
+  };
+
+  /** The setup Skill, when a Setup Check of the repo fails. */
+  const neededSetupSkill = (): string | undefined =>
+    loaded.ok && setupItems.some(({ id, passed }) => id !== "skills" && !passed) ? loaded.pack.setupSkill : undefined;
+
+  const missingSkills = async (skills: string[]): Promise<string[]> => {
+    const names = new Set((await adapter.listSkills()).filter(mayBeFromPack).map(({ name }) => name));
+    return skills.filter((skill) => !names.has(skill));
   };
 
   const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
@@ -257,7 +293,10 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return refreshAll();
     }
     const runId = activeRunId;
-    if (event.type !== "skillStarted" && runId !== undefined) sessions.set(runId, event.session);
+    if (event.type !== "skillStarted") {
+      lastSession = event.session;
+      if (runId !== undefined) sessions.set(runId, event.session);
+    }
     switch (event.type) {
       case "userMessage":
         notices.userWrote(event.session);
@@ -431,13 +470,47 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       await store?.setKeepOutOfGit(keep);
     },
 
+    /** Whether the repo and the Agent are ready for the Skill Pack, as of the last refresh. */
+    setupStatus(): SetupStatus {
+      const run = neededSetupSkill() && { label: translate("Run Project Setup in {0}", adapter.name) };
+      return { items: setupItems, ...(run && { run }) };
+    },
+
+    /** The files of the repo that the Setup Checks look at. Refresh when one changes. */
+    setupFiles: (): string[] => (loaded.ok ? [...new Set(loaded.pack.setupChecks.flatMap(filesOf))] : []),
+
+    async refreshSetup(): Promise<void> {
+      const refresh = ++lastRefresh;
+      const pack = loaded.ok ? loaded.pack : undefined;
+      const checks = pack && repo ? pack.setupChecks.map((check) => runCheck(check, repo, translate)) : [];
+      const items = await Promise.all([...checks, ...(pack ? [checkSkills(pack)] : [])]);
+      // A later refresh has seen newer files.
+      if (refresh !== lastRefresh) return;
+      setupItems = items;
+      for (const listener of setupListeners) listener();
+    },
+
+    /** Calls back after each refresh of the setup status. Returns a function that stops this. */
+    onSetupChange(listener: () => void): () => void {
+      setupListeners.add(listener);
+      return () => void setupListeners.delete(listener);
+    },
+
+    /** Starts the Skill Pack's setup in the Agent. Yields what the user should know, if anything. */
+    async runSetup(): Promise<string | undefined> {
+      const skill = neededSetupSkill();
+      if (!skill || settingUp) return undefined;
+      settingUp = true;
+      const problem = await startByName(skill, agentRunning ? (found) => adapter.startSkill(found, lastSession) : launch);
+      settingUp = false;
+      return problem?.text;
+    },
+
     /** Compares the Skill Pack with what is installed in the Agent. Undefined when nothing is missing. */
     async findMissingSkills(): Promise<MissingSkillsNotice | undefined> {
       if (!loaded.ok) return undefined;
       const { skills, installUrl } = loaded.pack;
-      const installed = await adapter.listSkills();
-      const names = new Set(installed.filter(mayBeFromPack).map(({ name }) => name));
-      const missing = skills.filter((skill) => !names.has(skill));
+      const missing = await missingSkills(skills);
       if (missing.length === 0) return undefined;
       return {
         message: translate(
