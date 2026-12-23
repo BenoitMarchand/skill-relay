@@ -7,6 +7,7 @@ Workflows for your AI agent's skills, inside VS Code.
 Skill Relay shows the Workflow you're following as a graph (grill → prototype → tdd → code-review → pr…), recommends the right Workflow for what you want to do, tracks which Step you're on, and turns your Agent's question rounds into cards you can answer from the GUI.
 
 - Works with **Claude Code** first; other Agents are planned.
+- **Bring your own Workflows**: add [your own Skill Packs](docs/skill-packs.md), for one repo or for all of them.
 - **Never calls an LLM itself**: all reasoning runs in your own Agent, so it works with subscription plans as well as per-token API keys.
 - **No telemetry. None.**
 

@@ -370,7 +370,7 @@ paths: { grill: prototype }
       '"paths.grill" must be non-empty text',
     ]],
     ["Answers that aren't a list", `${older}answers: yes`, ['"answers" must be a list']],
-    ["an unknown Workflow", older.replace("feature", "gone"), ['There is no Workflow "gone" in the Default Skill Pack']],
+    ["an unknown Workflow", older.replace("feature", "gone"), ['There is no Workflow "gone" in any Skill Pack']],
     ["Steps the Workflow no longer has", older.replaceAll("prototype", "sketch"), [
       '"steps.sketch": there is no Step "sketch" in this Workflow',
       '"paths.grill": no path leads to the Step "sketch"',
@@ -386,7 +386,9 @@ paths: { grill: prototype }
       title: "The Workflow Run bad can't be opened",
       details,
       // The way back to the Workflows.
-      workflows: [{ id: "feature", title: "New feature" }, { id: "review", title: "PR review" }],
+      packs: [
+        { title: "Default Skill Pack", workflows: [{ id: "feature", title: "New feature" }, { id: "review", title: "PR review" }] },
+      ],
     });
     await send({ type: "finishStep", runId: "bad", stepId: "grill", state: "done" });
     expect(files[file("bad")]).toBe(text);

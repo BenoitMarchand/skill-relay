@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
-import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, WorkflowSummary } from "../core";
+import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
 
 /** Answers being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
 type Drafts = Record<RoundView["id"] | typeof REQUEST, string[]>;
@@ -41,25 +41,24 @@ function App() {
   if (state.kind === "error") {
     return (
       <>
-        {state.workflows && <WorkflowPicker workflows={state.workflows} />}
-        <div className="error" role="alert">
-          <h2>{state.title}</h2>
-          <ul>
-            {state.details.map((detail, i) => (
-              <li key={i}>{detail}</li>
-            ))}
-          </ul>
-        </div>
+        <WorkflowPicker packs={state.packs} />
+        <Problem problem={state} />
+        {state.problems?.map((problem) => <Problem key={problem.title} problem={problem} />)}
       </>
     );
   }
 
-  const { workflows, graph, run, start, request, hint, round, notice } = state;
+  const { packs, problems, graph, run, start, request, hint, round, notice } = state;
   const key = run?.id ?? graph.workflowId;
   return (
     <div className="app">
       {request && <Request request={request} />}
-      <WorkflowPicker workflows={workflows} chosenId={run ? undefined : graph.workflowId} />
+      <WorkflowPicker packs={packs} chosenId={run ? undefined : graph.workflowId} />
+      {problems && (
+        <div className="problems">
+          {problems.map((problem) => <Problem key={problem.title} problem={problem} />)}
+        </div>
+      )}
       <header>
         <h2>{graph.title}</h2>
         {run?.ticket && (run.ticket.url ? <a href={run.ticket.url}>{run.ticket.label}</a> : <span>{run.ticket.label}</span>)}
@@ -76,17 +75,36 @@ function App() {
   );
 }
 
-function WorkflowPicker({ workflows, chosenId }: { workflows: WorkflowSummary[]; chosenId?: string }) {
+function Problem({ problem: { title, details } }: { problem: PackProblem }) {
   return (
-    <nav className="workflows">
-      {workflows.map(({ id, title }) => (
-        <button
-          key={id}
-          aria-pressed={id === chosenId}
-          onClick={() => vscode.postMessage({ type: "selectWorkflow", workflowId: id })}
-        >
-          {title}
-        </button>
+    <div className="error" role="alert">
+      <h2>{title}</h2>
+      <ul>
+        {details.map((detail, i) => (
+          <li key={i}>{detail}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** The Workflows, grouped by Skill Pack when there are several. */
+function WorkflowPicker({ packs, chosenId }: { packs: PackSummary[]; chosenId?: string }) {
+  return (
+    <nav className="packs">
+      {packs.map(({ title, workflows }, i) => (
+        <div key={i} className="workflows" role="group" aria-label={title}>
+          {packs.length > 1 && <h3>{title}</h3>}
+          {workflows.map(({ id, title }) => (
+            <button
+              key={id}
+              aria-pressed={id === chosenId}
+              onClick={() => vscode.postMessage({ type: "selectWorkflow", workflowId: id })}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
       ))}
     </nav>
   );
@@ -163,10 +181,11 @@ function Recommendation({ recommendation }: { recommendation: RecommendationView
   }
   return (
     <div className="options">
-      {recommendation.options.map(({ title, reason, badge, actions }) => (
-        <section key={title} className={badge ? "card recommended" : "card"}>
+      {recommendation.options.map(({ title, pack, reason, badge, actions }, i) => (
+        <section key={i} className={badge ? "card recommended" : "card"}>
           {badge && <strong>{badge}</strong>}
           <h3>{title}</h3>
+          {pack && <div className="pack">{pack}</div>}
           <p className="text">{reason}</p>
           <div className="submit">
             {actions.map(({ label, message }) => (

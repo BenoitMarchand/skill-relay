@@ -1,5 +1,6 @@
 import type { AgentEvent, AgentInstructions, FromView, LaunchResult } from "./index";
 import type { Workflow } from "./skillPack";
+import type { UsablePack } from "./skillPacks";
 import type { Translate } from "./translate";
 import { isMapping, messageOf } from "./yamlText";
 
@@ -24,6 +25,8 @@ export type RecommendationView =
 
 export interface RecommendedOption {
   title: string;
+  /** The title of its Skill Pack, when there are several. */
+  pack?: string;
   reason: string;
   /** Marks the recommended one. */
   badge?: string;
@@ -168,9 +171,9 @@ export class Recommendations {
     this.reply = undefined;
   }
 
-  show(workflows: Workflow[]): RequestView {
+  show(packs: UsablePack[]): RequestView {
     const status = this.notice ?? (this.waiting ? this.translate("Waiting for {0} to recommend a Workflow", this.agentName) : undefined);
-    const recommendation = this.showReply(workflows);
+    const recommendation = this.showReply(packs);
     return {
       label: this.translate("What do you want to do?"),
       submitLabel: this.translate("Recommend a Workflow"),
@@ -181,17 +184,19 @@ export class Recommendations {
     };
   }
 
-  private showReply(workflows: Workflow[]): RecommendationView | undefined {
+  private showReply(packs: UsablePack[]): RecommendationView | undefined {
     if (!this.reply) return undefined;
     if ("raw" in this.reply) {
       return { title: this.translate("No Workflow could be read from the reply of {0}", this.agentName), raw: this.reply.raw };
     }
     const options = this.reply.choices.flatMap(({ workflow: id, reason }, i): RecommendedOption[] => {
-      const workflow = workflows.find((other) => other.id === id);
-      if (!workflow) return [];
+      const pack = packs.find(({ workflows }) => workflows.some((other) => other.id === id));
+      const workflow = pack?.workflows.find((other) => other.id === id);
+      if (!pack || !workflow) return [];
       return [
         {
           title: this.translate(workflow.title),
+          ...(packs.length > 1 && { pack: pack.title }),
           reason,
           ...(i === 0 && { badge: this.translate("Recommended") }),
           actions: [

@@ -36,17 +36,19 @@ export interface QuestionRoundPattern {
 }
 
 export interface SkillPack {
+  title?: string;
   /** Where the Skills come from, such as a plugin's name, to tell them apart from others of the same name. */
   namespace?: string;
   /** The web page that explains how to install the Skills. */
   installUrl?: string;
-  /** Names of Skills installed in the Agent. */
+  /** Names of Skills installed in the Agent, as `name` or `namespace:name`. */
   skills: string[];
   workflows: Workflow[];
   setupChecks: SetupCheck[];
   /** The Skill that prepares a repo so that the checks pass. */
   setupSkill?: string;
-  questionRound: QuestionRoundPattern;
+  /** Missing when its Skills write their Question Rounds like those of the Default Skill Pack. */
+  questionRound?: QuestionRoundPattern;
 }
 
 export type LoadedSkillPack = { ok: true; pack: SkillPack } | { ok: false; errors: string[] };
@@ -88,16 +90,17 @@ class ManifestReader {
   ) {}
 
   skillPack(root: Mapping): SkillPack {
-    this.checkKeys(root, "manifest", ["namespace", "installUrl", "skills", "workflows", "setupChecks", "setupSkill", "questionRound"]);
+    this.checkKeys(root, "manifest", ["title", "namespace", "installUrl", "skills", "workflows", "setupChecks", "setupSkill", "questionRound"]);
     const skills = this.list(root.skills, "skills").map((skill, i) => this.text(skill, `skills[${i}]`));
     return {
+      title: root.title === undefined ? undefined : this.text(root.title, "title"),
       namespace: root.namespace === undefined ? undefined : this.text(root.namespace, "namespace"),
       installUrl: this.installUrl(root.installUrl),
       skills,
       workflows: this.workflows(root.workflows, skills),
-      setupChecks: this.setupChecks(root.setupChecks),
+      setupChecks: root.setupChecks === undefined ? [] : this.setupChecks(root.setupChecks),
       setupSkill: root.setupSkill === undefined ? undefined : this.skill(root.setupSkill, "setupSkill", skills),
-      questionRound: this.questionRound(root.questionRound),
+      questionRound: root.questionRound === undefined ? undefined : this.questionRound(root.questionRound),
     };
   }
 

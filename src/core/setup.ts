@@ -3,7 +3,7 @@ import type { SetupCheck } from "./skillPack";
 import type { Translate } from "./translate";
 import { messageOf } from "./yamlText";
 
-/** One thing that must be in place before the Skill Pack's Skills work properly. Ready to show to the user. */
+/** One thing that must be in place before a Skill Pack's Skills work properly. Ready to show to the user. */
 export interface SetupItem {
   id: string;
   label: string;
@@ -14,7 +14,10 @@ export interface SetupItem {
   installUrl?: string;
 }
 
+/** Whether the repo and the Agent are ready for one Skill Pack. */
 export interface SetupStatus {
+  packId: string;
+  title: string;
   items: SetupItem[];
   /** Present when running the Skill Pack's setup may help. */
   run?: { label: string };

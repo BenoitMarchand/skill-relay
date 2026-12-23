@@ -67,7 +67,7 @@ async function open({
     started,
     launched,
     emit: (event: AgentEvent) => emit(event),
-    passed: () => Object.fromEntries(core.setupStatus().items.map(({ label, passed }) => [label, passed])),
+    passed: () => Object.fromEntries(core.setupStatus()[0].items.map(({ label, passed }) => [label, passed])),
   };
 }
 
@@ -80,19 +80,19 @@ describe("Setup status", () => {
       "Agent instructions mention the Skills": false,
       "Skills installed in Fake Agent": true,
     });
-    expect(core.setupStatus().items.map(({ detail }) => detail)).toEqual([
+    expect(core.setupStatus()[0].items.map(({ detail }) => detail)).toEqual([
       "docs/agents/issue-tracker.md is missing",
       undefined,
       'No "## Agent skills" heading in CLAUDE.md or AGENTS.md',
       undefined,
     ]);
-    expect(core.setupStatus().run).toEqual({ label: "Run Project Setup in Fake Agent" });
+    expect(core.setupStatus()[0].run).toEqual({ label: "Run Project Setup in Fake Agent" });
   });
 
   test("a repo that is set up passes them all, and needs no button", async () => {
     const { core, passed } = await open({ files: setUp });
     expect(Object.values(passed())).toEqual([true, true, true, true]);
-    expect(core.setupStatus().run).toBeUndefined();
+    expect(core.setupStatus()[0].run).toBeUndefined();
   });
 
   test.each(["We need ## Agent skills", "### Agent skills", "## Agent skills later"])("%j is not the heading", async (text) => {
@@ -139,12 +139,12 @@ describe("Setup status", () => {
     const { core, repo } = await open();
     repo.read = () => Promise.reject(new Error("no access"));
     await core.refreshSetup();
-    expect(core.setupStatus().items[0]).toMatchObject({ passed: false, detail: "Can't be read: no access" });
+    expect(core.setupStatus()[0].items[0]).toMatchObject({ passed: false, detail: "Can't be read: no access" });
   });
 
   test("missing Skills are named, with where to get them", async () => {
     const { core } = await open({ files: setUp, installed: allSkills.slice(2) });
-    expect(core.setupStatus().items.at(-1)).toEqual({
+    expect(core.setupStatus()[0].items.at(-1)).toEqual({
       id: "skills",
       label: "Skills installed in Fake Agent",
       passed: false,
@@ -157,14 +157,14 @@ describe("Setup status", () => {
     const { core, agent } = await open({ files: setUp });
     agent.listSkills = () => Promise.reject(new Error("broken settings"));
     await core.refreshSetup();
-    expect(core.setupStatus().items.map(({ passed }) => passed)).toEqual([true, true, true, false]);
-    expect(core.setupStatus().items[3].detail).toBe("Can't be read: broken settings");
+    expect(core.setupStatus()[0].items.map(({ passed }) => passed)).toEqual([true, true, true, false]);
+    expect(core.setupStatus()[0].items[3].detail).toBe("Can't be read: broken settings");
   });
 
   test("without a folder only the Skills are checked", async () => {
     const { core, passed } = await open({ folder: false });
     expect(passed()).toEqual({ "Skills installed in Fake Agent": true });
-    expect(core.setupStatus().run).toBeUndefined();
+    expect(core.setupStatus()[0].run).toBeUndefined();
   });
 });
 
@@ -172,35 +172,35 @@ describe("Running the Project Setup", () => {
   test("it starts the pack's setup Skill in the session last heard from", async () => {
     const { core, emit, started } = await open();
     emit({ type: "userMessage", session: "s1" });
-    expect(await core.runSetup()).toBeUndefined();
+    expect(await core.runSetup("default")).toBeUndefined();
     expect(started).toEqual([{ skill: fromPlugin(SETUP), session: "s1" }]);
   });
 
   test("it launches the Agent when it isn't running", async () => {
     const { core, emit, started, launched } = await open();
     emit({ type: "running", running: false });
-    expect(await core.runSetup()).toBeUndefined();
+    expect(await core.runSetup("default")).toBeUndefined();
     expect([launched, started]).toEqual([[fromPlugin(SETUP)], []]);
   });
 
   test("it tells what the user has to do when the Agent couldn't be reached", async () => {
     const { core, agent } = await open();
     agent.startSkill = async () => "clipboard";
-    expect(await core.runSetup()).toBe(`The command that starts ${SETUP} is on the clipboard: paste it into Fake Agent`);
+    expect(await core.runSetup("default")).toBe(`The command that starts ${SETUP} is on the clipboard: paste it into Fake Agent`);
     agent.installed = [];
-    expect(await core.runSetup()).toBe(`The Skill ${SETUP} is not installed in Fake Agent`);
+    expect(await core.runSetup("default")).toBe(`The Skill ${SETUP} is not installed in Fake Agent`);
   });
 
   test("a double click runs it once", async () => {
     const { core, started } = await open();
-    await Promise.all([core.runSetup(), core.runSetup()]);
+    await Promise.all([core.runSetup("default"), core.runSetup("default")]);
     expect(started).toHaveLength(1);
   });
 
   test("a pack without a setup Skill offers no button", async () => {
     const { core, started } = await open({ manifest: defaultSkillPack.replace(/^setupSkill:.*$/m, "") });
-    expect(core.setupStatus().run).toBeUndefined();
-    await core.runSetup();
+    expect(core.setupStatus()[0].run).toBeUndefined();
+    await core.runSetup("default");
     expect(started).toEqual([]);
   });
 });
