@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { LaunchResult, SentTo } from "../core";
-import { inProjects, isRunning, notedSessions, type RunningSession } from "./claudeCodeRunning";
+import { inProjects, isRunning, notedSessions, runningIn, type RunningSession } from "./claudeCodeRunning";
 
 /** A request to follow a Skill for, in the two ways to put it to Claude Code. */
 export interface SkillRequest {
@@ -97,11 +97,23 @@ export function createTerminalSender({
     found?.terminal.show(true);
     return found;
   };
+  /** Whether Claude Code surely runs in none of VS Code's terminals, for this workspace. */
+  const isOutOfReach = async (): Promise<boolean> => {
+    const running = await isRunning(configDir, projectDirs);
+    if (!running) return running === false;
+    try {
+      const located = await inProjects(await locateSessions(configDir, terminals()), projectDirs);
+      return inTerminal(located).length === 0;
+    } catch {
+      return false;
+    }
+  };
   const sendCommand = async (command: string, session: string | undefined): Promise<SentTo> =>
     send(command, (await findSession(session))?.terminal);
 
   /** Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells whether a session shows up in time. */
   const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; started: boolean }> => {
+    const before = (await runningIn(configDir, projectDirs)) ?? [];
     const terminal = openTerminal({ name: "Claude Code", cwd: projectDirs[0] });
     terminal.show(true);
     // Through the user's shell, which knows where `claude` is.
@@ -109,7 +121,8 @@ export function createTerminalSender({
     terminal.sendText(["claude", ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
     for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
-      if (await isRunning(configDir, projectDirs)) return { terminal, started: true };
+      const running = (await runningIn(configDir, projectDirs)) ?? [];
+      if (running.some((pid) => !before.includes(pid))) return { terminal, started: true };
     }
     return { terminal, started: false };
   };
@@ -131,18 +144,21 @@ export function createTerminalSender({
       return started ? "session" : "unconfirmed";
     },
 
-    /** Launches Claude Code when it isn't running. The request is typed there: a shell could run parts of it. */
+    /**
+     * Launches Claude Code when it doesn't run in VS Code's terminals: a request doesn't depend on the conversation, so any
+     * session will do. The request is typed there, since a shell could run parts of it.
+     */
     async sendRequest({ command, instructions, changedAt, request }: SkillRequest, session: string | undefined): Promise<LaunchResult> {
       // Claude Code would ask for permission to read the Skill's file.
       const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
       const toClipboard = () => clipboard.writeText(withInstructions);
-      if ((await isRunning(configDir, projectDirs)) === false) {
+      if (await isOutOfReach()) {
         const { terminal, started } = await launchWith();
         if (started) await typeRequest(command, request, terminal);
         else await toClipboard();
         return started ? "session" : "unconfirmed";
       }
-      const found = await findSession(session);
+      const found = (await findSession(session)) ?? (await findSession(undefined));
       if (!found) {
         await toClipboard();
         return "clipboard";
