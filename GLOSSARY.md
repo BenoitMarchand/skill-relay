@@ -6,11 +6,11 @@ A packaged set of instructions an **Agent** follows for one kind of task (e.g. g
 
 ## Workflow
 
-An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → tdd → code-review → pr). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it, in the graph or by starting a path's Skill themselves. Steps may lead back to earlier ones only when the user allows loops; starting an earlier Step's Skill again takes a **Workflow Run** back to it in any case.
+An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → to-spec → to-tickets → implement → pr → retro). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it, in the graph or by starting a path's Skill themselves. Steps may lead back to earlier ones only when the user allows loops; starting an earlier Step's Skill again takes a **Workflow Run** back to it in any case.
 
 ## Step
 
-One position in a **Workflow**: a single **Skill** to run at that point. The same Skill may appear as several Steps in different Workflows.
+One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for. The same Skill may appear as several Steps in different Workflows.
 
 ## Skill Pack
 

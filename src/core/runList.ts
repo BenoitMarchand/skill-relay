@@ -1,3 +1,4 @@
+import { stepName } from "./skillPack";
 import type { Translate } from "./translate";
 import { positionOf, type LoadedRun, type MatchedRun, type RunPosition } from "./workflowRun";
 
@@ -32,6 +33,6 @@ export function listRuns(
 }
 
 function statusAt(position: RunPosition, translate: Translate): string {
-  if (position.at === "step") return position.step.skill;
+  if (position.at === "step") return stepName(position.step, translate);
   return position.at === "branch" ? translate("Path to choose") : translate("Finished");
 }

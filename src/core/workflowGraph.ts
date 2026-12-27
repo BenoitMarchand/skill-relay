@@ -14,6 +14,10 @@ export interface GraphNode extends GridPosition {
   /** The Step's id. */
   id: string;
   skill: string;
+  /** What the Step is for, in plain words. */
+  title?: string;
+  /** What happens in this Step. */
+  description?: string;
   /** Only in a Workflow Run, for a Step that has been reached. */
   progress?: { state: StepState; label: string };
   /** What the user can do from this Step, in a Workflow Run. */
@@ -93,7 +97,13 @@ export function layOutWorkflow(workflow: Workflow, translate: Translate): Workfl
   return {
     workflowId: workflow.id,
     title: translate(workflow.title),
-    nodes: steps.map((step) => ({ id: step.id, skill: step.skill, ...positionIn(columnOf(step.id), step) })),
+    nodes: steps.map((step) => ({
+      id: step.id,
+      skill: step.skill,
+      ...(step.title && { title: translate(step.title) }),
+      ...(step.description && { description: translate(step.description) }),
+      ...positionIn(columnOf(step.id), step),
+    })),
     edges: edges.map(route),
   };
 }

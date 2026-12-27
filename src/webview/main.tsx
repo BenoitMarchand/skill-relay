@@ -1,6 +1,6 @@
-import { StrictMode, useEffect, useId, useState } from "react";
+import { StrictMode, useEffect, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
+import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
 import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
@@ -17,10 +17,14 @@ declare function acquireVsCodeApi(): {
 const vscode = acquireVsCodeApi();
 
 /** Pixels between grid positions; the column width leaves room for edge labels. */
-const COLUMN_WIDTH = 300;
-const ROW_HEIGHT = 120;
-/** React Flow's default node width. */
-const NODE_WIDTH = 150;
+const COLUMN_WIDTH = 310;
+/** Leaves room for a Step with a description, and for its actions above it. */
+const ROW_HEIGHT = 220;
+const NODE_WIDTH = 180;
+/** Below this zoom, the Steps' texts are too small to read. */
+const READABLE_ZOOM = 0.75;
+/** Pixels to leave free beside the graph. */
+const MARGIN = 24;
 
 const toPixels = ({ column, row }: GridPosition) => ({ x: column * COLUMN_WIDTH, y: row * ROW_HEIGHT });
 
@@ -268,13 +272,15 @@ function Card({ card: { label, title, question, recommendation }, round, answer,
   );
 }
 
-type StepNodeType = Node<Pick<GraphNode, "skill" | "progress" | "actions">, "step">;
+type StepNodeType = Node<Pick<GraphNode, "skill" | "title" | "description" | "progress" | "actions">, "step">;
 
-function StepNode({ data: { skill, progress, actions } }: NodeProps<StepNodeType>) {
+function StepNode({ data: { skill, title, description, progress, actions } }: NodeProps<StepNodeType>) {
   return (
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      {skill}
+      {title && <strong>{title}</strong>}
+      {description && <p>{description}</p>}
+      <div className={title || description ? "skill" : undefined}>{skill}</div>
       {progress && <div className="progress">{progress.label}</div>}
       <Handle type="source" position={Position.Right} isConnectable={false} />
       {actions && (
@@ -329,12 +335,13 @@ const edgeTypes = { routed: RoutedEdge };
 const nodeTypes = { step: StepNode };
 
 function Graph({ graph }: { graph: WorkflowGraph }) {
-  const nodes: StepNodeType[] = graph.nodes.map(({ id, column, row, skill, progress, actions }) => ({
+  const nodes: StepNodeType[] = graph.nodes.map(({ id, column, row, skill, title, description, progress, actions }) => ({
     id,
     type: "step",
     className: `react-flow__node-default ${progress?.state.replace(" ", "-") ?? ""}`,
     position: toPixels({ column, row }),
-    data: { skill, progress, actions },
+    style: { width: NODE_WIDTH },
+    data: { skill, title, description, progress, actions },
   }));
   // React Flow fits only nodes to the view, so invisible ones keep the routed edges from being cut off.
   const placeholders: Node[] = graph.edges.flatMap(({ from, to, via, loopRow }) =>
@@ -355,9 +362,26 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
     data: { via, loopRow },
   }));
 
+  const container = useRef<HTMLDivElement>(null);
+  const [flow, setFlow] = useState<ReactFlowInstance<StepNodeType | Node, RoutedEdgeType>>();
+  const currentColumn = (graph.nodes.find(({ actions }) => actions) ?? graph.nodes[0]).column;
+  const lastColumn = Math.max(...graph.nodes.map(({ column }) => column));
+
+  // A graph too wide to be readable as a whole is shown from the Step before the current one, as far as it fits.
+  useEffect(() => {
+    if (!flow || !container.current || flow.getZoom() >= READABLE_ZOOM) return;
+    const { clientWidth, clientHeight } = container.current;
+    const fromStep = MARGIN - Math.max(0, currentColumn - 1) * COLUMN_WIDTH * READABLE_ZOOM;
+    const toEnd = clientWidth - MARGIN - (lastColumn * COLUMN_WIDTH + NODE_WIDTH) * READABLE_ZOOM;
+    const x = Math.min(MARGIN, Math.max(fromStep, toEnd));
+    void flow.setViewport({ x, y: clientHeight / 2, zoom: READABLE_ZOOM });
+  }, [flow, currentColumn, lastColumn]);
+
   return (
     // Read-only graph: focusable nodes would announce React Flow's untranslated editing instructions.
     <ReactFlow
+      ref={container}
+      onInit={setFlow}
       nodes={[...nodes, ...placeholders]}
       edges={edges}
       nodeTypes={nodeTypes}
@@ -369,6 +393,7 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
       edgesFocusable={false}
       disableKeyboardA11y
       fitView
+      fitViewOptions={{ padding: `${MARGIN}px`, maxZoom: 1 }}
       proOptions={{ hideAttribution: true }}
     />
   );

@@ -69,7 +69,7 @@ describe("Asking for a Workflow Recommendation", () => {
     expect(asked).toMatchObject([{ request: "Login fails\non Safari", session: "s0" }]);
     const { name, text } = asked[0].instructions;
     expect(name).toBe("skill-relay-recommend");
-    for (const id of ["new-feature", "bug-fix", "refactor", "pr-review"]) expect(text).toContain(`\`${id}\``);
+    for (const id of ["new-feature", "build-ticket", "bug-fix", "refactor", "pr-review"]) expect(text).toContain(`\`${id}\``);
     expect(text).toContain("diagnosing-bugs");
     expect(text).toContain("```skill-relay-recommendation");
     expect(shown().request?.status).toBe("Waiting for Fake Agent to recommend a Workflow");

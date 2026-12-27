@@ -372,6 +372,7 @@ paths: { grill: prototype }
     ["Answers that aren't a list", `${older}answers: yes`, ['"answers" must be a list']],
     ["an unknown Workflow", older.replace("feature", "gone"), ['There is no Workflow "gone" in any Skill Pack']],
     ["Steps the Workflow no longer has", older.replaceAll("prototype", "sketch"), [
+      "This Workflow Run doesn't fit its Workflow, which may have changed since it was started",
       '"steps.sketch": there is no Step "sketch" in this Workflow',
       '"paths.grill": no path leads to the Step "sketch"',
     ]],
@@ -392,6 +393,26 @@ paths: { grill: prototype }
     });
     await send({ type: "finishStep", runId: "bad", stepId: "grill", state: "done" });
     expect(files[file("bad")]).toBe(text);
+  });
+
+  describe("that follow a Default Workflow as it was before it changed", () => {
+    const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
+    const openSaved = async (workflow: string, steps: object, paths?: object) => {
+      const { repo } = memoryRepo({ [file("a")]: JSON.stringify({ workflow, startedAt: "2026-12-01T00:00:00Z", steps, paths }) });
+      return (await open(repo, { defaultSkillPack })).core.listRuns()[0].status;
+    };
+
+    test("still open when their Steps are all there", async () => {
+      expect(await openSaved("new-feature", { grill: "in progress" })).toBe("Clarify the idea");
+      expect(await openSaved("bug-fix", { diagnose: "done", "code-review": "done", pr: "done" }, { diagnose: "code-review" })).toBe("Finished");
+      expect(await openSaved("pr-review", { "code-review": "in progress" })).toBe("Review the code");
+    });
+
+    test("are reported otherwise, and never taken for finished", async () => {
+      expect(await openSaved("new-feature", { grill: "done", tdd: "in progress" }, { grill: "tdd" })).toBe("Can't be opened");
+      // Was waiting for a path to be chosen, where there is no longer a choice.
+      expect(await openSaved("refactor", { "improve-architecture": "done" })).toBe("Can't be opened");
+    });
   });
 
   test("are still listed when the Skill Pack can't be loaded", async () => {
@@ -577,7 +598,7 @@ questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
   test("in a loop, a branch passed before asks for its path again", async () => {
     const looping = longPack.replace(
       "skill: review, next: pr }",
-      "skill: review, next: [{ step: build, when: Fixes needed }, { step: pr, when: No fixes needed }] }",
+      "skill: review, next: [{ step: build, when: Bug is fixed }, { step: pr, when: Fits in one session }] }",
     );
     const { startSkill, steps, actions } = await openAt(
       { grill: "done", build: "in progress", review: "done" },
@@ -586,7 +607,7 @@ questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
     );
     await startSkill("pr");
     expect(steps()).toMatchObject({ build: "done", review: "done", pr: undefined });
-    expect(actions()).toEqual(["Fixes needed", "No fixes needed"]);
+    expect(actions()).toEqual(["Bug is fixed", "Fits in one session"]);
   });
 
   test("marking a Step done or skipping it still works after a detected move", async () => {
@@ -617,6 +638,14 @@ questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
     expect(parse(files[runPath]).steps).toEqual({ grill: "done", prototype: "done", build: "in progress" });
     expect(parse(files[finished]).steps).toEqual({ review: "done" });
     expect(core.listRuns()[0]).toMatchObject({ status: "tdd" });
+  });
+
+  test("a Step with a title goes by it in the list of Runs and in the hint", async () => {
+    const manifest = longPack.replace("        skill: grill\n", "        skill: grill\n        title: Clarify the idea\n");
+    const { core, send, state } = await openAt({ grill: "in progress" }, undefined, manifest);
+    expect(core.listRuns()[0]).toMatchObject({ status: "Clarify the idea" });
+    await send({ type: "finishStep", runId: core.listRuns()[0].id, stepId: "grill", state: "done" });
+    expect(state()).toMatchObject({ hint: "Choose the path to take after Clarify the idea" });
   });
 
   test("no Run moves until the user starts or opens one", async () => {

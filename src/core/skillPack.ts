@@ -12,7 +12,16 @@ export interface NextStep {
 export interface Step {
   id: string;
   skill: string;
+  /** What the Step is for, in plain words. The Skill's name stands in when missing. */
+  title?: string;
+  /** What happens in this Step. */
+  description?: string;
   next: NextStep[];
+}
+
+/** What to call a Step when talking to the user. */
+export function stepName({ title, skill }: Step, translate: Translate): string {
+  return title ? translate(title) : skill;
 }
 
 /** The first Step is where the Workflow starts. Every Step can be reached from it. */
@@ -132,10 +141,16 @@ class ManifestReader {
 
     const steps = this.list(value, path).map((item, i): Step => {
       const stepPath = `${path}[${i}]`;
-      const step = this.mapping(item, stepPath, ["id", "skill", "next"]);
+      const step = this.mapping(item, stepPath, ["id", "skill", "title", "description", "next"]);
       const id = this.uniqueText(step.id, `${stepPath}.id`, ids);
       const skill = this.skill(step.skill, `${stepPath}.skill`, skills);
-      return { id, skill, next: this.next(step.next, `${stepPath}.next`, targets) };
+      return {
+        id,
+        skill,
+        ...(step.title !== undefined && { title: this.text(step.title, `${stepPath}.title`) }),
+        ...(step.description !== undefined && { description: this.text(step.description, `${stepPath}.description`) }),
+        next: this.next(step.next, `${stepPath}.next`, targets),
+      };
     });
 
     for (const target of targets) {
