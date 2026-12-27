@@ -1,4 +1,4 @@
-import type { Workflow } from "./skillPack";
+import { stepName, type Workflow } from "./skillPack";
 import { ticketUrl } from "./ticket";
 import type { Translate } from "./translate";
 import type { StepAction, WorkflowGraph } from "./workflowGraph";
@@ -71,7 +71,7 @@ function actionsAt(
 }
 
 function hintAt(position: RunPosition, translate: Translate): string | undefined {
-  if (position.at === "branch") return translate("Choose the path to take after {0}", position.step.skill);
+  if (position.at === "branch") return translate("Choose the path to take after {0}", stepName(position.step, translate));
   if (position.at === "end") return translate("This Workflow Run is finished");
   return undefined;
 }

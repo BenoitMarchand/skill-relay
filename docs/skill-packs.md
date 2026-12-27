@@ -32,6 +32,8 @@ workflows:
     steps:
       - id: plan
         skill: plan
+        title: Agree on a plan
+        description: Claude asks what you need and writes a plan.
         next: # several paths: you choose
           - { step: build, when: Plan approved }
           - { step: ship, when: Nothing to build }
@@ -52,6 +54,6 @@ workflows:
 | `setupSkill` | The Skill that prepares a repo, offered when a Setup Check fails. |
 | `questionRound` | How the Skills write their questions, as two regular expressions. Those of the Default Skill Pack when missing. |
 
-Each Step has an `id` and a `skill`, and `next` unless it ends the Workflow. Steps may only lead back to earlier ones when the "Allow Loops" setting is on.
+Each Step has an `id` and a `skill`, and `next` unless it ends the Workflow. It can also have a `title`, which says what the Step is for, and a `description`, one sentence on what happens in it. The graph shows them along with the Skill's name; without a `title`, the Skill's name is used. Steps may only lead back to earlier ones when the "Allow Loops" setting is on.
 
-[`skill-packs/default.yaml`](../skill-packs/default.yaml), the Default Skill Pack, uses all of these keys but `title`.
+[`skill-packs/default.yaml`](../skill-packs/default.yaml), the Default Skill Pack, uses all of these keys but the pack's `title`.

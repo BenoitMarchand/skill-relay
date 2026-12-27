@@ -8,7 +8,9 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 - Skill Relay icon in the Activity Bar, opening the Workflow graph (#2)
 - About view stating that Skill Relay is not affiliated with or endorsed by Matt Pocock (#2)
-- Default Skill Pack with four Default Workflows (New feature, Bug fix, Refactor, PR review), each shown as a graph with its branches (#3)
+- Default Skill Pack with five Default Workflows (New feature, Build a ticket, Bug fix, Refactor, PR review) that follow the flows mattpocock-skills recommends, each shown as a graph with its branches (#3, #25)
+- Steps can have a plain title and a description, shown in the graph along with the Skill's name. Those of the Default Workflows do. A graph too wide to be readable as a whole opens at the current Step (#25)
+- A Workflow Run that no longer fits its Workflow says that the Workflow may have changed (#25)
 - Notification when Skills that the Default Skill Pack needs are not installed in Claude Code, with a link to install them (#3)
 - "Allow Loops" setting, off by default, for Workflows whose Steps lead back to earlier ones (#3)
 - Workflow Runs: start one from a Workflow, optionally linked to a Ticket, mark its Steps done or skip them, and choose the path at each branch. Runs are listed in the sidebar and saved as files in `.skill-relay/runs/`, so they can be resumed later and shared (#4)

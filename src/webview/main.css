@@ -241,7 +241,17 @@ header form button,
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  max-width: 160px;
+  max-width: 200px;
+}
+
+.graph .react-flow__node-step p {
+  margin: 4px 0;
+}
+
+.graph .skill {
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
 }
 
 .graph .progress {

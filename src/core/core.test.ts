@@ -169,6 +169,37 @@ questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
   });
 });
 
+describe("Step titles and descriptions", () => {
+  const described = packWithTwoWorkflows.replace(
+    "{ id: review, skill: review }",
+    "{ id: review, skill: review, title: Check the code, description: Claude looks for mistakes }",
+  );
+
+  test("are shown along with the Skill, translated", () => {
+    const french: Record<string, string> = {
+      "Check the code": "Vérifier le code",
+      "Claude looks for mistakes": "Claude cherche les erreurs",
+    };
+    const { view, state } = openView(described, (message) => french[message] ?? message);
+
+    view.receive({ type: "selectWorkflow", workflowId: "review" });
+
+    expect(state()).toMatchObject({
+      graph: { nodes: [{ skill: "review", title: "Vérifier le code", description: "Claude cherche les erreurs" }] },
+    });
+  });
+
+  test("each one is optional", () => {
+    const { view, state } = openView(described.replace(", description: Claude looks for mistakes", ""));
+
+    view.receive({ type: "selectWorkflow", workflowId: "review" });
+
+    expect(state()).toMatchObject({
+      graph: { nodes: [{ id: "review", skill: "review", title: "Check the code", column: 0, row: 0 }] },
+    });
+  });
+});
+
 describe("Invalid Skill Pack manifest", () => {
   const errorsFor = (manifest: string) => {
     const state = openView(manifest, (message, ...args) => {
@@ -230,6 +261,8 @@ describe("Invalid Skill Pack manifest", () => {
     ["a Setup Check that checks two things", "fileExists: docs/tracker.md", "fileExists: x, heading: y, inAnyOf: [z]", ['"setupChecks[0]" must have either "fileExists" or "heading" with "inAnyOf"']],
     ["Setup Checks that aren't a list", "  - { id: tracker, title: Tracker chosen, fileExists: docs/tracker.md }", "  tracker: x", ['"setupChecks" must be a list']],
     ["a misspelt key", "skill: review }", "skill: review, nxt: x }", ['"workflows[1].steps[0]": unknown key "nxt"']],
+    ["a Step title that isn't text", "skill: review }", "skill: review, title: 4 }", ['"workflows[1].steps[0].title" must be non-empty text']],
+    ["an empty Step description", "skill: review }", "skill: review, description: '' }", ['"workflows[1].steps[0].description" must be non-empty text']],
     ["an install page that isn't a web address", "skills:", "installUrl: 'file:///x'\nskills:", ['"installUrl" must be an https address']],
     ["an unknown section", "skills:", "name: x\nskills:", ['"manifest": unknown key "name"']],
     ["a setup Skill that isn't listed", "setupChecks:", "setupSkill: other\nsetupChecks:", ['"setupSkill": the Skill "other" is not listed in "skills"']],
@@ -329,10 +362,33 @@ describe("Missing Skills", () => {
 describe("Default Skill Pack", () => {
   const manifest = readFileSync("skill-packs/default.yaml", "utf8");
 
-  test("offers the four Default Workflows", () => {
+  /** The Skills of each Workflow, and the paths between its Steps. */
+  const shapeOf = (workflowId: string) => {
+    const { view, state } = openView(manifest);
+    view.receive({ type: "selectWorkflow", workflowId });
+    const shown = state();
+    if (shown.kind !== "workflows") throw new Error("The Default Skill Pack is invalid");
+    expect(shown.graph.workflowId).toBe(workflowId);
+    return {
+      skills: shown.graph.nodes.map(({ skill }) => skill),
+      paths: shown.graph.edges.map(({ from, to }) => `${from} → ${to}`),
+    };
+  };
+
+  test("offers the Default Workflows", () => {
     expect(openView(manifest).state()).toMatchObject({
       kind: "workflows",
-      packs: [{ workflows: [{ title: "New feature" }, { title: "Bug fix" }, { title: "Refactor" }, { title: "PR review" }] }],
+      packs: [
+        {
+          workflows: [
+            { title: "New feature" },
+            { title: "Build a ticket" },
+            { title: "Bug fix" },
+            { title: "Refactor" },
+            { title: "PR review" },
+          ],
+        },
+      ],
     });
   });
 
@@ -348,19 +404,60 @@ describe("Default Skill Pack", () => {
     expect(await core.findMissingSkills()).toBeUndefined();
   });
 
-  test("New feature branches after the grilling: prototype first, or straight to tdd", () => {
-    expect(openView(manifest).state()).toMatchObject({
-      graph: {
-        nodes: ["grill-with-docs", "prototype", "tdd", "code-review", "pr"].map((skill) => ({ skill })),
-        edges: [
-          { from: "grill", to: "prototype", label: expect.any(String) },
-          { from: "grill", to: "tdd", label: expect.any(String) },
-          { from: "prototype", to: "tdd" },
-          { from: "tdd", to: "code-review" },
-          { from: "code-review", to: "pr" },
-        ],
-      },
+  const mainFlow = ["grill-with-docs", "prototype", "to-spec", "to-tickets", "implement", "pr", "retro"];
+  const mainPaths = [
+    "grill → prototype",
+    "grill → spec",
+    "grill → implement",
+    "prototype → spec",
+    "prototype → implement",
+    "spec → tickets",
+    "tickets → implement",
+    "implement → pr",
+    "pr → retro",
+  ];
+
+  test("New feature goes through a spec and tickets when the work is too big for one session", () => {
+    expect(shapeOf("new-feature")).toEqual({ skills: mainFlow, paths: mainPaths });
+  });
+
+  test("Build a ticket goes straight to the code", () => {
+    expect(shapeOf("build-ticket")).toEqual({
+      skills: ["implement", "pr", "retro"],
+      paths: ["implement → pr", "pr → retro"],
     });
+  });
+
+  test("Bug fix improves the architecture first when the code is too hard to test", () => {
+    expect(shapeOf("bug-fix")).toEqual({
+      skills: ["diagnosing-bugs", "improve-codebase-architecture", "tdd", "code-review", "pr", "retro"],
+      paths: [
+        "diagnose → improve-architecture",
+        "diagnose → code-review",
+        "improve-architecture → tdd",
+        "tdd → code-review",
+        "code-review → pr",
+        "pr → retro",
+      ],
+    });
+  });
+
+  test("Refactor finds an improvement, then goes on like New feature", () => {
+    expect(shapeOf("refactor")).toEqual({
+      skills: ["improve-codebase-architecture", ...mainFlow],
+      paths: ["find-improvement → grill", ...mainPaths],
+    });
+  });
+
+  test("PR review is only a review", () => {
+    expect(shapeOf("pr-review")).toEqual({ skills: ["code-review"], paths: [] });
+  });
+
+  test("every Step has a title and a description", () => {
+    const { workflows } = parse(manifest) as { workflows: { id: string; steps: object[] }[] };
+    for (const step of workflows.flatMap(({ steps }) => steps)) {
+      expect(step).toMatchObject({ title: expect.any(String), description: expect.any(String) });
+    }
   });
 
   test("every user-facing text of the pack is in the translation bundle", () => {

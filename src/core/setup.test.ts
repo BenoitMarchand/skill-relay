@@ -7,8 +7,8 @@ const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.
 const SETUP = "setup-matt-pocock-skills";
 const fromPlugin = (name: string): InstalledSkill => ({ name, namespace: "mattpocock-skills" });
 const allSkills = [
-  ...["code-review", "codebase-design", "diagnosing-bugs", "grill-with-docs", "improve-codebase-architecture"],
-  ...["pr", "prototype", "tdd", SETUP],
+  ...["code-review", "diagnosing-bugs", "grill-with-docs", "implement", "improve-codebase-architecture"],
+  ...["pr", "prototype", "retro", "tdd", "to-spec", "to-tickets", SETUP],
 ].map(fromPlugin);
 const setUp = {
   "docs/agents/issue-tracker.md": "GitHub",
@@ -148,7 +148,7 @@ describe("Setup status", () => {
       id: "skills",
       label: "Skills installed in Fake Agent",
       passed: false,
-      detail: "Missing: code-review, codebase-design",
+      detail: "Missing: code-review, diagnosing-bugs",
       installUrl: "https://github.com/mattpocock/skills#installation-30-second-setup",
     });
   });

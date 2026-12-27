@@ -133,7 +133,9 @@ export function matchRun(loaded: LoadedRun, workflows: Workflow[], translate: Tr
     return { ok: false, errors: [translate('There is no Workflow "{0}" in any Skill Pack', run.workflow)] };
   }
   const errors = findMismatches(run, workflow, translate);
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, run, workflow };
+  if (errors.length === 0) return { ok: true, run, workflow };
+  const summary = translate("This Workflow Run doesn't fit its Workflow, which may have changed since it was started");
+  return { ok: false, errors: [summary, ...errors] };
 }
 
 function findMismatches(run: WorkflowRun, { steps }: Workflow, translate: Translate): string[] {
