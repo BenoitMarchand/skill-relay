@@ -35,7 +35,7 @@
   "Claude splits the plan into small tickets. Build the first one here, the others with \"Build a ticket\".": "Claude splits the plan into small tickets. Build the first one here, the others with \"Build a ticket\".",
   "Write the code": "Write the code",
   "Claude writes the code and its tests, then reviews its own work.": "Claude writes the code and its tests, then reviews its own work.",
-  "Open the pull request": "Open the pull request",
+  "Write the pull request": "Write the pull request",
   "Claude describes the change, shows that it works and says how risky it is to merge.": "Claude describes the change, shows that it works and says how risky it is to merge.",
   "Learn from the session": "Learn from the session",
   "Claude looks back at the session and suggests what would make the next one go better.": "Claude looks back at the session and suggests what would make the next one go better.",

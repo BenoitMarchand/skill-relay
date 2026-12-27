@@ -43,7 +43,7 @@ workflows:
         title: Clarify the idea
         description: Claude interviews you until every decision is made, and writes down the terms and choices.
         next:
-          - { step: prototype, when: Needs a prototype }
+          - &unsure { step: prototype, when: Needs a prototype }
           - &large { step: spec, when: Too big for one session }
           - &small { step: implement, when: Fits in one session }
       - &prototype
@@ -73,7 +73,7 @@ workflows:
       - &pr
         id: pr
         skill: pr
-        title: Open the pull request
+        title: Write the pull request
         description: Claude describes the change, shows that it works and says how risky it is to merge.
         next: retro
       - &retro
@@ -111,7 +111,7 @@ workflows:
       - id: code-review
         skill: code-review
         title: Review the code
-        description: Claude checks the changes against the project's coding rules and against what was asked for.
+        description: &review Claude checks the changes against the project's coding rules and against what was asked for.
         next: pr
       - *pr
       - *retro
@@ -130,7 +130,7 @@ workflows:
         skill: grill-with-docs
         title: Clarify the idea
         description: Claude interviews you about the improvement you picked. Skip this if you have already settled everything.
-        next: [{ step: prototype, when: Needs a prototype }, *large, *small]
+        next: [*unsure, *large, *small]
       - *prototype
       - *spec
       - *tickets
@@ -138,14 +138,14 @@ workflows:
       - *pr
       - *retro
 
-  # No `pr`: the pull request already exists.
+  # No `pr`: the pull request already exists. An older Run that waited for a path after the review counts as finished.
   - id: pr-review
     title: PR review
     steps:
       - id: code-review
         skill: code-review
         title: Review the code
-        description: Claude checks the changes against the project's coding rules and against what was asked for.
+        description: *review
 
 # Each check is either `fileExists`, or a `heading` that must be in at least one of the files of `inAnyOf`.
 setupChecks:

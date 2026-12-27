@@ -406,9 +406,11 @@ paths: { grill: prototype }
       expect(await openSaved("new-feature", { grill: "in progress" })).toBe("Clarify the idea");
       expect(await openSaved("bug-fix", { diagnose: "done", "code-review": "done", pr: "done" }, { diagnose: "code-review" })).toBe("Finished");
       expect(await openSaved("pr-review", { "code-review": "in progress" })).toBe("Review the code");
+      // Was waiting for a path to be chosen, but the review is now all there is to do.
+      expect(await openSaved("pr-review", { "code-review": "done" })).toBe("Finished");
     });
 
-    test("are reported otherwise, and never taken for finished", async () => {
+    test("are reported when Steps are gone", async () => {
       expect(await openSaved("new-feature", { grill: "done", tdd: "in progress" }, { grill: "tdd" })).toBe("Can't be opened");
       // Was waiting for a path to be chosen, where there is no longer a choice.
       expect(await openSaved("refactor", { "improve-architecture": "done" })).toBe("Can't be opened");
