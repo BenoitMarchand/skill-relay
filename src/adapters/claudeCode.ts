@@ -19,6 +19,8 @@ export interface ClaudeCodeOptions {
   openTerminal: (options: { name: string; cwd: string }) => Terminal;
   /** Milliseconds a launched Claude Code gets to start a session. */
   launchTimeout?: number;
+  /** Whether to launch Claude Code with Remote Control, asked at each launch. */
+  remoteControl?: () => boolean;
   clipboard: Clipboard;
 }
 
@@ -35,9 +37,10 @@ export function createClaudeCodeAdapter({
   terminals,
   openTerminal,
   launchTimeout = 20_000,
+  remoteControl = () => false,
   clipboard,
 }: ClaudeCodeOptions): AgentAdapter {
-  const sender = createTerminalSender({ configDir, projectDirs, terminals, openTerminal, launchTimeout, clipboard });
+  const sender = createTerminalSender({ configDir, projectDirs, terminals, openTerminal, launchTimeout, remoteControl, clipboard });
 
   /** Later settings win: the user's, then each project's shared and local ones. */
   const enabledPlugins = async (): Promise<Record<string, boolean>> => {

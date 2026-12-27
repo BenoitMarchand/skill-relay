@@ -34,6 +34,8 @@ interface TerminalSenderOptions {
   openTerminal: (options: { name: string; cwd: string }) => Terminal;
   /** Milliseconds a launched Claude Code gets to start a session. */
   launchTimeout: number;
+  /** Whether to launch Claude Code with Remote Control, asked at each launch. */
+  remoteControl: () => boolean;
   clipboard: Clipboard;
 }
 
@@ -62,6 +64,7 @@ export function createTerminalSender({
   terminals,
   openTerminal,
   launchTimeout,
+  remoteControl,
   clipboard,
 }: TerminalSenderOptions) {
   /** Undefined when the search fails, which is no reason to keep the text from the user. */
@@ -97,12 +100,13 @@ export function createTerminalSender({
   const sendCommand = async (command: string, session: string | undefined): Promise<SentTo> =>
     send(command, (await findSession(session))?.terminal);
 
-  /** Opens a terminal in the project and starts Claude Code there. Tells whether a session shows up in time. */
-  const launchWith = async (commandLine: string): Promise<{ terminal: Terminal; started: boolean }> => {
+  /** Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells whether a session shows up in time. */
+  const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; started: boolean }> => {
     const terminal = openTerminal({ name: "Claude Code", cwd: projectDirs[0] });
     terminal.show(true);
     // Through the user's shell, which knows where `claude` is.
-    terminal.sendText(commandLine);
+    // Remote Control goes last: it takes a prompt that follows it for the session's name.
+    terminal.sendText(["claude", ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
     for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
       if (await isRunning(configDir, projectDirs)) return { terminal, started: true };
@@ -123,7 +127,7 @@ export function createTerminalSender({
       if (!SHELL_SAFE.test(command)) return send(command, undefined);
 
       // Git Bash would take a first `/` for a path and change it.
-      const { started } = await launchWith(`claude " ${command}"`);
+      const { started } = await launchWith(` ${command}`);
       return started ? "session" : "unconfirmed";
     },
 
@@ -133,7 +137,7 @@ export function createTerminalSender({
       const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
       const toClipboard = () => clipboard.writeText(withInstructions);
       if ((await isRunning(configDir, projectDirs)) === false) {
-        const { terminal, started } = await launchWith("claude");
+        const { terminal, started } = await launchWith();
         if (started) await typeRequest(command, request, terminal);
         else await toClipboard();
         return started ? "session" : "unconfirmed";

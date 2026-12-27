@@ -10,6 +10,7 @@
   "command.runSetup": "Run Project Setup",
   "config.allowLoops": "Allow the Steps of a Workflow to lead back to earlier Steps, for example to review again after a fix. When off, a Skill Pack with such a Workflow is reported as invalid.",
   "config.keepRunsOutOfGit": "Keep Workflow Runs out of git, by adding their folder (.skill-relay/runs/) to the repo's .gitignore. When off, Runs can be committed and shared with your team. Runs that are already committed stay in git until you remove them.",
+  "config.remoteControl": "Launch Claude Code with Remote Control, so that you can follow and continue its session from the Claude app on your phone. It applies only when Skill Relay launches Claude Code. While connected, the conversation is stored on Anthropic's servers. Needs a claude.ai subscription.",
   "welcome.runs": "No Workflow Runs yet.\n[Open Workflow](command:skillRelay.openWorkflow)",
   "welcome.about": "Skill Relay shows Workflows of your AI Agent's Skills.\n\nNot an official product. Skill Relay ships with Default Workflows based on the open-source mattpocock-skills. It is not affiliated with or endorsed by Matt Pocock.\n\nSkill Relay never calls an AI model itself and collects no telemetry."
 }
