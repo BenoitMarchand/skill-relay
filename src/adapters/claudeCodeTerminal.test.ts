@@ -30,7 +30,7 @@ const fakeTerminal = (processId: number | undefined) => {
     show: () => {},
   };
 };
-const adapterFor = (terminals: ReturnType<typeof fakeTerminal>[], openTerminal: ClaudeCodeOptions["openTerminal"] = () => expect.unreachable()) => {
+const adapterFor = (terminals: ReturnType<typeof fakeTerminal>[], openTerminal: ClaudeCodeOptions["openTerminal"] = () => expect.unreachable(), remoteControl = false) => {
   const copied: string[] = [];
   const clipboard = { writeText: async (value: string) => void copied.push(value) };
   const adapter = createClaudeCodeAdapter({
@@ -38,6 +38,7 @@ const adapterFor = (terminals: ReturnType<typeof fakeTerminal>[], openTerminal: 
     projectDirs: [projectDir()],
     pollInterval: 5,
     launchTimeout: 100,
+    remoteControl: () => remoteControl,
     terminals: () => terminals,
     openTerminal,
     clipboard,
@@ -141,13 +142,13 @@ describe("Starting a Skill in Claude Code", () => {
 });
 
 describe("Launching Claude Code", () => {
-  const launch = async (skill: InstalledSkill, whenTyped = () => {}, terminals: ReturnType<typeof fakeTerminal>[] = []) => {
+  const launch = async (skill: InstalledSkill, whenTyped = () => {}, terminals: ReturnType<typeof fakeTerminal>[] = [], remoteControl = false) => {
     const opened: { cwd: string; typed: string[] }[] = [];
     const { adapter, copied } = adapterFor(terminals, ({ cwd }) => {
       const terminal = fakeTerminal(undefined);
       opened.push({ cwd, typed: terminal.typed });
       return { ...terminal, sendText: (text) => (terminal.sendText(text), whenTyped()) };
-    });
+    }, remoteControl);
     return { result: await adapter.launch(skill), opened, copied };
   };
   const tdd = { name: "tdd", namespace: "team" };
@@ -159,6 +160,13 @@ describe("Launching Claude Code", () => {
     // Without the space, Git Bash takes the command for a path and changes it.
     expect(opened).toEqual([{ cwd: projectDir(), typed: ['claude " /team:tdd"\r'] }]);
     expect(copied).toEqual([]);
+  });
+
+  test("with Remote Control, its option comes after the prompt, which it would take for the session's name", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const { result, opened } = await launch(tdd, () => running("new"), [], true);
+    expect(result).toBe("session");
+    expect(opened).toMatchObject([{ typed: ['claude " /team:tdd" --remote-control\r'] }]);
   });
 
   test("it is unconfirmed when no session shows up", async () => {
@@ -266,6 +274,14 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
     expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("session");
     expect(opened.typed).toEqual(["claude\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
     expect(copied).toEqual([]);
+  });
+
+  test("it is launched with Remote Control when that is on", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(undefined);
+    const openTerminal = () => ({ ...opened, sendText: (text: string, execute?: boolean) => (opened.sendText(text, execute), running("new")) });
+    expect(await adapterFor([], openTerminal, true).adapter.ask(instructions, REQUEST, undefined)).toBe("session");
+    expect(opened.typed).toEqual(["claude --remote-control\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
   });
 
   test("the request is on the clipboard when the launch isn't confirmed", async () => {

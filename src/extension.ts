@@ -7,7 +7,7 @@ import { createCore, RUNS_FOLDER, SKILL_PACKS_FOLDER, type FromView, type RunSum
 import { messageOf } from "./core/yamlText";
 import { createRepoFiles } from "./repoFiles";
 
-const setting = (name: "allowLoops" | "keepRunsOutOfGit") =>
+const setting = (name: "allowLoops" | "keepRunsOutOfGit" | "remoteControl") =>
   vscode.workspace.getConfiguration("skillRelay").get(name, false);
 
 /** Run by clicking a Run in the list; takes its id. */
@@ -30,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): void {
       projectDirs: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
       terminals: () => vscode.window.terminals,
       openTerminal: (options) => vscode.window.createTerminal(options),
+      remoteControl: () => setting("remoteControl"),
       clipboard: vscode.env.clipboard,
     }),
     translate: (message, ...args) => vscode.l10n.t(message, ...args),
