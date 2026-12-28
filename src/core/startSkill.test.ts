@@ -183,7 +183,8 @@ describe("Telling the Agent what the Run is about", () => {
   test("a launch that doesn't get going says that it is on the clipboard", async () => {
     const { click, agent, emit, shown } = await openRun({ about });
     emit({ type: "running", running: false });
-    agent.launch = async () => "unconfirmed";
+    // It may get going just too late.
+    agent.launch = async () => (emit({ type: "running", running: true }), "unconfirmed");
     await click(LAUNCH);
     expect(shown().notice).toContain("Your request is on the clipboard: paste it once Fake Agent runs");
   });

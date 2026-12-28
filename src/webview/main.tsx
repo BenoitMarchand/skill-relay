@@ -5,7 +5,7 @@ import "@xyflow/react/dist/style.css";
 import "./main.css";
 import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
 
-/** Answers being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
+/** Texts being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
 type Drafts = Record<RoundView["id"] | typeof REQUEST | typeof DESCRIPTION, string[]>;
 const REQUEST = "request";
 const DESCRIPTION = "description";
@@ -121,12 +121,14 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
   const keepDraft = (text: string) => vscode.setState({ ...vscode.getState(), [DESCRIPTION]: [text] });
   // Every answer of the Core brings a new form, so this also tells whether one is still awaited.
   const [submitted, setSubmitted] = useState<StartForm>();
+  // If the form is still there after an answer, the Run wasn't started, and the text is still needed.
+  useEffect(() => keepDraft(description), [form]);
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
         setSubmitted(form);
-        // It isn't for the next Run. If this one can't be started, the form still shows it.
+        // It isn't for the next Run.
         keepDraft("");
         vscode.postMessage({ type: "startRun", workflowId, ticket, description });
       }}

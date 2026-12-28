@@ -4,7 +4,7 @@
  * and the state to display goes out to views.
  */
 
-import { Notices } from "./notices";
+import { Notices, pasteOnceItRuns } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
@@ -74,12 +74,13 @@ export interface AgentAdapter {
   /**
    * Starts a Skill, as `listSkills` names it, in this session. When there is no such session any more, in the only one the
    * user runs in this workspace. When that isn't clear, the command goes to the clipboard. When this session, or without it
-   * every one, runs where it can't be reached, the Agent is launched. The Skill is told what the work is about, if given.
+   * every one, runs where it can't be reached, the Agent is launched, as `launch` does. The Skill is told what the work is about,
+   * if given.
    */
   startSkill(skill: InstalledSkill, session: string | undefined, about?: string): Promise<LaunchResult>;
   /**
-   * Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. The
-   * command is then on the clipboard if it says what the work is about.
+   * Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. In
+   * the latter case the command is on the clipboard if it says what the work is about.
    */
   launch(skill: InstalledSkill, about?: string): Promise<LaunchResult>;
   /**
@@ -374,13 +375,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       if (result === "clipboard") {
         return { text: translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name) };
       }
-      // An Agent that ran before, out of reach, says nothing about the launched one.
-      if (result === "unconfirmed" && (ranBefore || !agentRunning)) {
+      // An Agent that ran before, out of reach, says nothing about the launched one. One that got going just too late has its
+      // command, unless that was still to be typed.
+      if (result === "unconfirmed" && (about || ranBefore || !agentRunning)) {
         const text = about
-          ? translate(
-              "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. Your request is on the clipboard: paste it once {0} runs",
-              adapter.name,
-            )
+          ? pasteOnceItRuns(translate, adapter.name)
           : translate(
               "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
               adapter.name,
@@ -573,7 +572,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         const request = text.trim();
         if (!request || packs.workflows.length === 0) return;
         const instructions = recommenderInstructions(packs.workflows);
-        await recommendations.request(() => adapter.ask(instructions, request, lastSession));
+        await recommendations.request(request, () => adapter.ask(instructions, request, lastSession));
       };
 
       const answer = async (runId: string, roundId: string, answers: string[]) => {

@@ -1,6 +1,7 @@
 import type { AgentEvent, AgentInstructions, FromView, LaunchResult } from "./index";
 import type { Workflow } from "./skillPack";
 import type { UsablePack } from "./skillPacks";
+import { pasteOnceItRuns } from "./notices";
 import type { Translate } from "./translate";
 import { isMapping, messageOf } from "./yamlText";
 
@@ -108,6 +109,8 @@ function readChoices(message: string, workflows: Workflow[]): Choice[] | null | 
 export class Recommendations {
   private sending = false;
   private waiting = false;
+  /** What the user asked for, as long as the reply is about it. */
+  private asked?: string;
   /** The session that deals with the request, once known. */
   private session?: string;
   private notice?: string;
@@ -120,9 +123,10 @@ export class Recommendations {
     private readonly onChange: () => void,
   ) {}
 
-  async request(send: () => Promise<LaunchResult>): Promise<void> {
+  async request(text: string, send: () => Promise<LaunchResult>): Promise<void> {
     if (this.sending) return;
     this.clear();
+    this.asked = text;
     this.sending = true;
     this.waiting = true;
     this.onChange();
@@ -156,6 +160,7 @@ export class Recommendations {
       if (!this.waiting || this.session !== session) return false;
       if (!endsTurn) return true;
     }
+    if (this.session !== undefined && this.session !== session) this.asked = undefined;
     this.reply = choices ? { choices } : { raw: text.trim() };
     this.session = session;
     this.waiting = false;
@@ -164,6 +169,7 @@ export class Recommendations {
   }
 
   clear(): void {
+    this.asked = undefined;
     this.waiting = false;
     this.session = undefined;
     this.notice = undefined;
@@ -200,7 +206,7 @@ export class Recommendations {
           reason,
           ...(i === 0 && { badge: this.translate("Recommended") }),
           actions: [
-            { label: this.translate("Start Workflow Run"), message: { type: "startRun", workflowId: id, ticket: "" } },
+            { label: this.translate("Start Workflow Run"), message: { type: "startRun", workflowId: id, ticket: "", ...(this.asked && { description: this.asked }) } },
             { label: this.translate("Show Workflow"), message: { type: "selectWorkflow", workflowId: id } },
           ],
         },
@@ -212,9 +218,6 @@ export class Recommendations {
   private noticeOf(result: LaunchResult): string | undefined {
     if (result === "clipboard") return this.translate("Your request is on the clipboard: paste it into {0}", this.agentName);
     if (result === "session") return undefined;
-    return this.translate(
-      "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. Your request is on the clipboard: paste it once {0} runs",
-      this.agentName,
-    );
+    return pasteOnceItRuns(this.translate, this.agentName);
   }
 }

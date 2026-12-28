@@ -135,13 +135,24 @@ describe("Reading a Workflow Recommendation", () => {
           reason: "Something is broken.",
           badge: "Recommended",
           actions: [
-            { label: "Start Workflow Run", message: { type: "startRun", workflowId: "bug-fix", ticket: "" } },
+            { label: "Start Workflow Run", message: { type: "startRun", workflowId: "bug-fix", ticket: "", description: "Fix it" } },
             { label: "Show Workflow", message: { type: "selectWorkflow", workflowId: "bug-fix" } },
           ],
         },
         { title: "Refactor", reason: "If it is the design.", actions: [expect.anything(), expect.anything()] },
       ],
     });
+  });
+
+  test("one made for a request in another session doesn't take over the description", async () => {
+    const { request, emit, says, shown } = await open();
+    await request("Fix it");
+    emit({ type: "userMessage", session: "s1" });
+    says(block(bugFix), { session: "s2" });
+    expect(shown().request?.recommendation).toMatchObject({
+      options: [{ actions: [{ message: { type: "startRun", workflowId: "bug-fix", ticket: "" } }, {}] }, {}],
+    });
+    expect(JSON.stringify(shown().request?.recommendation)).not.toContain("Fix it");
   });
 
   test.each([0, 1])("starting option %i creates its Run, and the recommendation is done with", async (index) => {

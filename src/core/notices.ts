@@ -1,3 +1,12 @@
+import type { Translate } from "./translate";
+
+/** For a launch that isn't confirmed in time, with what was meant for the Agent on the clipboard. */
+export const pasteOnceItRuns = (translate: Translate, agentName: string): string =>
+  translate(
+    "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. Your request is on the clipboard: paste it once {0} runs",
+    agentName,
+  );
+
 /** What the user should know about something meant for the Agent, for each Workflow Run. */
 export class Notices {
   private readonly byRun = new Map<string, { text: string; session?: string; untilRunning?: boolean }>();
