@@ -87,26 +87,31 @@ export function createTerminalSender({
   const inTerminal = (located: LocatedSession[]) => located.filter((session): session is TerminalSession => !!session.terminal);
 
   /** Without the session, or once it has ended, takes the only one running in this workspace's terminals. */
+  const choose = async (located: LocatedSession[], session: string | undefined): Promise<TerminalSession | undefined> => {
+    const known = located.find(({ sessionId }) => sessionId === session);
+    const candidates = inTerminal(known ? [known] : await inProjects(located, projectDirs));
+    return candidates.length === 1 ? candidates[0] : undefined;
+  };
   const findSession = async (session: string | undefined): Promise<TerminalSession | undefined> => {
-    const found = await search(async (located) => {
-      const known = located.find(({ sessionId }) => sessionId === session);
-      const candidates = inTerminal(known ? [known] : await inProjects(located, projectDirs));
-      return candidates.length === 1 ? candidates[0] : undefined;
-    });
+    const found = await search((located) => choose(located, session));
     // The Skill's work is there to watch, and may be out of sight.
     found?.terminal.show(true);
     return found;
   };
-  /** Whether Claude Code surely runs in none of VS Code's terminals, for this workspace. */
-  const isOutOfReach = async (): Promise<boolean> => {
+  /**
+   * This session, or else the only one in this workspace's terminals. "none" when Claude Code surely runs in none of them.
+   * Looks for the terminals only once, since that takes a while.
+   */
+  const findAnySession = async (session: string | undefined): Promise<TerminalSession | "none" | undefined> => {
     const running = await isRunning(configDir, projectDirs);
-    if (!running) return running === false;
-    try {
-      const located = await inProjects(await locateSessions(configDir, terminals()), projectDirs);
-      return inTerminal(located).length === 0;
-    } catch {
-      return false;
-    }
+    if (running === false) return "none";
+    let none = false;
+    const found = await search(async (located) => {
+      none = !!running && inTerminal(await inProjects(located, projectDirs)).length === 0;
+      return none ? undefined : (await choose(located, session)) ?? (await choose(located, undefined));
+    });
+    found?.terminal.show(true);
+    return none ? "none" : found;
   };
   const sendCommand = async (command: string, session: string | undefined): Promise<SentTo> =>
     send(command, (await findSession(session))?.terminal);
@@ -152,13 +157,13 @@ export function createTerminalSender({
       // Claude Code would ask for permission to read the Skill's file.
       const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
       const toClipboard = () => clipboard.writeText(withInstructions);
-      if (await isOutOfReach()) {
+      const found = await findAnySession(session);
+      if (found === "none") {
         const { terminal, started } = await launchWith();
         if (started) await typeRequest(command, request, terminal);
         else await toClipboard();
         return started ? "session" : "unconfirmed";
       }
-      const found = (await findSession(session)) ?? (await findSession(undefined));
       if (!found) {
         await toClipboard();
         return "clipboard";
@@ -209,7 +214,10 @@ async function locateSessions(configDir: string, terminals: readonly Terminal[])
     return undefined;
   };
   // The note of a process that has ended may still be there.
-  return sessions.filter(({ pid }) => parents.has(pid)).map((session) => ({ ...session, terminal: terminalOf(session.pid) }));
+  // One in the background may descend from a terminal, but doesn't read what is typed there.
+  return sessions
+    .filter(({ pid }) => parents.has(pid))
+    .map((session) => ({ ...session, terminal: session.inBackground ? undefined : terminalOf(session.pid) }));
 }
 
 /** The parent of every process on this machine, by process id. */

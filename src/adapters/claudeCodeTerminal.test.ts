@@ -293,6 +293,16 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
     expect(terminal.typed).toEqual(["/relay-ask", pasted(` ${REQUEST}`), "\r"]);
   });
 
+  test("nothing is typed into the terminal that a session in the background was started from", async () => {
+    runningInBackground("background", process.pid);
+    running("elsewhere", process.ppid);
+    const terminal = fakeTerminal(process.pid);
+    const { adapter } = adapterFor([terminal], () => fakeTerminal(undefined));
+    expect(await adapter.ask(instructions, REQUEST, "background")).toBe("unconfirmed");
+    expect(await adapter.sendAnswers("1. Yes", "background")).toBe("clipboard");
+    expect(terminal.typed).toEqual([]);
+  });
+
   test("Claude Code is launched when it only runs outside VS Code's terminals, and the request waits for the new session", async () => {
     running("mine", process.ppid);
     const unrelated = fakeTerminal(999_999_999);
