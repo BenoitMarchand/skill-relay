@@ -45,6 +45,8 @@ async function open({
       startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
       launch: (skill) => (launched.push(skill), agent.launch()),
       ask: async () => "session",
+      install: async () => {},
+      commandOf: ({ name }) => `/${name}`,
     },
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);

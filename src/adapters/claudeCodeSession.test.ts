@@ -9,10 +9,10 @@ import { createClaudeCodeAdapter } from "./claudeCode";
 const recorded = readFileSync(join(__dirname, "fixtures", "session.jsonl"), "utf8");
 /** What the recorded session amounts to. */
 const recordedEvents: AgentEvent[] = [
-  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "implement" }, startedBy: "user" },
+  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "implement" }, startedBy: "user", session: "session" },
   { type: "agentMessage", text: "The `--comments` view left out the ticket body, so I'll fetch it as JSON.", endsTurn: false, session: "session" },
-  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "tdd" }, startedBy: "agent" },
-  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "code-review" }, startedBy: "agent" },
+  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "tdd" }, startedBy: "agent", session: "session" },
+  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "code-review" }, startedBy: "agent", session: "session" },
   { type: "agentMessage", text: "❓ **Q1** - **Storage**: Is the repo fine?\n\n➡️ Yes.", endsTurn: true, session: "session" },
   { type: "userMessage", session: "session" },
 ];
@@ -105,7 +105,7 @@ describe("Following Claude Code's sessions", () => {
       transcript(),
       entry("user", `Why does it say ${command}?`) + entry("user", [{ type: "text", text: command }, { type: "image" }]),
     );
-    await expectEvents(events, [{ type: "skillStarted", skill: { name: "tdd" }, startedBy: "user" }]);
+    await expectEvents(events, [{ type: "skillStarted", skill: { name: "tdd" }, startedBy: "user", session: "session" }]);
   });
 
   test("subagents and unreadable lines are left out", async () => {

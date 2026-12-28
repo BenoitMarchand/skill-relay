@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -13,16 +13,17 @@ const write = (file: string, content: unknown = "") => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content));
 };
-/** The installed Skills, written the way Claude Code shows them. */
-const listSkills = async (projectDir = "project") => {
-  const adapter = createClaudeCodeAdapter({
+const adapterFor = (projectDir = "project") =>
+  createClaudeCodeAdapter({
     configDir: join(root, "config"),
     projectDirs: [join(root, projectDir)],
     terminals: () => [],
     openTerminal: () => expect.unreachable(),
     clipboard: { writeText: async () => {} },
   });
-  const skills = await adapter.listSkills();
+/** The installed Skills, written the way Claude Code shows them. */
+const listSkills = async (projectDir = "project") => {
+  const skills = await adapterFor(projectDir).listSkills();
   return skills.map(({ namespace, name }) => (namespace ? `${namespace}:${name}` : name)).sort();
 };
 /** Installs and enables a plugin with the Skill "tdd" at its default place and "pr" at a place its manifest declares. */
@@ -36,6 +37,23 @@ const installPlugin = (entry: object = { scope: "user" }) => {
   });
   write("config/settings.json", { enabledPlugins: { "pack@market": true } });
 };
+
+describe("Skill Relay's own Skills in Claude Code", () => {
+  test("instructions become a Skill of the user's, which only the user starts", async () => {
+    const adapter = adapterFor();
+    await adapter.install({ name: "relay-show", description: "Shows", text: "Read it." });
+    expect(await listSkills()).toEqual(["relay-show"]);
+    const file = readFileSync(join(root, "config/skills/relay-show/SKILL.md"), "utf8");
+    expect(file).toContain("\ndisable-model-invocation: true\n");
+    expect(file).toMatch(/\nRead it\.\n$/);
+  });
+
+  test("a Skill's command starts with its plugin, if any", () => {
+    const adapter = adapterFor();
+    expect(adapter.commandOf({ name: "tdd" })).toBe("/tdd");
+    expect(adapter.commandOf({ name: "tdd", namespace: "pack" })).toBe("/pack:tdd");
+  });
+});
 
 describe("Installed Skills in Claude Code", () => {
   test("nothing is installed when Claude Code has no files", async () => {

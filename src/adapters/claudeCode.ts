@@ -95,6 +95,10 @@ export function createClaudeCodeAdapter({
     sendAnswers: sender.sendToSession,
     startSkill: (skill, session) => sender.sendCommand(commandOf(skill), session),
     launch: (skill) => sender.launch(commandOf(skill)),
+    commandOf,
+    async install(instructions) {
+      await installSkill(configDir, instructions);
+    },
     async ask(instructions, request, session) {
       const changedAt = await installSkill(configDir, instructions);
       return sender.sendRequest({ command: commandOf(instructions), instructions: instructions.text, changedAt, request }, session);

@@ -8,6 +8,7 @@ Skill Relay shows the Workflow you're following as a graph (clarify the idea →
 
 - Works with **Claude Code** first; other Agents are planned.
 - **Bring your own Workflows**: add [your own Skill Packs](docs/skill-packs.md), for one repo or for all of them.
+- **Where was I?** Type `/skill-relay` in the Agent to list your progress there, for example from your phone.
 - **Never calls an LLM itself**: all reasoning runs in your own Agent, so it works with subscription plans as well as per-token API keys.
 - **No telemetry. None.**
 

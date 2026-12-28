@@ -45,6 +45,10 @@ function memoryRepo(files: Record<string, string> = {}) {
   return { files, repo };
 }
 
+/** All but the list of the user's progress, which has its own tests. */
+const savedFiles = (files: Record<string, string>) =>
+  Object.fromEntries(Object.entries(files).filter(([path]) => !path.startsWith(".skill-relay/local/")));
+
 /** Opens VS Code on the repo. */
 async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
   let emit: ((event: AgentEvent) => void) | undefined;
@@ -60,6 +64,8 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
       startSkill: async () => "session",
       launch: async () => "session",
       ask: async () => "session",
+      install: async () => {},
+      commandOf: ({ name }) => `/${name}`,
     },
     translate,
     defaultSkillPack: pack,
@@ -117,7 +123,7 @@ describe("Starting a Workflow Run", () => {
 
     await send({ type: "startRun", workflowId: "feature", ticket: "4" });
 
-    expect(Object.keys(files)).toEqual([runPath]);
+    expect(Object.keys(savedFiles(files))).toEqual([runPath]);
     expect(parse(files[runPath])).toEqual({
       workflow: "feature",
       ticket: "#4",
@@ -132,7 +138,7 @@ describe("Starting a Workflow Run", () => {
     const { files, repo } = memoryRepo();
     const { send, shown } = await open(repo);
     await send({ type: "startRun", workflowId: "review", ticket: "  " });
-    expect(parse(Object.values(files)[0])).not.toHaveProperty("ticket");
+    expect(parse(Object.values(savedFiles(files))[0])).not.toHaveProperty("ticket");
     expect(shown().run).not.toHaveProperty("ticket");
   });
 
@@ -164,14 +170,14 @@ describe("Starting a Workflow Run", () => {
       send({ type: "startRun", workflowId: "feature", ticket: "1" }),
       send({ type: "startRun", workflowId: "feature", ticket: "2" }),
     ]);
-    expect(Object.values(files).map((file) => parse(file).ticket)).toEqual(["#1", "#2"]);
+    expect(Object.values(savedFiles(files)).map((file) => parse(file).ticket)).toEqual(["#1", "#2"]);
   });
 
   test("a Workflow id that can't be a file name still gets a file in the Runs folder", async () => {
     const { files, repo } = memoryRepo();
     const { send } = await open(repo, { defaultSkillPack: pack.replace("- id: review", "- id: '../a:b'") });
     await send({ type: "startRun", workflowId: "../a:b", ticket: "" });
-    expect(Object.keys(files)).toEqual([".skill-relay/runs/2026-12-22-143005-a-b.yaml"]);
+    expect(Object.keys(savedFiles(files))).toEqual([".skill-relay/runs/2026-12-22-143005-a-b.yaml"]);
   });
 
   test("isn't offered without an open folder", async () => {
@@ -458,7 +464,7 @@ describe("Keeping Workflow Runs out of git", () => {
     const { send } = await open(repo, { keepRunsOutOfGit: true });
     expect(files).toEqual({});
     await send({ type: "startRun", workflowId: "feature", ticket: "" });
-    expect(Object.keys(files)).toEqual([".gitignore", runPath]);
+    expect(Object.keys(savedFiles(files))).toEqual([".gitignore", runPath]);
   });
 
   test("Runs that were there before the setting was turned on elsewhere are ignored once loaded", async () => {

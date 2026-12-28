@@ -28,6 +28,8 @@ async function open({ folder = true, files = {} as Record<string, string> } = {}
       startSkill: async () => "session",
       launch: async () => "session",
       ask: (instructions, request, session) => (asked.push({ instructions, request, session }), agent.ask()),
+      install: async () => {},
+      commandOf: ({ name }) => `/${name}`,
     },
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);
@@ -147,7 +149,8 @@ describe("Reading a Workflow Recommendation", () => {
     const { recommendation } = shown().request!;
     if (!recommendation || !("options" in recommendation)) throw new Error("Expected options");
     await view.receive(recommendation.options[index].actions[0].message);
-    expect(Object.values(files).map((text) => parse(text).workflow)).toEqual([["bug-fix", "refactor"][index]]);
+    const runs = Object.keys(files).filter((path) => path.startsWith(".skill-relay/runs/"));
+    expect(runs.map((path) => parse(files[path]).workflow)).toEqual([["bug-fix", "refactor"][index]]);
     expect(shown().run).toBeDefined();
     await view.receive({ type: "selectWorkflow", workflowId: "refactor" });
     expect(shown().request?.recommendation).toBeUndefined();

@@ -8,12 +8,14 @@ import { Notices } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
+import { ProgressFile } from "./progressFile";
+import { listProgress, progressInstructions } from "./progressList";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
 import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
 import type { QuestionRoundPattern, SkillPack, Workflow } from "./skillPack";
-import { isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
+import { findInstalled, isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
@@ -39,7 +41,7 @@ export interface InstalledSkill {
 
 /** Something that happened in the Agent's session. */
 export type AgentEvent =
-  | { type: "skillStarted"; skill: InstalledSkill; startedBy: SkillStarter }
+  | { type: "skillStarted"; skill: InstalledSkill; startedBy: SkillStarter; /** When known. */ session?: string }
   /** Text the Agent wrote to the user. When it ends the Agent's turn, the Agent now waits for the user. */
   | { type: "agentMessage"; text: string; endsTurn: boolean; session: string }
   /** The user wrote to the Agent, whether by hand or through `sendAnswers`. */
@@ -80,6 +82,10 @@ export interface AgentAdapter {
    * clipboard.
    */
   ask(instructions: AgentInstructions, request: string, session: string | undefined): Promise<LaunchResult>;
+  /** Installs or updates the instructions as something the user can start by name, and the Agent never starts by itself. */
+  install(instructions: AgentInstructions): Promise<void>;
+  /** What the user types to start a Skill, as `listSkills` names it. */
+  commandOf(skill: InstalledSkill): string;
 }
 
 export interface WorkflowSummary {
@@ -208,14 +214,51 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   let agentRunning = true;
   let launching = false;
 
+  /** As of the last refresh of the setup. */
+  let installedSkills: InstalledSkill[] = [];
+  const progressFile = repo && new ProgressFile(repo, translate);
+  /** The Agent's sessions that are about to reply with the list, which is no part of their work. */
+  const listing = new Set<string>();
+
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
+    publishProgress();
   };
   const match = (run: LoadedRun): MatchedRun => matchRun(run, packs.workflows, translate);
   /** The Skill Pack of the Workflow this Run follows. */
   const packOf = (runId: string): UsablePack | undefined => {
     const run = store?.runs.get(runId);
     return run?.ok ? packs.withWorkflow(run.run.workflow) : undefined;
+  };
+
+  /** Keeps the list that the Agent shows on request in line with the active Run. */
+  const publishProgress = (): void => {
+    const run = activeRunId === undefined ? undefined : store?.runs.get(activeRunId);
+    if (activeRunId === undefined || !run) {
+      progressFile?.showNoRun(translate("There is no active Workflow Run. Start or open one in Skill Relay, in VS Code"));
+      return;
+    }
+    const matched = match(run);
+    const pack = packOf(activeRunId);
+    if (!matched.ok || !pack) {
+      progressFile?.showRun(translate("The Workflow Run {0} can't be opened", activeRunId));
+      return;
+    }
+    const commandOf = (name: string) => {
+      const skill = findInstalled(name, pack, installedSkills);
+      return skill && adapter.commandOf(skill);
+    };
+    progressFile?.showRun(listProgress(matched.run, matched.workflow, commandOf, translate));
+  };
+
+  const activate = (runId: string): void => {
+    activeRunId = runId;
+    publishProgress();
+    const instructions = progressInstructions();
+    adapter.install(instructions).catch((error) => {
+      notices.set(runId, translate("The Skill {0} could not be installed in {1}: {2}", adapter.commandOf(instructions), adapter.name, messageOf(error)));
+      refreshAll();
+    });
   };
 
   /** Changes a Run, unless it doesn't fit its Workflow. */
@@ -257,8 +300,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     startIn: (skill: InstalledSkill) => Promise<LaunchResult | undefined>,
   ): Promise<{ text: string; untilRunning?: boolean } | undefined> => {
     try {
-      const candidates = (await adapter.listSkills()).filter((skill) => isListedAs(name, skill, pack));
-      const skill = candidates.find(({ namespace }) => namespace !== undefined) ?? candidates[0];
+      const skill = findInstalled(name, pack, await adapter.listSkills());
       if (!skill) return { text: translate("The Skill {0} is not installed in {1}", name, adapter.name) };
       const result = await startIn(skill);
       if (result === "clipboard") {
@@ -330,6 +372,16 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return refreshAll();
     }
     const runId = activeRunId;
+    if (event.type === "skillStarted" && event.session !== undefined) {
+      const { name, namespace } = event.skill;
+      if (namespace === undefined && name === progressInstructions().name) listing.add(event.session);
+      else listing.delete(event.session);
+    }
+    if (event.type === "userMessage") listing.delete(event.session);
+    if (event.type === "agentMessage" && listing.has(event.session)) {
+      if (event.endsTurn) listing.delete(event.session);
+      return;
+    }
     if (event.type !== "skillStarted") {
       lastSession = event.session;
       if (runId !== undefined) sessions.set(runId, event.session);
@@ -427,8 +479,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           ticketError = translate("The Ticket must be a number or a web address");
           return;
         }
-        activeRunId = await store.add(startRun(workflow, ticket, new Date()));
-        viewed = { workflowId, runId: activeRunId };
+        const runId = await store.add(startRun(workflow, ticket, new Date()));
+        activate(runId);
+        viewed = { workflowId, runId };
         recommendations.clear();
       };
 
@@ -488,7 +541,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           if (message.type === "selectRun" && store?.runs.has(message.runId)) {
             viewed = { runId: message.runId };
             // Looking back at a finished Run doesn't stop the work on another one.
-            if (!isFinished(message.runId)) activeRunId = message.runId;
+            if (!isFinished(message.runId)) activate(message.runId);
           }
           try {
             const changing = handleRunMessage(message);
@@ -507,6 +560,16 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     /** Looks for the user's Skill Packs, in the repo and in their home folder. Refresh the setup afterwards. */
     async loadSkillPacks(): Promise<void> {
       if (await packs.load()) refreshAll();
+    },
+
+    /** Call every minute or so: the time in the list tells the user how fresh it is. */
+    async renewProgress(): Promise<void> {
+      await progressFile?.renew();
+    },
+
+    /** Call when VS Code closes: nothing follows the Agent from then on. */
+    async close(): Promise<void> {
+      await progressFile?.close(translate("Skill Relay is not running in VS Code, so this may be out of date"));
     },
 
     /** Reads the Workflow Runs saved in the repo. */
@@ -567,6 +630,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       // A later refresh has seen newer files.
       if (refresh !== lastRefresh) return;
       setups = found;
+      installedSkills = await installed.catch(() => installedSkills);
+      publishProgress();
       for (const listener of setupListeners) listener();
     },
 

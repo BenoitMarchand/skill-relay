@@ -72,6 +72,8 @@ async function open({
       startSkill: async (skill) => (started.push(skill), "session"),
       launch: async () => "session",
       ask: async (instructions) => (asked.push(instructions.text), "session"),
+      install: async () => {},
+      commandOf: ({ name }) => `/${name}`,
     },
     translate: (message, ...args) => {
       const fromPack = [defaults, ...Object.values(repo), ...Object.values(home)].some((text) => text.includes(message));

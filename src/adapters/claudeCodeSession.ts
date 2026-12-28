@@ -135,12 +135,12 @@ function eventsIn({ type, isSidechain, message, origin, toolUseResult }: Entry, 
 
   // Only the Skill tool's result tells that the Skill was found and allowed to start.
   const { success, commandName } = (toolUseResult ?? {}) as { success?: boolean; commandName?: string };
-  if (success && commandName) return [{ type: "skillStarted", skill: readSkill(commandName), startedBy: "agent" }];
+  if (success && commandName) return [{ type: "skillStarted", skill: readSkill(commandName), startedBy: "agent", session }];
   // Built-in commands such as /clear put the name first instead.
   const typed = texts.map((text) => /^<command-message>[^<]*<\/command-message>\s*<command-name>\/([^<]+)</.exec(text)?.[1]);
   return [
     ...(origin?.kind === "human" ? [{ type: "userMessage" as const, session }] : []),
-    ...typed.flatMap((name): AgentEvent[] => (name ? [{ type: "skillStarted", skill: readSkill(name), startedBy: "user" }] : [])),
+    ...typed.flatMap((name): AgentEvent[] => (name ? [{ type: "skillStarted", skill: readSkill(name), startedBy: "user", session }] : [])),
   ];
 }
 

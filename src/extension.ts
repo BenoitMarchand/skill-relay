@@ -21,6 +21,9 @@ type SetupNode = { pack: SetupStatus } | { packId: string; item: SetupItem } | {
 /** Empty tree: the view shows its welcome content instead. */
 const emptyTree: vscode.TreeDataProvider<never> = { getTreeItem: (e) => e, getChildren: () => [] };
 
+/** Set while the extension is active. */
+let closeCore: (() => Promise<void>) | undefined;
+
 export function activate(context: vscode.ExtensionContext): void {
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
   const home = vscode.Uri.file(homedir());
@@ -41,6 +44,8 @@ export function activate(context: vscode.ExtensionContext): void {
     home: folder?.toString() === home.toString() ? undefined : createRepoFiles(home),
     keepRunsOutOfGit: setting("keepRunsOutOfGit"),
   });
+  closeCore = () => core.close();
+  const renewing = setInterval(() => void core.renewProgress(), 60_000);
   let panel: vscode.WebviewPanel | undefined;
   let view: ReturnType<typeof core.attachView> | undefined;
 
@@ -142,6 +147,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     ...sections,
+    { dispose: () => clearInterval(renewing) },
     runsChanged,
     setupChanged,
     { dispose: core.onRunsChange(() => runsChanged.fire()) },
@@ -178,7 +184,8 @@ export function activate(context: vscode.ExtensionContext): void {
   notifyMissingSkills(core).catch((error) => console.error("Skill Relay could not list the installed Skills:", error));
 }
 
-export function deactivate(): void {}
+/** VS Code waits for it, but only for a few seconds. */
+export const deactivate = (): Promise<void> | undefined => closeCore?.();
 
 function runItem({ id, title, status, ticket, startedAt }: RunSummary): vscode.TreeItem {
   const item = new vscode.TreeItem(title);
