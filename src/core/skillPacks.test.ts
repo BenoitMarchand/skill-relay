@@ -49,6 +49,7 @@ function memoryFiles(files: Record<string, string>): RepoFiles {
         .map((path) => path.slice(folder.length + 1)),
     read: async (path) => files[path],
     write: async (path, text) => void (files[path] = text),
+    delete: async (path) => void delete files[path],
   };
 }
 

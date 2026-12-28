@@ -34,6 +34,7 @@ async function open({
     list: async () => [],
     read: async (path: string): Promise<string | undefined> => files[path],
     write: async () => {},
+    delete: async () => {},
   };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({

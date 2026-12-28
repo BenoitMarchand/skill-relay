@@ -32,6 +32,7 @@ async function openRun({ sentTo = "session" as "session" | "clipboard", steps = 
     list: async () => ["run.yaml"],
     read: async (file) => files[file],
     write: async (file, text) => void (files[file] = text),
+    delete: async (file) => void delete files[file],
   };
   const sent: { text: string; session: string }[] = [];
   const agent = { sendAnswers: async (text: string, session: string) => (sent.push({ text, session }), sentTo) };

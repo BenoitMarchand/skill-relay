@@ -11,6 +11,8 @@ export interface RepoFiles {
   read(path: string): Promise<string | undefined>;
   /** Creates the file, and its folders, when needed. */
   write(path: string, text: string): Promise<void>;
+  /** Where possible, the user can still get the file back from the trash. */
+  delete(path: string): Promise<void>;
 }
 
 export const RUNS_FOLDER = ".skill-relay/runs";
@@ -72,6 +74,14 @@ export class RunStore {
       if (!loaded?.ok) return;
       const changed = change(loaded.run);
       if (changed !== loaded.run) await this.save(id, changed);
+    });
+  }
+
+  /** Deletes the Run's file, unless it has already gone. */
+  delete(id: string): Promise<void> {
+    return this.inTurn(async () => {
+      if ((await this.repo.read(pathOf(id))) !== undefined) await this.repo.delete(pathOf(id));
+      this.runs.delete(id);
     });
   }
 

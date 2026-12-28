@@ -16,6 +16,14 @@ export function createRepoFiles(root: vscode.Uri): RepoFiles {
     async write(path, text) {
       await vscode.workspace.fs.writeFile(at(path), new TextEncoder().encode(text));
     },
+    async delete(path) {
+      try {
+        await vscode.workspace.fs.delete(at(path), { useTrash: true });
+      } catch {
+        // Not every file system has a trash, for example on a remote machine.
+        await vscode.workspace.fs.delete(at(path));
+      }
+    },
   };
 }
 
