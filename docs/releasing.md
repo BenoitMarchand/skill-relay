@@ -10,7 +10,7 @@
 
 1. Branch from an up-to-date `develop`.
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
-3. Review against `develop`, and open the PR with `--base develop`. Put `Closes #<n>` in its description, once per ticket.
+3. Review against `develop`, and open the PR with `--base develop`. Put `Closes #<n>` in its description, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
 4. Merging closes those tickets (`.github/workflows/close-tickets.yml`). Check that it did, since tickets blocked by an open one stay blocked. If not: `gh issue close <n> --comment "Merged into develop in #<pr>"`.
 5. Pull into your local `develop`. The hook in `.githooks/post-merge` builds and installs the extension (see Packaging). Then reload the VS Code window.
 
