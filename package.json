@@ -2,7 +2,7 @@
   "name": "skill-relay",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "orlikalabs",
   "author": {
     "name": "Orlika Labs"

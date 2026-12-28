@@ -4,6 +4,8 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 ### Added
 
 - `/skill-relay list` in Claude Code lists your unfinished Workflow Runs with their numbers, `/skill-relay 2` switches to number 2, and `/skill-relay help` lists the commands. After VS Code was reloaded, `/skill-relay` shows the list, so that you can pick up a Run without opening it in VS Code first (#48)
