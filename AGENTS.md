@@ -10,7 +10,7 @@ A VS Code extension that shows Workflows of agent Skills as a graph, recommends 
 
 ## Branches, versions and releases
 
-Ticket branches start from `develop` and merge back into it; `main` holds releases only. `CHANGELOG.md` tracks what each version holds: a user-visible change gets a line under `[Unreleased]`, in its ticket branch. The version number changes only at a release, through `npm version`. Read `docs/releasing.md` before branching, opening a PR, closing a ticket, packaging a `.vsix` or releasing.
+Ticket branches start from `develop` and merge back into it; `main` holds releases only. `CHANGELOG.md` tracks what each version holds: a user-visible change gets a line under `[Unreleased]`, in its ticket branch. The version number changes only at a release, through `npm version`. After each merge into `develop`, pull it into your local `develop`: a Git hook then builds the `.vsix` and installs it in VS Code. If the hook did not run, run `npm run install-local`. Read `docs/releasing.md` before branching, opening a PR, closing a ticket, packaging a `.vsix` or releasing.
 
 ## Agent skills
 

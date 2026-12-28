@@ -12,6 +12,7 @@
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
 3. Review against `develop`, and open the PR with `--base develop`. Put `Closes #<n>` in its description, once per ticket.
 4. Merging closes those tickets (`.github/workflows/close-tickets.yml`). Check that it did, since tickets blocked by an open one stay blocked. If not: `gh issue close <n> --comment "Merged into develop in #<pr>"`.
+5. Pull into your local `develop`. The hook in `.githooks/post-merge` builds and installs the extension (see Packaging). Then reload the VS Code window.
 
 Do not change the version in a ticket branch.
 
@@ -26,7 +27,9 @@ Semantic Versioning, without suffixes such as `-beta` (the Marketplace rejects t
 
 `npm run package` builds the extension into `skill-relay-<version>.vsix`, which git ignores. To try it in your own VS Code, run `code --install-extension <file> --force`, or choose "Install from VSIX…" in the `…` menu of the Extensions view, then reload the window.
 
-Build the `.vsix` you install for daily use from a release: builds in between all carry the last release's number, so nothing tells them apart.
+`npm run install-local` builds `skill-relay-local.vsix` from the current branch and installs it, replacing the installed version. It carries the last release's number, so VS Code doesn't show which build it is. To go back to a release, install that release's `.vsix`.
+
+`.githooks/post-merge` runs it after each pull or merge that brings something into your local `develop`. Turn it on once per clone, with `git config core.hooksPath .githooks`. Git does not run it for a pull that rebases.
 
 Only the files listed in `.vscodeignore` are packaged: add there any new file the extension needs at runtime.
 
