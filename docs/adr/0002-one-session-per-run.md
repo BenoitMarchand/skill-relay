@@ -1,0 +1,33 @@
+# 0002 — Each Workflow Run has its own session, in its own terminal
+
+- Status: Accepted
+- Date: 2026-12-28
+
+## Context
+
+An Agent reads its whole conversation again at each turn. When one **Workflow Run** follows another in the same **Session**, the second one pays for everything the first one said, and long conversations also make the Agent's work worse. After two Bug fix Runs in a row, a conversation held about 311,000 tokens, while `ask-matt` puts the limit for sharp reasoning at about 150,000.
+
+Within a Run it is the other way around: the review, the pull request and the retrospective need to know why things were done.
+
+Until now, Skill Relay followed one Run at a time: a Skill started in any Session moved the active Run.
+
+## Decision
+
+Starting a Run's first **Step** opens a new terminal with a new Session, and the Run's later Steps go to that Session. A Session moves only its own Run.
+
+A Run ends where the conversation is no longer needed. That is why New feature and Refactor end once the tickets are written, and each **Ticket** is built in a Run of its own.
+
+A Session that the user opened themselves joins the active Run when they start a Skill in it, if that Run has none yet.
+
+## Considered options
+
+- **Send `/clear` between Steps, or make it a Step.** It exists only in Claude Code, it isn't a Skill, and it takes away a conversation that the user may still want. It also leaves several Runs in one Session.
+- **Send `/compact` between Steps.** A summary can lose decisions, and the right moment is hard to tell. It may still come for long Runs.
+- **A Git worktree for each Run.** This also keeps the files of parallel Runs apart, but each worktree has to be set up and cleaned up. Left for later: until then, Runs share the folder, and the user is warned when another Run's Session is open.
+
+## Consequences
+
+- Several Runs can be under way at once, each with its own progress and **Question Cards**.
+- Skill Relay has to remember which Session belongs to which Run, also after VS Code was reloaded, the conversation was cleared or it was resumed in another terminal. This is kept on the user's computer, not in the Run's file, which is shared with the repo. Whether it can be done reliably is still to be tried out. If not, this decision has to be looked at again.
+- A **Workflow Recommendation** and the **Project Setup** belong to no Run, so they use a Session that belongs to none either.
+- Terminals add up. When a Run ends or is deleted, Skill Relay asks whether to close the one it opened for it.

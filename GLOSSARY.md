@@ -6,7 +6,7 @@ A packaged set of instructions an **Agent** follows for one kind of task (e.g. g
 
 ## Workflow
 
-An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → to-spec → to-tickets → implement → pr → retro). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it, in the graph or by starting a path's Skill themselves. Steps may lead back to earlier ones only when the user allows loops; starting an earlier Step's Skill again takes a **Workflow Run** back to it in any case.
+An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *Build a ticket*: implement → pr → retro). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it, in the graph or by starting a path's Skill themselves. Steps may lead back to earlier ones only when the user allows loops; starting an earlier Step's Skill again takes a **Workflow Run** back to it in any case.
 
 ## Step
 
@@ -28,6 +28,10 @@ The Workflows provided by the **Default Skill Pack**.
 
 The AI coding assistant that actually runs Skills (Claude Code first; others later). It may be billed per token or by a fixed monthly subscription — the product must work with either.
 
+## Session
+
+One conversation with the **Agent**, normally in one terminal. It belongs to at most one **Workflow Run**, and moves only that one. A Session that belongs to none can be one the user opened themselves, or one for a **Workflow Recommendation** or the **Project Setup**.
+
 ## Agent Adapter
 
 The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, start a Skill when the user asks for it, launching the Agent if need be, and install the product's own instructions: for the Workflow Recommendation, and for showing the unfinished **Workflow Runs** and their progress. One Adapter per supported Agent.
@@ -42,7 +46,7 @@ The product starts and runs the **Agent** itself, and the whole conversation hap
 
 ## Workflow Run
 
-One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: it moves along as the Agent starts Skills.
+One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, it takes the one in which the user starts a Skill.
 
 ## Issue Tracker
 
