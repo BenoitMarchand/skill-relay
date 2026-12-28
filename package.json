@@ -2,7 +2,7 @@
   "name": "skill-relay",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "orlikalabs",
   "author": {
     "name": "Orlika Labs"
@@ -12,6 +12,9 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/BenoitMarchand/skill-relay.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BenoitMarchand/skill-relay/issues"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -95,6 +98,11 @@
       {
         "command": "skillRelay.runSetup",
         "title": "%command.runSetup%",
+        "category": "Skill Relay"
+      },
+      {
+        "command": "skillRelay.reportIssue",
+        "title": "%command.reportIssue%",
         "category": "Skill Relay"
       }
     ],

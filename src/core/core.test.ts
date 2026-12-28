@@ -6,6 +6,7 @@ import { createCore, type AgentAdapter, type CoreDeps, type ToView } from "./ind
 /** Installed Skills are given as `name` or `namespace:name`. */
 const fakeAdapter = (installed: string[] = []): AgentAdapter => ({
   name: "Fake Agent",
+  findVersion: async () => undefined,
   followSession: () => () => {},
   sendAnswers: async () => "session",
   startSkill: async () => "session",

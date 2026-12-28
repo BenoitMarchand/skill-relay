@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { AgentAdapter, AgentInstructions, InstalledSkill } from "../core";
-import { followRunning } from "./claudeCodeRunning";
+import { followRunning, notedSessions } from "./claudeCodeRunning";
 import { followSessions } from "./claudeCodeSession";
 import { createTerminalSender, type Clipboard, type Terminal } from "./claudeCodeTerminal";
 import { ifExists, readJson } from "./files";
@@ -96,6 +96,10 @@ export function createClaudeCodeAdapter({
     startSkill: (skill, session) => sender.sendCommand(commandOf(skill), session),
     launch: (skill) => sender.launch(commandOf(skill)),
     commandOf,
+    async findVersion() {
+      const sessions = (await notedSessions(configDir)) ?? [];
+      return sessions.filter(({ version }) => version).sort((a, b) => b.startedAt - a.startedAt)[0]?.version;
+    },
     async install(instructions) {
       await installSkill(configDir, instructions);
     },

@@ -39,6 +39,7 @@ async function openRun({ sentTo = "session" as "session" | "clipboard", steps = 
   const core = createCore({
     adapter: {
       name: "Fake Agent",
+      findVersion: async () => undefined,
       listSkills: async () => [],
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: (text, session) => agent.sendAnswers(text, session),
