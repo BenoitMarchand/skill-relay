@@ -11,6 +11,8 @@ export interface WorkflowRun {
   workflow: string;
   /** A number such as `#4`, or a web address. */
   ticket?: string;
+  /** What the work is about, in the user's words. */
+  description?: string;
   startedAt: string;
   /** By Step id. A Step that isn't listed has not been reached. */
   steps: Record<string, StepState>;
@@ -38,13 +40,23 @@ export type LoadedRun = { ok: true; run: WorkflowRun } | { ok: false; errors: st
 /** A Run together with the Workflow it follows. */
 export type MatchedRun = { ok: true; run: WorkflowRun; workflow: Workflow } | { ok: false; errors: string[] };
 
-export function startRun(workflow: Workflow, ticket: string | undefined, now: Date): WorkflowRun {
+export function startRun(workflow: Workflow, ticket: string | undefined, description: string, now: Date): WorkflowRun {
   return {
     workflow: workflow.id,
     ...(ticket && { ticket }),
+    ...(description && { description }),
     startedAt: now.toISOString(),
     steps: { [workflow.steps[0].id]: "in progress" },
   };
+}
+
+/**
+ * What to tell the Agent about the work when it starts this Step's Skill, if anything. Only the first one needs it: the others
+ * go on from there, and may take it for something else, such as what to compare with in a review.
+ */
+export function aboutWork({ ticket, description }: WorkflowRun, { steps }: Workflow, step: Step): string | undefined {
+  if (step.id !== steps[0].id) return undefined;
+  return [ticket, description].filter(Boolean).join("\n\n") || undefined;
 }
 
 export function positionOf(run: WorkflowRun, { steps }: Workflow): RunPosition {
@@ -108,11 +120,12 @@ export function readRun(text: string, translate: Translate): LoadedRun {
   if (!isMapping(root)) return { ok: false, errors: [translate("The Run file must be a mapping")] };
 
   const errors: string[] = [];
-  const { workflow, ticket, startedAt, steps, paths = {}, answers = [] } = root;
+  const { workflow, ticket, description, startedAt, steps, paths = {}, answers = [] } = root;
   const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
 
   if (!isText(workflow)) errors.push(translate('"{0}" must be non-empty text', "workflow"));
   if (ticket !== undefined && !isText(ticket)) errors.push(translate('"{0}" must be non-empty text', "ticket"));
+  if (description !== undefined && !isText(description)) errors.push(translate('"{0}" must be non-empty text', "description"));
   if (typeof startedAt !== "string" || Number.isNaN(Date.parse(startedAt))) {
     errors.push(translate('"{0}" must be a date', "startedAt"));
   }

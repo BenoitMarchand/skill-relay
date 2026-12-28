@@ -150,6 +150,44 @@ describe("Starting a Skill in Claude Code", () => {
   });
 });
 
+describe("Starting a Skill with what the work is about", () => {
+  const tdd = { name: "tdd", namespace: "team" };
+  const ABOUT = '#52\n\nSay "hi" & $(run) this';
+  const typed = ["/team:tdd", `\x1b[200~ ${ABOUT}\x1b[201~`, "\r"];
+
+  test("it is pasted after the command into the running session", async () => {
+    running("mine");
+    const terminal = fakeTerminal(process.ppid);
+    const { adapter, copied } = adapterFor([terminal]);
+    expect(await adapter.startSkill(tdd, "mine", ABOUT)).toBe("session");
+    expect([terminal.typed, copied]).toEqual([typed, []]);
+  });
+
+  test("it goes to the clipboard along with the command", async () => {
+    running("one");
+    running("two", process.ppid);
+    const { adapter, copied } = adapterFor([process.pid, process.ppid].map(fakeTerminal));
+    expect(await adapter.startSkill(tdd, undefined, ABOUT)).toBe("clipboard");
+    expect(copied).toEqual([`/team:tdd ${ABOUT}`]);
+  });
+
+  test("it never reaches the shell that launches Claude Code, but waits for the session", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(undefined);
+    const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
+    expect(await adapter.launch(tdd, ABOUT)).toBe("session");
+    expect([opened.typed, copied]).toEqual([["claude\r", ...typed], []]);
+  });
+
+  test("it is on the clipboard when the launch isn't confirmed", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(undefined);
+    const { adapter, copied } = adapterFor([], () => opened);
+    expect(await adapter.launch(tdd, ABOUT)).toBe("unconfirmed");
+    expect([opened.typed, copied]).toEqual([["claude\r"], [`/team:tdd ${ABOUT}`]]);
+  });
+});
+
 describe("Launching Claude Code", () => {
   const launch = async (skill: InstalledSkill, whenTyped = () => {}, terminals: ReturnType<typeof fakeTerminal>[] = [], remoteControl = false) => {
     const opened: { cwd: string; typed: string[] }[] = [];

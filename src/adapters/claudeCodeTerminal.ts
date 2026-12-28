@@ -126,17 +126,25 @@ export function createTerminalSender({
     return { terminal, started: false };
   };
 
-  /** Starts Claude Code in a new terminal, with the command as its first prompt. */
-  const launchCommand = async (command: string): Promise<LaunchResult> => {
-    if (!SHELL_SAFE.test(command)) return send(command, undefined);
+  /**
+   * Starts Claude Code in a new terminal, with the command as its first prompt. What the work is about is typed once it runs,
+   * since a shell could run parts of it.
+   */
+  const launchCommand = async (command: string, about?: string): Promise<LaunchResult> => {
+    if (!SHELL_SAFE.test(command)) return send(withAbout(command, about), undefined);
     // Git Bash would take a first `/` for a path and change it.
-    const { started } = await launchWith(` ${command}`);
+    const { terminal, started } = await launchWith(about ? undefined : ` ${command}`);
+    if (about && started) await typeRequest(command, about, terminal);
+    else if (about) await clipboard.writeText(withAbout(command, about));
     return started ? "session" : "unconfirmed";
   };
   /** Launches Claude Code when the session to use doesn't run in VS Code's terminals: elsewhere it can't be typed into. */
-  const sendCommand = async (command: string, session: string | undefined): Promise<LaunchResult> => {
+  const sendCommand = async (command: string, session: string | undefined, about?: string): Promise<LaunchResult> => {
     const found = await findSession(session);
-    return found === "none" ? launchCommand(command) : send(command, found?.terminal);
+    if (found === "none") return launchCommand(command, about);
+    if (!found || !about) return send(withAbout(command, about), found?.terminal);
+    await typeRequest(command, about, found.terminal);
+    return "session";
   };
 
   return {
@@ -147,8 +155,8 @@ export function createTerminalSender({
     },
 
     /** Launches Claude Code with the command, unless it runs in VS Code's terminals already. */
-    async launch(command: string): Promise<LaunchResult> {
-      return (await isRunning(configDir, projectDirs)) ? sendCommand(command, undefined) : launchCommand(command);
+    async launch(command: string, about?: string): Promise<LaunchResult> {
+      return (await isRunning(configDir, projectDirs)) ? sendCommand(command, undefined, about) : launchCommand(command, about);
     },
 
     /**
@@ -176,6 +184,8 @@ export function createTerminalSender({
     },
   };
 }
+
+const withAbout = (command: string, about: string | undefined) => (about ? `${command} ${about}` : command);
 
 /** Pastes the text as one message and submits it. */
 async function paste(text: string, terminal: Terminal): Promise<void> {

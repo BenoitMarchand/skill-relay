@@ -6,8 +6,9 @@ import "./main.css";
 import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
 
 /** Answers being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
-type Drafts = Record<RoundView["id"] | typeof REQUEST, string[]>;
+type Drafts = Record<RoundView["id"] | typeof REQUEST | typeof DESCRIPTION, string[]>;
 const REQUEST = "request";
+const DESCRIPTION = "description";
 
 declare function acquireVsCodeApi(): {
   postMessage(message: FromView): void;
@@ -116,6 +117,8 @@ function WorkflowPicker({ packs, chosenId }: { packs: PackSummary[]; chosenId?: 
 
 function StartRun({ form, workflowId }: { form: StartForm; workflowId: string }) {
   const [ticket, setTicket] = useState("");
+  const [description, setDescription] = useState(() => vscode.getState()?.[DESCRIPTION]?.[0] ?? "");
+  const keepDraft = (text: string) => vscode.setState({ ...vscode.getState(), [DESCRIPTION]: [text] });
   // Every answer of the Core brings a new form, so this also tells whether one is still awaited.
   const [submitted, setSubmitted] = useState<StartForm>();
   return (
@@ -123,7 +126,9 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
       onSubmit={(event) => {
         event.preventDefault();
         setSubmitted(form);
-        vscode.postMessage({ type: "startRun", workflowId, ticket });
+        // It isn't for the next Run. If this one can't be started, the form still shows it.
+        keepDraft("");
+        vscode.postMessage({ type: "startRun", workflowId, ticket, description });
       }}
     >
       <input
@@ -132,6 +137,16 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
         placeholder={form.ticketLabel}
         aria-label={form.ticketLabel}
         aria-invalid={form.error !== undefined}
+      />
+      <textarea
+        rows={2}
+        value={description}
+        onChange={(event) => {
+          setDescription(event.target.value);
+          keepDraft(event.target.value);
+        }}
+        placeholder={form.descriptionLabel}
+        aria-label={form.descriptionLabel}
       />
       <button disabled={submitted === form}>{form.submitLabel}</button>
       {form.error && <span className="invalid" role="alert">{form.error}</span>}
