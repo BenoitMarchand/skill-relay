@@ -63,6 +63,8 @@ export interface AgentInstructions {
 /** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
   readonly name: string;
+  /** The Agent's version, as far as that can be told without starting it. */
+  findVersion(): Promise<string | undefined>;
   /** The Skills the Agent can run. The same Skill may be listed more than once. */
   listSkills(): Promise<InstalledSkill[]>;
   /** Calls back for each event of the Agent's sessions in this workspace from now on. Returns a function that stops this. */

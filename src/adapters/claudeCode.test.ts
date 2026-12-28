@@ -55,6 +55,21 @@ describe("Skill Relay's own Skills in Claude Code", () => {
   });
 });
 
+describe("The version of Claude Code", () => {
+  const note = (pid: number, content: object) => write(`config/sessions/${pid}.json`, { pid, sessionId: String(pid), ...content });
+
+  test("is that of the session started last", async () => {
+    note(1, { startedAt: 2000, version: "2.1.9" });
+    note(2, { startedAt: 1000, version: "2.0.0" });
+    note(3, { startedAt: 3000 });
+    expect(await adapterFor().findVersion()).toBe("2.1.9");
+  });
+
+  test("is unknown when Claude Code has noted down no session", async () => {
+    expect(await adapterFor().findVersion()).toBeUndefined();
+  });
+});
+
 describe("Installed Skills in Claude Code", () => {
   test("nothing is installed when Claude Code has no files", async () => {
     expect(await listSkills()).toEqual([]);
