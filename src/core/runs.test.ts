@@ -41,6 +41,7 @@ function memoryRepo(files: Record<string, string> = {}) {
         .map((path) => path.slice(folder.length + 1)),
     read: async (path) => files[path],
     write: async (path, text) => void (files[path] = text),
+    delete: async (path) => void delete files[path],
   };
   return { files, repo };
 }
@@ -303,9 +304,9 @@ paths: { grill: prototype }
     });
     const { core } = await open(repo);
     expect(core.listRuns()).toEqual([
-      { id: "b", title: "PR review", status: "Finished", startedAt: "2026-12-03T10:00:00.000Z" },
-      { id: "c", title: "New feature", status: "Path to choose", startedAt: "2026-12-02T10:00:00.000Z" },
-      { id: "a", title: "New feature", status: "prototype", ticket: "#4", startedAt: "2026-12-01T10:00:00.000Z" },
+      { id: "b", title: "PR review", status: "Finished", state: "finished", startedAt: "2026-12-03T10:00:00.000Z" },
+      { id: "c", title: "New feature", status: "Path to choose", state: "unfinished", startedAt: "2026-12-02T10:00:00.000Z" },
+      { id: "a", title: "New feature", status: "prototype", state: "unfinished", ticket: "#4", startedAt: "2026-12-01T10:00:00.000Z" },
     ]);
   });
 
@@ -386,7 +387,7 @@ paths: { grill: prototype }
   ])("a file with %s is listed, and opening it says what is wrong", async (_, text, details) => {
     const { files, repo } = memoryRepo({ [file("bad")]: text });
     const { core, send, state } = await open(repo);
-    expect(core.listRuns()).toMatchObject([{ id: "bad", status: "Can't be opened" }]);
+    expect(core.listRuns()).toMatchObject([{ id: "bad", status: "Can't be opened", state: "unreadable" }]);
 
     await send({ type: "selectRun", runId: "bad" });
     expect(state()).toEqual({
@@ -428,6 +429,115 @@ paths: { grill: prototype }
     const { repo } = memoryRepo({ [file("a")]: older });
     const { core } = await open(repo, { defaultSkillPack: "" });
     expect(core.listRuns()).toMatchObject([{ id: "a", title: "a", status: "Can't be opened" }]);
+  });
+});
+
+describe("Deleting a Workflow Run", () => {
+  const review = ".skill-relay/runs/r.yaml";
+  const reviewRun = "workflow: review\nstartedAt: 2026-12-01T10:00:00.000Z\nsteps: { review: in progress }";
+
+  test("removes its file and takes it off the list, and leaves the others", async () => {
+    const { files, repo } = memoryRepo({ [review]: reviewRun });
+    const { core, send } = await open(repo);
+    await send({ type: "startRun", workflowId: "feature", ticket: "" });
+    const [{ id }] = core.listRuns();
+
+    await core.deleteRun(id);
+
+    expect(Object.keys(savedFiles(files))).toEqual([review]);
+    expect(core.listRuns().map(({ id }) => id)).toEqual(["r"]);
+  });
+
+  test("a view that shows it goes back to its Workflow", async () => {
+    const { repo } = memoryRepo({ [review]: reviewRun });
+    const { core, send, shown } = await open(repo);
+    await send({ type: "selectRun", runId: "r" });
+    await core.deleteRun("r");
+    expect(shown().run).toBeUndefined();
+    expect(shown().start).toBeDefined();
+    expect(shown().graph.workflowId).toBe("review");
+  });
+
+  test("works for one that can't be opened", async () => {
+    const { files, repo } = memoryRepo({ [review]: "workflow: [" });
+    const { core } = await open(repo);
+    await core.deleteRun("r");
+    expect(files).not.toHaveProperty([review]);
+    expect(core.listRuns()).toEqual([]);
+  });
+
+  test("one that is already gone is no problem", async () => {
+    const { files, repo } = memoryRepo({ [review]: reviewRun });
+    repo.delete = async () => {
+      throw new Error("No such file");
+    };
+    const { core } = await open(repo);
+    delete files[review];
+    await core.deleteRun("r");
+    expect(core.listRuns()).toEqual([]);
+  });
+
+  test("the Agent going on doesn't bring it back", async () => {
+    const { files, repo } = memoryRepo();
+    const { core, send, startSkill, agentErrors } = await open(repo);
+    await send({ type: "startRun", workflowId: "feature", ticket: "" });
+    await core.deleteRun(core.listRuns()[0].id);
+    await startSkill("tdd");
+    expect(savedFiles(files)).toEqual({});
+    expect(agentErrors).toEqual([]);
+  });
+
+  test("stays listed when its file can't be deleted", async () => {
+    const { repo } = memoryRepo({ [review]: reviewRun });
+    repo.delete = async () => {
+      throw new Error("Access denied");
+    };
+    const { core } = await open(repo);
+    await expect(core.deleteRun("r")).rejects.toThrow("Access denied");
+    expect(core.listRuns()).toHaveLength(1);
+  });
+});
+
+describe("Telling that a Workflow Run is finished", () => {
+  const following = async (repo: RepoFiles) => {
+    const vscode = await open(repo);
+    const finished: string[] = [];
+    vscode.core.onRunFinished(({ title, ticket }) => finished.push(`${title} ${ticket}`));
+    return { ...vscode, finished };
+  };
+
+  test.each(["Mark Done", "Skip"])("happens once, when the user clicks %j on its last Step", async (label) => {
+    const { repo } = memoryRepo();
+    const { send, click, shown, finished } = await following(repo);
+    await send({ type: "startRun", workflowId: "feature", ticket: "4" });
+    await click("Mark Done");
+    await click("Design is clear");
+    expect(finished).toEqual([]);
+
+    const last = shown().graph.nodes.flatMap(({ actions }) => actions ?? []).find((action) => action.label === label)!;
+    await Promise.all([send(last.message), send(last.message)]);
+    expect(finished).toEqual(["New feature #4"]);
+  });
+
+  test("doesn't happen for one that was finished before, or elsewhere", async () => {
+    const path = ".skill-relay/runs/r.yaml";
+    const { files, repo } = memoryRepo({ [path]: "workflow: review\nstartedAt: 2026-12-01T10:00:00.000Z\nsteps: { review: in progress }" });
+    const { core, send, finished } = await following(repo);
+    files[path] = files[path].replace("in progress", "done");
+    await core.loadRuns();
+    await send({ type: "selectRun", runId: "r" });
+    expect(finished).toEqual([]);
+  });
+
+  test("doesn't happen when the last Step can't be saved", async () => {
+    const { repo } = memoryRepo();
+    const { send, click, finished } = await following(repo);
+    await send({ type: "startRun", workflowId: "review", ticket: "" });
+    repo.write = async () => {
+      throw new Error("Disk full");
+    };
+    await expect(click("Mark Done")).rejects.toThrow("Disk full");
+    expect(finished).toEqual([]);
   });
 });
 

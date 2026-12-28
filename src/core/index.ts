@@ -263,12 +263,26 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     });
   };
 
+  const summariseRuns = (): RunSummary[] => listRuns(store?.runs ?? new Map(), match, translate);
+  const finishListeners = new Set<(run: RunSummary) => void>();
+
   /** Changes a Run, unless it doesn't fit its Workflow. */
-  const updateRun = async (id: string, change: (run: WorkflowRun, workflow: Workflow) => WorkflowRun) =>
-    store?.update(id, (run) => {
+  const updateRun = async (
+    id: string,
+    change: (run: WorkflowRun, workflow: Workflow) => WorkflowRun,
+  ): Promise<void> => {
+    let finishes = false;
+    await store?.update(id, (run) => {
       const matched = match({ ok: true, run });
-      return matched.ok ? change(run, matched.workflow) : run;
+      if (!matched.ok) return run;
+      const { workflow } = matched;
+      const changed = change(run, workflow);
+      finishes = positionOf(run, workflow).at !== "end" && positionOf(changed, workflow).at === "end";
+      return changed;
     });
+    const finished = finishes && summariseRuns().find((run) => run.id === id);
+    if (finished) for (const listener of finishListeners) listener(finished);
+  };
 
   const isFinished = (id: string): boolean => {
     const run = store?.runs.get(id);
@@ -541,7 +555,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             if (exists) viewed = { workflowId: message.workflowId };
           }
           if (message.type === "selectRun" && store?.runs.has(message.runId)) {
-            viewed = { runId: message.runId };
+            const run = store.runs.get(message.runId);
+            // The Workflow is what remains to show once the Run is deleted.
+            viewed = { runId: message.runId, ...(run?.ok && { workflowId: run.run.workflow }) };
             // Looking back at a finished Run doesn't stop the work on another one.
             if (!isFinished(message.runId)) activate(message.runId);
           }
@@ -580,7 +596,19 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     },
 
     /** The Workflow Runs of the repo, newest first. */
-    listRuns: (): RunSummary[] => listRuns(store?.runs ?? new Map(), match, translate),
+    listRuns: summariseRuns,
+
+    /** Rejects when the Run's file can't be deleted. */
+    async deleteRun(runId: string): Promise<void> {
+      await store?.delete(runId);
+      if (activeRunId === runId) activeRunId = undefined;
+    },
+
+    /** Calls back when a Run gets past its last Step here, not in a teammate's change. Returns a function that stops this. */
+    onRunFinished(listener: (run: RunSummary) => void): () => void {
+      finishListeners.add(listener);
+      return () => void finishListeners.delete(listener);
+    },
 
     /** Calls back whenever the list of Runs may have changed. Returns a function that stops this. */
     onRunsChange(listener: () => void): () => void {

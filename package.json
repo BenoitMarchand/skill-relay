@@ -104,6 +104,12 @@
         "command": "skillRelay.reportIssue",
         "title": "%command.reportIssue%",
         "category": "Skill Relay"
+      },
+      {
+        "command": "skillRelay.deleteRun",
+        "title": "%command.deleteRun%",
+        "category": "Skill Relay",
+        "icon": "$(trash)"
       }
     ],
     "menus": {
@@ -111,6 +117,21 @@
         {
           "command": "skillRelay.runSetup",
           "when": "false"
+        },
+        {
+          "command": "skillRelay.deleteRun",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "skillRelay.deleteRun",
+          "when": "view == skillRelay.runs && viewItem == run",
+          "group": "inline"
+        },
+        {
+          "command": "skillRelay.deleteRun",
+          "when": "view == skillRelay.runs && viewItem == run"
         }
       ],
       "view/title": [
