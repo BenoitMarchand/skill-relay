@@ -4,6 +4,8 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Added
 
 - Finished Workflow Runs stand out in the sidebar with a green check, and those that can't be opened with a warning sign (#45)
