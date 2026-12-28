@@ -45,6 +45,7 @@ export function activate(context: vscode.ExtensionContext): void {
     keepRunsOutOfGit: setting("keepRunsOutOfGit"),
   });
   closeCore = () => core.close();
+  const renewing = setInterval(() => void core.renewProgress(), 60_000);
   let panel: vscode.WebviewPanel | undefined;
   let view: ReturnType<typeof core.attachView> | undefined;
 
@@ -146,6 +147,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     ...sections,
+    { dispose: () => clearInterval(renewing) },
     runsChanged,
     setupChanged,
     { dispose: core.onRunsChange(() => runsChanged.fire()) },

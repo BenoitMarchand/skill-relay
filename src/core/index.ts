@@ -235,20 +235,20 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const publishProgress = (): void => {
     const run = activeRunId === undefined ? undefined : store?.runs.get(activeRunId);
     if (activeRunId === undefined || !run) {
-      void progressFile?.replace(translate("There is no active Workflow Run. Start or open one in Skill Relay, in VS Code"));
+      progressFile?.showNoRun(translate("There is no active Workflow Run. Start or open one in Skill Relay, in VS Code"));
       return;
     }
     const matched = match(run);
     const pack = packOf(activeRunId);
     if (!matched.ok || !pack) {
-      void progressFile?.show(translate("The Workflow Run {0} can't be opened", activeRunId));
+      progressFile?.showRun(translate("The Workflow Run {0} can't be opened", activeRunId));
       return;
     }
     const commandOf = (name: string) => {
       const skill = findInstalled(name, pack, installedSkills);
       return skill && adapter.commandOf(skill);
     };
-    void progressFile?.show(listProgress(matched.run, matched.workflow, commandOf, translate));
+    progressFile?.showRun(listProgress(matched.run, matched.workflow, commandOf, translate));
   };
 
   const activate = (runId: string): void => {
@@ -562,6 +562,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       if (await packs.load()) refreshAll();
     },
 
+    /** Call every minute or so: the time in the list tells the user how fresh it is. */
+    async renewProgress(): Promise<void> {
+      await progressFile?.renew();
+    },
+
     /** Call when VS Code closes: nothing follows the Agent from then on. */
     async close(): Promise<void> {
       await progressFile?.close(translate("Skill Relay is not running in VS Code, so this may be out of date"));
@@ -625,7 +630,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       // A later refresh has seen newer files.
       if (refresh !== lastRefresh) return;
       setups = found;
-      installedSkills = await installed.catch(() => []);
+      installedSkills = await installed.catch(() => installedSkills);
       publishProgress();
       for (const listener of setupListeners) listener();
     },

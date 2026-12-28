@@ -30,7 +30,7 @@ The AI coding assistant that actually runs Skills (Claude Code first; others lat
 
 ## Agent Adapter
 
-The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, start a Skill when the user asks for it, launching the Agent if need be, and install the Workflow Recommendation instructions. One Adapter per supported Agent.
+The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, start a Skill when the user asks for it, launching the Agent if need be, and install the product's own instructions: for the Workflow Recommendation, and for listing the progress of the active **Workflow Run**. One Adapter per supported Agent.
 
 ## Observer Mode
 

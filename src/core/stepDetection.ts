@@ -1,5 +1,5 @@
 import type { Step, Workflow } from "./skillPack";
-import { enterStep, positionOf, withoutPath, type WorkflowRun } from "./workflowRun";
+import { enterStep, positionOf, stepsOnTheWay, withoutPath, type WorkflowRun } from "./workflowRun";
 
 /** The user when they asked for this very Skill, for example by typing its command. */
 export type SkillStarter = "user" | "agent";
@@ -28,15 +28,9 @@ export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string,
 }
 
 /** The Steps the Run went through, from the first one to this one. */
-function trailTo(last: Step, run: WorkflowRun, { steps }: Workflow): Step[] {
-  const trail: Step[] = [];
-  let step: Step | undefined = steps[0];
-  while (step && step !== last && !trail.includes(step)) {
-    trail.push(step);
-    const nextId: string | undefined = step.next.length === 1 ? step.next[0].step : run.paths?.[step.id];
-    step = steps.find(({ id }) => id === nextId);
-  }
-  return [...trail, last];
+function trailTo(last: Step, run: WorkflowRun, workflow: Workflow): Step[] {
+  const way = stepsOnTheWay(run, workflow);
+  return way.includes(last) ? way.slice(0, way.indexOf(last) + 1) : [...way, last];
 }
 
 /** The shortest way from a Step to one that runs the Skill, both included. */

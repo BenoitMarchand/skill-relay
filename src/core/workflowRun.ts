@@ -54,6 +54,18 @@ export function positionOf(run: WorkflowRun, { steps }: Workflow): RunPosition {
   return undecided ? { at: "branch", step: undecided } : { at: "end" };
 }
 
+/** From the first Step along the paths chosen, up to the first branch without one or back to a Step already passed. */
+export function stepsOnTheWay(run: WorkflowRun, { steps }: Workflow): Step[] {
+  const way: Step[] = [];
+  let step: Step | undefined = steps[0];
+  while (step && !way.includes(step)) {
+    way.push(step);
+    const nextId: string | undefined = step.next.length === 1 ? step.next[0].step : run.paths?.[step.id];
+    step = steps.find(({ id }) => id === nextId);
+  }
+  return way;
+}
+
 /** Ends a Step and starts the next one, unless the user has to choose it. Changes nothing if it isn't in progress. */
 export function finishStep(run: WorkflowRun, workflow: Workflow, stepId: string, state: "done" | "skipped"): WorkflowRun {
   const position = positionOf(run, workflow);

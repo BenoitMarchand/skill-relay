@@ -3,7 +3,7 @@ import { PROGRESS_FILE } from "./progressFile";
 import { stepName, type Step, type Workflow } from "./skillPack";
 import type { Translate } from "./translate";
 import { hintAt } from "./runProgress";
-import { positionOf, type WorkflowRun } from "./workflowRun";
+import { positionOf, stepsOnTheWay, type WorkflowRun } from "./workflowRun";
 
 const MARKS = { done: "✅", skipped: "⏭️", "in progress": "▶️" };
 
@@ -15,7 +15,7 @@ export const progressInstructions = (): AgentInstructions => ({
 
 Read the file \`${PROGRESS_FILE}\` at the root of the project, and reply with its content exactly as it is, and nothing else. Read it again each time: it changes.
 
-If there is no such file, reply only that there is no active Workflow Run, and that one can be started or opened in Skill Relay, in VS Code.
+If there is no such file, reply only that Skill Relay has no progress to show for this folder, and that a Workflow Run can be started or opened in Skill Relay, in VS Code.
 
 Only show. Don't look at other files, don't change any, don't start any Skill, don't go on with other work and don't advise what to do.`,
 });
@@ -59,15 +59,3 @@ export function listProgress(
 }
 
 const withCommand = (command: string | undefined) => (command ? `: \`${command}\`` : "");
-
-/** From the first Step along the paths chosen, up to the first branch without one. */
-function stepsOnTheWay(run: WorkflowRun, { steps }: Workflow): Step[] {
-  const way: Step[] = [];
-  let step: Step | undefined = steps[0];
-  while (step && !way.includes(step)) {
-    way.push(step);
-    const nextId: string | undefined = step.next.length === 1 ? step.next[0].step : run.paths?.[step.id];
-    step = steps.find(({ id }) => id === nextId);
-  }
-  return way;
-}

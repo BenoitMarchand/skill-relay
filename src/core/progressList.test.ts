@@ -42,12 +42,12 @@ async function open({
     read: async (path) => files[path],
     write: async (path, text) => void (files[path] = text),
   };
-  const agent = { installs: [] as AgentInstructions[], install: async () => {} };
+  const agent = { installs: [] as AgentInstructions[], install: async () => {}, listSkills: async () => installed };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: {
       name: "Fake Agent",
-      listSkills: async () => installed,
+      listSkills: () => agent.listSkills(),
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async () => "session",
       startSkill: async () => "session",
@@ -77,6 +77,7 @@ async function open({
     agent,
     core,
     files,
+    repo,
     view,
     state: () => state as Extract<ViewState, { kind: "workflows" }>,
     openRun: async () => (await view.receive({ type: "selectRun", runId: "run" }), settle()),
@@ -215,6 +216,52 @@ describe("When VS Code closes", () => {
     const { core, files } = await open();
     await core.close();
     expect(Object.keys(files)).toEqual([RUN]);
+  });
+});
+
+describe("While VS Code runs", () => {
+  test("the time is renewed, so that an old one tells that VS Code has stopped", async () => {
+    const { core, files, openRun } = await open();
+    await openRun();
+    const list = files[FILE];
+    vi.setSystemTime(new Date(2026, 11, 28, 14, 6));
+    await core.renewProgress();
+    expect(files[FILE]).toBe(list.replace("14:05", "14:06"));
+  });
+
+  test("renewing makes no file without an active Run", async () => {
+    const { core, files } = await open();
+    await core.renewProgress();
+    expect(Object.keys(files)).toEqual([RUN]);
+  });
+
+  test("a list that couldn't be written is there after renewing, or with its warning after closing", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const next of ["renewProgress", "close"] as const) {
+      const { core, files, repo, openRun } = await open();
+      const { write } = repo;
+      repo.write = async () => {
+        throw new Error("locked");
+      };
+      await openRun();
+      expect(files[FILE]).toBeUndefined();
+      repo.write = write;
+      await core[next]();
+      expect(files[FILE]).toContain("**New feature**");
+    }
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  test("the commands stay when the installed Skills can't be read for once", async () => {
+    const { agent, core, files, openRun } = await open();
+    await openRun();
+    agent.listSkills = async () => {
+      throw new Error("locked");
+    };
+    await core.refreshSetup();
+    await settle();
+    expect(files[FILE]).toContain("/pack:grill");
   });
 });
 
