@@ -55,6 +55,7 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
   const core = createCore({
     adapter: {
       name: "Fake Agent",
+      findVersion: async () => undefined,
       listSkills: async () => [],
       followSession: (listener) => {
         emit = listener;

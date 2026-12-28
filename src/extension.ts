@@ -1,13 +1,15 @@
-import { homedir } from "node:os";
+import { arch, homedir, release, type } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import defaultSkillPack from "../skill-packs/default.yaml";
 import { createClaudeCodeAdapter } from "./adapters/claudeCode";
-import { createCore, RUNS_FOLDER, SKILL_PACKS_FOLDER, type FromView, type RunSummary, type SetupItem, type SetupStatus } from "./core";
+import { createCore, RUNS_FOLDER, SKILL_PACKS_FOLDER, type AgentAdapter, type FromView, type RunSummary, type SetupItem, type SetupStatus } from "./core";
 import { messageOf } from "./core/yamlText";
+import { issueUrl } from "./issueReport";
 import { createRepoFiles } from "./repoFiles";
 
-const setting = (name: "allowLoops" | "keepRunsOutOfGit" | "remoteControl") =>
+const SETTINGS = ["allowLoops", "keepRunsOutOfGit", "remoteControl"] as const;
+const setting = (name: (typeof SETTINGS)[number]) =>
   vscode.workspace.getConfiguration("skillRelay").get(name, false);
 
 /** Run by clicking a Run in the list; takes its id. */
@@ -27,15 +29,16 @@ let closeCore: (() => Promise<void>) | undefined;
 export function activate(context: vscode.ExtensionContext): void {
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
   const home = vscode.Uri.file(homedir());
+  const adapter = createClaudeCodeAdapter({
+    configDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+    projectDirs: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
+    terminals: () => vscode.window.terminals,
+    openTerminal: (options) => vscode.window.createTerminal(options),
+    remoteControl: () => setting("remoteControl"),
+    clipboard: vscode.env.clipboard,
+  });
   const core = createCore({
-    adapter: createClaudeCodeAdapter({
-      configDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
-      projectDirs: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
-      terminals: () => vscode.window.terminals,
-      openTerminal: (options) => vscode.window.createTerminal(options),
-      remoteControl: () => setting("remoteControl"),
-      clipboard: vscode.env.clipboard,
-    }),
+    adapter,
     translate: (message, ...args) => vscode.l10n.t(message, ...args),
     defaultSkillPack,
     allowLoops: setting("allowLoops"),
@@ -160,6 +163,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidSaveTextDocument(({ uri }) => uri.path.includes(`/${SKILL_PACKS_FOLDER}/`) && loadSkillPacks()),
     vscode.commands.registerCommand("skillRelay.refreshSetup", loadSkillPacks),
     vscode.commands.registerCommand(RUN_SETUP, runSetup),
+    vscode.commands.registerCommand("skillRelay.reportIssue", () => reportIssue(context.extension.packageJSON, adapter)),
     { dispose: core.followAgent(showSaveError) },
     vscode.commands.registerCommand(OPEN_RUN, (runId: string) => {
       openWorkflow();
@@ -186,6 +190,21 @@ export function activate(context: vscode.ExtensionContext): void {
 
 /** VS Code waits for it, but only for a few seconds. */
 export const deactivate = (): Promise<void> | undefined => closeCore?.();
+
+/** Opens a new issue in the browser. Nothing is sent until the user submits it there. */
+async function reportIssue(manifest: { version: string; repository: { url: string } }, agent: AgentAdapter): Promise<void> {
+  const url = issueUrl(manifest.repository.url, {
+    extensionVersion: manifest.version,
+    editor: `${vscode.env.appName} ${vscode.version}`,
+    agent: { name: agent.name, version: await agent.findVersion().catch(() => undefined) },
+    system: `${type()} ${release()} (${arch()})`,
+    remote: vscode.env.remoteName,
+    language: vscode.env.language,
+    settings: Object.fromEntries(SETTINGS.map((name) => [name, setting(name)])),
+  });
+  // As text: a Uri would encode it a second time.
+  await vscode.commands.executeCommand("vscode.open", url);
+}
 
 function runItem({ id, title, status, ticket, startedAt }: RunSummary): vscode.TreeItem {
   const item = new vscode.TreeItem(title);

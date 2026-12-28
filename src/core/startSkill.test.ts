@@ -28,6 +28,7 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
   const core = createCore({
     adapter: {
       name: "Fake Agent",
+      findVersion: async () => undefined,
       listSkills: async () => installed,
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async () => "session",

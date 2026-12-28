@@ -4,6 +4,10 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- "Report an Issue" in the About view and the Command Palette: opens a new GitHub issue in your browser, with the versions, system and settings filled in. Nothing is sent until you submit it (#42)
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

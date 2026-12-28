@@ -39,6 +39,7 @@ async function open({
   const core = createCore({
     adapter: {
       name: "Fake Agent",
+      findVersion: async () => undefined,
       listSkills: () => agent.listSkills(),
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async () => "session",

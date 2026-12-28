@@ -13,6 +13,9 @@
     "type": "git",
     "url": "https://github.com/BenoitMarchand/skill-relay.git"
   },
+  "bugs": {
+    "url": "https://github.com/BenoitMarchand/skill-relay/issues"
+  },
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -95,6 +98,11 @@
       {
         "command": "skillRelay.runSetup",
         "title": "%command.runSetup%",
+        "category": "Skill Relay"
+      },
+      {
+        "command": "skillRelay.reportIssue",
+        "title": "%command.reportIssue%",
         "category": "Skill Relay"
       }
     ],

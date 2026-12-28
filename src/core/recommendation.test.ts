@@ -22,6 +22,7 @@ async function open({ folder = true, files = {} as Record<string, string> } = {}
   const core = createCore({
     adapter: {
       name: "Fake Agent",
+      findVersion: async () => undefined,
       listSkills: async () => [],
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async () => "session",

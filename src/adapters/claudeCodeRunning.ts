@@ -9,6 +9,8 @@ export interface RunningSession {
   cwd: string;
   /** In milliseconds, as for `Date`. */
   startedAt: number;
+  /** Of Claude Code. */
+  version?: string;
   /** It goes on without a terminal, even after VS Code is closed. */
   inBackground: boolean;
 }
@@ -21,7 +23,7 @@ export async function notedSessions(configDir: string): Promise<RunningSession[]
     // One that is being written can't be read. It is then as if that session wasn't running.
     files.map((name) => readJson<Partial<RunningSession> & { kind?: string }>(join(folder, name)).catch(() => undefined)),
   ));
-  return notes?.flatMap((note) => (note?.pid && note.sessionId ? [{ pid: note.pid, sessionId: note.sessionId, cwd: note.cwd ?? "", startedAt: note.startedAt ?? 0, inBackground: note.kind === "bg" }] : []));
+  return notes?.flatMap((note) => (note?.pid && note.sessionId ? [{ pid: note.pid, sessionId: note.sessionId, cwd: note.cwd ?? "", startedAt: note.startedAt ?? 0, version: note.version, inBackground: note.kind === "bg" }] : []));
 }
 
 export async function inProjects<T extends RunningSession>(sessions: T[], projectDirs: string[]): Promise<T[]> {
