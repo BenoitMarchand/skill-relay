@@ -22,7 +22,7 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
   const started: { skill: InstalledSkill; session?: string }[] = [];
   const launched: InstalledSkill[] = [];
   const agent = {
-    startSkill: async (): Promise<"session" | "clipboard"> => "session",
+    startSkill: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
     launch: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
   };
   let emit!: (event: AgentEvent) => void;
@@ -119,6 +119,18 @@ describe("Starting the current Step's Skill", () => {
     expect(shown().notice).toBeUndefined();
   });
 
+  test("a notice points to the new terminal when the Agent only ran elsewhere and doesn't get going", async () => {
+    const { click, agent, shown, emit } = await openRun();
+    emit({ type: "running", running: true });
+    agent.startSkill = async () => "unconfirmed";
+    await click(START);
+    expect(shown().notice).toBe(
+      "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
+    );
+    emit({ type: "userMessage", session: "new" });
+    expect(shown().notice).toBeUndefined();
+  });
+
   test("a Skill that isn't installed is reported, not started", async () => {
     const { click, started, shown } = await openRun({ installed: [] });
     await click(START);
@@ -140,6 +152,20 @@ describe("Starting the current Step's Skill", () => {
     const { click, started } = await openRun();
     await Promise.all([click(START), click(START)]);
     expect(started).toHaveLength(1);
+  });
+});
+
+describe("Starting Skills from two places at once", () => {
+  test.each([true, false])("the Agent isn't launched twice (running elsewhere: %s)", async (running) => {
+    const setup = "setup-matt-pocock-skills";
+    const { core, click, emit, started, launched } = await openRun({ installed: ["grill-with-docs", setup].map(fromPlugin) });
+    await core.refreshSetup();
+    emit({ type: "running", running });
+    await Promise.all([click(running ? START : LAUNCH), core.runSetup("default")]);
+    expect([...started, ...launched]).toHaveLength(1);
+    // It is only held back meanwhile.
+    await core.runSetup("default");
+    expect([...started, ...launched]).toHaveLength(2);
   });
 });
 

@@ -68,7 +68,7 @@ export function createTerminalSender({
   clipboard,
 }: TerminalSenderOptions) {
   /** Undefined when the search fails, which is no reason to keep the text from the user. */
-  const search = async (find: (located: LocatedSession[]) => TerminalSession | undefined | Promise<TerminalSession | undefined>) => {
+  const search = async <T>(find: (located: LocatedSession[]) => T | Promise<T>): Promise<T | undefined> => {
     try {
       return await find(await locateSessions(configDir, terminals()));
     } catch (error) {
@@ -86,35 +86,29 @@ export function createTerminalSender({
   };
   const inTerminal = (located: LocatedSession[]) => located.filter((session): session is TerminalSession => !!session.terminal);
 
-  /** Without the session, or once it has ended, takes the only one running in this workspace's terminals. */
-  const choose = async (located: LocatedSession[], session: string | undefined): Promise<TerminalSession | undefined> => {
-    const known = located.find(({ sessionId }) => sessionId === session);
-    const candidates = inTerminal(known ? [known] : await inProjects(located, projectDirs));
-    return candidates.length === 1 ? candidates[0] : undefined;
-  };
-  const findSession = async (session: string | undefined): Promise<TerminalSession | undefined> => {
-    const found = await search((located) => choose(located, session));
-    // The Skill's work is there to watch, and may be out of sight.
-    found?.terminal.show(true);
-    return found;
-  };
   /**
-   * This session, or else the only one in this workspace's terminals. "none" when Claude Code surely runs in none of them.
+   * The session to type into: this one, or once it has ended, the only one in this workspace's terminals. "none" when there
+   * is surely none to type into, so that Claude Code has to be launched. Undefined when that isn't clear.
+   * A known session that runs out of reach counts as none, or with `orAnyOther` as one that has ended.
    * Looks for the terminals only once, since that takes a while.
    */
-  const findAnySession = async (session: string | undefined): Promise<TerminalSession | "none" | undefined> => {
+  const findSession = async (session: string | undefined, orAnyOther = false): Promise<TerminalSession | "none" | undefined> => {
     const running = await isRunning(configDir, projectDirs);
-    if (running === false) return "none";
-    let none = false;
-    const found = await search(async (located) => {
-      none = !!running && inTerminal(await inProjects(located, projectDirs)).length === 0;
-      return none ? undefined : (await choose(located, session)) ?? (await choose(located, undefined));
+    if (running === false && session === undefined) return "none";
+    const found = await search(async (located): Promise<TerminalSession | "none" | undefined> => {
+      const known = located.filter(({ sessionId }) => sessionId === session);
+      // Wherever it has moved to: its noted folder may no longer be the project's.
+      const [reachable] = inTerminal(known);
+      if (reachable) return reachable;
+      if (known.length > 0 && !orAnyOther) return "none";
+      const candidates = inTerminal(await inProjects(located, projectDirs));
+      if (candidates.length === 0) return running ? "none" : undefined;
+      return candidates.length === 1 ? candidates[0] : undefined;
     });
-    found?.terminal.show(true);
-    return none ? "none" : found;
+    // The Skill's work is there to watch, and may be out of sight.
+    if (found && found !== "none") found.terminal.show(true);
+    return found ?? (running === false ? "none" : undefined);
   };
-  const sendCommand = async (command: string, session: string | undefined): Promise<SentTo> =>
-    send(command, (await findSession(session))?.terminal);
 
   /** Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells whether a session shows up in time. */
   const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; started: boolean }> => {
@@ -132,6 +126,19 @@ export function createTerminalSender({
     return { terminal, started: false };
   };
 
+  /** Starts Claude Code in a new terminal, with the command as its first prompt. */
+  const launchCommand = async (command: string): Promise<LaunchResult> => {
+    if (!SHELL_SAFE.test(command)) return send(command, undefined);
+    // Git Bash would take a first `/` for a path and change it.
+    const { started } = await launchWith(` ${command}`);
+    return started ? "session" : "unconfirmed";
+  };
+  /** Launches Claude Code when the session to use doesn't run in VS Code's terminals: elsewhere it can't be typed into. */
+  const sendCommand = async (command: string, session: string | undefined): Promise<LaunchResult> => {
+    const found = await findSession(session);
+    return found === "none" ? launchCommand(command) : send(command, found?.terminal);
+  };
+
   return {
     sendCommand,
 
@@ -139,14 +146,9 @@ export function createTerminalSender({
       return send(text, (await search((located) => inTerminal(located).find(({ sessionId }) => sessionId === session)))?.terminal);
     },
 
-    /** Starts Claude Code in a new terminal, with the command as its first prompt, unless it runs here already. */
+    /** Launches Claude Code with the command, unless it runs in VS Code's terminals already. */
     async launch(command: string): Promise<LaunchResult> {
-      if (await isRunning(configDir, projectDirs)) return sendCommand(command, undefined);
-      if (!SHELL_SAFE.test(command)) return send(command, undefined);
-
-      // Git Bash would take a first `/` for a path and change it.
-      const { started } = await launchWith(` ${command}`);
-      return started ? "session" : "unconfirmed";
+      return (await isRunning(configDir, projectDirs)) ? sendCommand(command, undefined) : launchCommand(command);
     },
 
     /**
@@ -157,7 +159,7 @@ export function createTerminalSender({
       // Claude Code would ask for permission to read the Skill's file.
       const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
       const toClipboard = () => clipboard.writeText(withInstructions);
-      const found = await findAnySession(session);
+      const found = await findSession(session, true);
       if (found === "none") {
         const { terminal, started } = await launchWith();
         if (started) await typeRequest(command, request, terminal);
