@@ -8,6 +8,7 @@
     "name": "Orlika Labs"
   },
   "license": "MIT",
+  "icon": "media/icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/BenoitMarchand/skill-relay.git"
@@ -124,7 +125,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "version": "node scripts/stamp-changelog.mjs && git add CHANGELOG.md"
+    "version": "node scripts/stamp-changelog.mjs && git add CHANGELOG.md",
+    "package": "vsce package --no-dependencies",
+    "vscode:prepublish": "npm run build"
   },
   "dependencies": {
     "@xyflow/react": "^13.0.3",
@@ -138,6 +141,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "typescript": "^5.9.3",

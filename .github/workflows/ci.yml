@@ -17,4 +17,5 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      # Builds the extension first.
+      - run: npm run package
