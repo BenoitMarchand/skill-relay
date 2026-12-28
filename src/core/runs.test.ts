@@ -143,6 +143,8 @@ describe("Starting a Workflow Run", () => {
     await send({ type: "startRun", workflowId: "feature", ticket: "4", description: "  Add: a field\n\n# not a comment " });
     const [saved] = Object.values(savedFiles(files));
     expect(parse(saved)).toMatchObject({ ticket: "#4", description: "Add: a field\n\n# not a comment" });
+    // Tells the view that the text it was given is in a Run now.
+    expect(shown().run?.description).toBe("Add: a field\n\n# not a comment");
   });
 
   test("a blank description is left out", async () => {

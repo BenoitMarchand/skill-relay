@@ -41,6 +41,12 @@ function App() {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
+  const described = state?.kind === "workflows" ? state.run?.description : undefined;
+  useEffect(() => {
+    // The draft is in a Run now, so it isn't for the next one.
+    if (described !== undefined && described === descriptionDraft().trim()) keepDescriptionDraft("");
+  }, [described]);
+
   if (!state) return null;
 
   if (state.kind === "error") {
@@ -115,21 +121,19 @@ function WorkflowPicker({ packs, chosenId }: { packs: PackSummary[]; chosenId?: 
   );
 }
 
+const descriptionDraft = () => vscode.getState()?.[DESCRIPTION]?.[0] ?? "";
+const keepDescriptionDraft = (text: string) => vscode.setState({ ...vscode.getState(), [DESCRIPTION]: [text] });
+
 function StartRun({ form, workflowId }: { form: StartForm; workflowId: string }) {
   const [ticket, setTicket] = useState("");
-  const [description, setDescription] = useState(() => vscode.getState()?.[DESCRIPTION]?.[0] ?? "");
-  const keepDraft = (text: string) => vscode.setState({ ...vscode.getState(), [DESCRIPTION]: [text] });
+  const [description, setDescription] = useState(descriptionDraft);
   // Every answer of the Core brings a new form, so this also tells whether one is still awaited.
   const [submitted, setSubmitted] = useState<StartForm>();
-  // If the form is still there after an answer, the Run wasn't started, and the text is still needed.
-  useEffect(() => keepDraft(description), [form]);
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
         setSubmitted(form);
-        // It isn't for the next Run.
-        keepDraft("");
         vscode.postMessage({ type: "startRun", workflowId, ticket, description });
       }}
     >
@@ -145,7 +149,7 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
         value={description}
         onChange={(event) => {
           setDescription(event.target.value);
-          keepDraft(event.target.value);
+          keepDescriptionDraft(event.target.value);
         }}
         placeholder={form.descriptionLabel}
         aria-label={form.descriptionLabel}
