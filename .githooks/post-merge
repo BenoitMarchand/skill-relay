@@ -1,0 +1,21 @@
+#!/bin/sh
+# After a pull or merge that brings something into develop, installs that build of the extension in VS Code.
+# Turn it on once per clone: git config core.hooksPath .githooks
+
+[ "$(git symbolic-ref --quiet --short HEAD)" = develop ] || exit 0
+
+if ! command -v code >/dev/null 2>&1; then
+  echo "Skill Relay was not installed: there is no \`code\` command here."
+  exit 0
+fi
+
+if ! git diff --quiet ORIG_HEAD HEAD -- package-lock.json; then
+  npm ci || { echo "Skill Relay was not installed: npm ci failed."; exit 1; }
+fi
+
+if npm run install-local; then
+  echo "Skill Relay is installed from develop. Reload the VS Code window to use it."
+else
+  echo "Skill Relay was not installed. To try again: npm run install-local"
+  exit 1
+fi

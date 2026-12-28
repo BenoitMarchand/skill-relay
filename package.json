@@ -156,6 +156,7 @@
     "test": "vitest run",
     "version": "node scripts/stamp-changelog.mjs && git add CHANGELOG.md",
     "package": "vsce package --no-dependencies",
+    "install-local": "vsce package --no-dependencies --out skill-relay-local.vsix && code --install-extension skill-relay-local.vsix --force",
     "vscode:prepublish": "npm run build"
   },
   "dependencies": {
