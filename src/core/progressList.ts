@@ -1,5 +1,6 @@
 import type { AgentInstructions } from "./index";
-import { PROGRESS_FILE } from "./progressFile";
+import { numberedFile, PROGRESS_FILE, RUNS_FILE } from "./progressFiles";
+import type { RunSummary } from "./runList";
 import { stepName, type Step, type Workflow } from "./skillPack";
 import type { Translate } from "./translate";
 import { hintAt } from "./runProgress";
@@ -7,18 +8,51 @@ import { positionOf, stepsOnTheWay, type WorkflowRun } from "./workflowRun";
 
 const MARKS = { done: "✅", skipped: "⏭️", "in progress": "▶️" };
 
-/** Tells any Agent how to show the list when the user asks for it. */
-export const progressInstructions = (): AgentInstructions => ({
-  name: "skill-relay",
-  description: "Shows where the user is in their Workflow. Used with the Skill Relay extension.",
-  text: `# Show where the user is in the Workflow
+export const PROGRESS_SKILL = "skill-relay";
 
-Read the file \`${PROGRESS_FILE}\` at the root of the project, and reply with its content exactly as it is, and nothing else. Read it again each time: it changes.
+/** Tells any Agent how to show the user's Workflow Runs when asked to. `command` is what the user types for that. */
+export const progressInstructions = (command: string): AgentInstructions => ({
+  name: PROGRESS_SKILL,
+  description: "Shows where the user is in their Workflow, and switches between Workflow Runs. Used with the Skill Relay extension.",
+  text: `# Show the user's Workflow Runs
 
-If there is no such file, reply only that Skill Relay has no progress to show for this folder, and that a Workflow Run can be started or opened in Skill Relay, in VS Code.
+What to show depends on what the user typed after the command:
 
-Only show. Don't look at other files, don't change any, don't start any Skill, don't go on with other work and don't advise what to do.`,
+- Nothing: the file \`${PROGRESS_FILE}\`
+- \`list\`: the file \`${RUNS_FILE}\`
+- A number: the file \`${numberedFile("<number>")}\`, such as \`${numberedFile(2)}\` for \`2\`. The extension sees the number too and does the switching itself
+- \`help\` or anything else: the help below
+
+The files are at the root of the project. Read the file again each time, since it changes. Reply with its content, or with the help, exactly as it is and nothing else.
+
+If there is no such file, reply only that Skill Relay has nothing to show for this folder, and that a Workflow Run can be started or opened in Skill Relay, in VS Code. For a number, reply only that no unfinished Workflow Run has it, and that \`${command} list\` shows them.
+
+Only show. Don't look at other files, don't change any, don't start any Skill, don't go on with other work and don't advise what to do.
+
+## Help
+
+**Skill Relay**
+
+- \`${command}\`: where you are in the active Workflow Run
+- \`${command} list\`: your unfinished Workflow Runs, with their numbers
+- \`${command} 2\`: switch to Workflow Run number 2
+- \`${command} help\`: this help
+
+Switching works while Skill Relay runs in VS Code.`,
 });
+
+/** The unfinished Runs with their numbers, as short Markdown for the Agent's session. */
+export function listUnfinished(runs: RunSummary[], activeRunId: string | undefined, command: string, translate: Translate): string {
+  const lines = runs.map(({ id, title, ticket, status }, i) => {
+    const text = [title, ticket, status].filter(Boolean).join(" · ");
+    return `${i + 1}. ${id === activeRunId ? `${MARKS["in progress"]} **${text}**` : text}`;
+  });
+  return [
+    `**${translate("Unfinished Workflow Runs")}**`,
+    lines.join("\n"),
+    translate("To switch to one, type its number after the command, such as {0}", `\`${command} 1\``),
+  ].join("\n\n");
+}
 
 /** Where a Workflow Run stands, as a short Markdown list for the Agent's session. */
 export function listProgress(

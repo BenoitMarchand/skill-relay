@@ -9,7 +9,7 @@ import { createClaudeCodeAdapter } from "./claudeCode";
 const recorded = readFileSync(join(__dirname, "fixtures", "session.jsonl"), "utf8");
 /** What the recorded session amounts to. */
 const recordedEvents: AgentEvent[] = [
-  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "implement" }, startedBy: "user", session: "session" },
+  { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "implement" }, startedBy: "user", session: "session", args: "#4" },
   { type: "agentMessage", text: "The `--comments` view left out the ticket body, so I'll fetch it as JSON.", endsTurn: false, session: "session" },
   { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "tdd" }, startedBy: "agent", session: "session" },
   { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "code-review" }, startedBy: "agent", session: "session" },

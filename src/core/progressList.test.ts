@@ -162,13 +162,16 @@ Last updated: 2026-12-28 14:05
 });
 
 describe("Without an active Workflow Run", () => {
-  test("no file is made", async () => {
-    const { files } = await open();
+  const finished = { steps: { grill: "done", build: "done", review: "done" }, paths: { grill: "build" } };
+
+  test("no file is made when no Run is left to finish", async () => {
+    const { files, agent } = await open({ run: finished });
     expect(Object.keys(files)).toEqual([RUN]);
+    expect(agent.installs).toEqual([]);
   });
 
   test("the list of an earlier time is replaced", async () => {
-    const { files } = await open({ files: { [FILE]: "old" } });
+    const { files } = await open({ run: finished, files: { [FILE]: "old" } });
     expect(files[FILE]).toBe(`There is no active Workflow Run. Start or open one in Skill Relay, in VS Code
 
 Last updated: 2026-12-28 14:05
@@ -201,6 +204,108 @@ test("git ignores the folder of the list, whose own .gitignore says so", async (
   expect(files[".gitignore"]).toBeUndefined();
 });
 
+describe("Several unfinished Workflow Runs", () => {
+  const LIST = ".skill-relay/local/runs.md";
+  const numbered = (n: number) => `.skill-relay/local/run-${n}.md`;
+  const skill: InstalledSkill = { name: "skill-relay" };
+  const day = (n: number, steps: object, more: object = {}) =>
+    JSON.stringify({ workflow: "feature", startedAt: `2026-12-0${n}T10:00:00Z`, steps, ...more });
+  const several = () => ({
+    [RUN]: day(3, { grill: "in progress" }),
+    ".skill-relay/runs/old.yaml": day(1, { grill: "in progress" }, { ticket: "#15" }),
+    ".skill-relay/runs/over.yaml": day(2, { grill: "done", build: "done", review: "done" }, { paths: { grill: "build" } }),
+    ".skill-relay/runs/broken.yaml": "workflow: [",
+  });
+  const typed = (args?: string): AgentEvent => ({ type: "skillStarted", skill, startedBy: "user", session: "s1", ...(args && { args }) });
+
+  test("are numbered from the oldest, so that a new one doesn't shift the others, with the active one marked", async () => {
+    const { files, openRun } = await open({ files: several() });
+    await openRun();
+    expect(files[LIST]).toBe(`**Unfinished Workflow Runs**
+
+1. New feature · #15 · Clarify the idea
+2. ▶️ **New feature · Clarify the idea**
+
+To switch to one, type its number after the command, such as \`/skill-relay 1\`
+
+Last updated: 2026-12-28 14:05
+`);
+    expect(files[FILE]).toContain("More unfinished Workflow Runs: `/skill-relay list`");
+  });
+
+  test("each have their progress ready under their number", async () => {
+    const { files } = await open({ files: several() });
+    expect(files[numbered(1)]).toMatch(/^\*\*New feature\*\* · #15\n\n- ▶️ \*\*Clarify the idea\*\*: `\/pack:grill`/);
+    expect(files[numbered(2)]).toMatch(/^\*\*New feature\*\*\n/);
+    expect(files).not.toHaveProperty([numbered(3)]);
+  });
+
+  test("are what the user sees when none is active, and the Skill is there to switch to one", async () => {
+    const { files, agent } = await open({ files: several() });
+    expect(files[FILE]).toMatch(/^There is no active Workflow Run\n\n\*\*Unfinished Workflow Runs\*\*\n\n1\. New/);
+    expect(agent.installs.map(({ name }) => name)).toEqual(["skill-relay"]);
+  });
+
+  test("the only one isn't told to have others", async () => {
+    const { files, openRun } = await open();
+    await openRun();
+    expect(files[FILE]).not.toContain("/skill-relay list");
+  });
+
+  test("typing the number of one makes it the active one, and the open view follows", async () => {
+    const { files, openRun, emit, state } = await open({ files: several() });
+    await openRun();
+    await emit(typed(" 1 "));
+    expect(files[FILE]).toMatch(/^\*\*New feature\*\* · #15\n/);
+    expect(files[LIST]).toContain("1. ▶️ **New feature · #15 · Clarify the idea**\n2. New feature");
+    expect(state().run?.id).toBe("old");
+
+    // From now on the Agent works on that one.
+    await emit({ type: "agentMessage", text: "the list", endsTurn: true, session: "s1" });
+    await emit({ type: "skillStarted", skill: { name: "tdd", namespace: "pack" }, startedBy: "user", session: "s1" });
+    expect(files[".skill-relay/runs/old.yaml"]).toContain("build: in progress");
+    expect(files[RUN]).toBe(several()[RUN]);
+  });
+
+  test.each([undefined, "list", "help", "0", "3", "1.5", "-1", "1 2", "constructor"])("typing %j switches to none", async (args) => {
+    const { files, openRun, emit, state } = await open({ files: several() });
+    await openRun();
+    const before = files[FILE];
+    await emit(typed(args));
+    expect(files[FILE]).toBe(before);
+    expect(state().run?.id).toBe("run");
+  });
+
+  test("a number that no longer has a Run says so", async () => {
+    const { core, files } = await open({ files: { ...several(), [numbered(7)]: "of an earlier time" } });
+    expect(files[numbered(7)]).toMatch(/^There is no unfinished Workflow Run with this number\. See `\/skill-relay list`/);
+    await core.deleteRun("old");
+    await settle();
+    expect(files[numbered(1)]).toMatch(/^\*\*New feature\*\*\n/);
+    expect(files[numbered(2)]).toMatch(/^There is no unfinished Workflow Run with this number/);
+  });
+
+  test("the list says when there are none left", async () => {
+    const { core, files } = await open();
+    await core.deleteRun("run");
+    await settle();
+    expect(files[LIST]).toMatch(/^There is no unfinished Workflow Run\n/);
+  });
+
+  test("they all say when VS Code no longer runs", async () => {
+    const { core, files } = await open({ files: several() });
+    await core.close();
+    for (const file of [FILE, LIST, numbered(1), numbered(2)]) expect(files[file]).toMatch(/^⚠️ Skill Relay is not running/);
+  });
+
+  test("the Skill explains each command", async () => {
+    const { agent } = await open();
+    const { text } = agent.installs[0];
+    for (const command of ["/skill-relay", "/skill-relay list", "/skill-relay 2", "/skill-relay help"]) expect(text).toContain(`\`${command}\``);
+    for (const file of [FILE, LIST, numbered(2)]) expect(text).toContain(file);
+  });
+});
+
 describe("When VS Code closes", () => {
   test("the list says that it may be out of date from then on", async () => {
     const { core, files, openRun } = await open();
@@ -214,8 +319,8 @@ describe("When VS Code closes", () => {
     expect(files[FILE]).toMatch(/^⚠️/);
   });
 
-  test("no file is made without an active Run", async () => {
-    const { core, files } = await open();
+  test("no file is made without an unfinished Run", async () => {
+    const { core, files } = await open({ run: { steps: { grill: "done", build: "done", review: "done" }, paths: { grill: "build" } } });
     await core.close();
     expect(Object.keys(files)).toEqual([RUN]);
   });
@@ -231,8 +336,8 @@ describe("While VS Code runs", () => {
     expect(files[FILE]).toBe(list.replace("14:05", "14:06"));
   });
 
-  test("renewing makes no file without an active Run", async () => {
-    const { core, files } = await open();
+  test("renewing makes no file without an unfinished Run", async () => {
+    const { core, files } = await open({ run: { steps: { grill: "done", build: "done", review: "done" }, paths: { grill: "build" } } });
     await core.renewProgress();
     expect(Object.keys(files)).toEqual([RUN]);
   });
@@ -241,12 +346,13 @@ describe("While VS Code runs", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     for (const next of ["renewProgress", "close"] as const) {
       const { core, files, repo, openRun } = await open();
+      const before = files[FILE];
       const { write } = repo;
       repo.write = async () => {
         throw new Error("locked");
       };
       await openRun();
-      expect(files[FILE]).toBeUndefined();
+      expect(files[FILE]).toBe(before);
       repo.write = write;
       await core[next]();
       expect(files[FILE]).toContain("**New feature**");
@@ -270,16 +376,15 @@ describe("While VS Code runs", () => {
 describe("The Skill that shows the list", () => {
   const skill: InstalledSkill = { name: "skill-relay" };
 
-  test("is installed once a Run is started or opened, not before", async () => {
-    const { agent, openRun } = await open();
-    expect(agent.installs).toEqual([]);
-    await openRun();
+  test("is installed once there is a Run to finish", async () => {
+    const { agent } = await open();
     expect(agent.installs.map(({ name }) => name)).toEqual(["skill-relay"]);
     expect(agent.installs[0].text).toContain(FILE);
   });
 
   test("the user is told when it can't be installed, and the Run goes on", async () => {
     const { agent, openRun, state } = await open();
+    await openRun();
     agent.install = async () => {
       throw new Error("disk full");
     };
