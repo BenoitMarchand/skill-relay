@@ -1,15 +1,60 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import * as vscode from "vscode";
-import { createCore, type AgentAdapter, type FromView } from "./core";
+import defaultSkillPack from "../skill-packs/default.yaml";
+import { createClaudeCodeAdapter } from "./adapters/claudeCode";
+import { createCore, RUNS_FOLDER, SKILL_PACKS_FOLDER, type FromView, type RunSummary, type SetupItem, type SetupStatus } from "./core";
+import { messageOf } from "./core/yamlText";
+import { createRepoFiles } from "./repoFiles";
 
-// Placeholder until the Claude Code Adapter exists (#5).
-const adapter: AgentAdapter = { name: "Claude Code" };
+const setting = (name: "allowLoops" | "keepRunsOutOfGit" | "remoteControl") =>
+  vscode.workspace.getConfiguration("skillRelay").get(name, false);
+
+/** Run by clicking a Run in the list; takes its id. */
+const OPEN_RUN = "skillRelay.openRun";
+
+/** Run by clicking the button of a Skill Pack; takes its id. */
+const RUN_SETUP = "skillRelay.runSetup";
+
+type SetupNode = { pack: SetupStatus } | { packId: string; item: SetupItem } | { packId: string; button: string };
 
 /** Empty tree: the view shows its welcome content instead. */
 const emptyTree: vscode.TreeDataProvider<never> = { getTreeItem: (e) => e, getChildren: () => [] };
 
+/** Set while the extension is active. */
+let closeCore: (() => Promise<void>) | undefined;
+
 export function activate(context: vscode.ExtensionContext): void {
-  const core = createCore({ adapter, translate: (message) => vscode.l10n.t(message) });
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+  const home = vscode.Uri.file(homedir());
+  const core = createCore({
+    adapter: createClaudeCodeAdapter({
+      configDir: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+      projectDirs: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
+      terminals: () => vscode.window.terminals,
+      openTerminal: (options) => vscode.window.createTerminal(options),
+      remoteControl: () => setting("remoteControl"),
+      clipboard: vscode.env.clipboard,
+    }),
+    translate: (message, ...args) => vscode.l10n.t(message, ...args),
+    defaultSkillPack,
+    allowLoops: setting("allowLoops"),
+    repo: folder && createRepoFiles(folder),
+    // Its Skill Packs are the repo's when it is the folder that is open.
+    home: folder?.toString() === home.toString() ? undefined : createRepoFiles(home),
+    keepRunsOutOfGit: setting("keepRunsOutOfGit"),
+  });
+  closeCore = () => core.close();
+  const renewing = setInterval(() => void core.renewProgress(), 60_000);
   let panel: vscode.WebviewPanel | undefined;
+  let view: ReturnType<typeof core.attachView> | undefined;
+
+  const send = (message: FromView) => {
+    view?.receive(message).catch(showSaveError);
+  };
+  const loadRuns = () => {
+    core.loadRuns().catch((error) => showError(vscode.l10n.t("The Workflow Runs could not be read: {0}", messageOf(error))));
+  };
 
   const openWorkflow = () => {
     if (panel) {
@@ -26,15 +71,48 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     );
     panel.webview.html = renderHtml(panel.webview, context.extensionUri);
-    const view = core.attachView({ post: (message) => void panel?.webview.postMessage(message) });
-    panel.webview.onDidReceiveMessage((message: FromView) => view.receive(message));
-    panel.onDidDispose(() => (panel = undefined));
+    view = core.attachView({ post: (message) => void panel?.webview.postMessage(message) });
+    panel.webview.onDidReceiveMessage(send);
+    panel.onDidDispose(() => {
+      view?.detach();
+      view = undefined;
+      panel = undefined;
+    });
   };
 
   // VS Code has no "container opened" event, so watch every section: any of them may be collapsed.
-  const sections = ["skillRelay.runs", "skillRelay.about"].map((id) =>
-    vscode.window.createTreeView(id, { treeDataProvider: emptyTree }),
-  );
+  const runsChanged = new vscode.EventEmitter<void>();
+  const runsTree: vscode.TreeDataProvider<RunSummary> = {
+    onDidChangeTreeData: runsChanged.event,
+    getChildren: (parent) => (parent ? [] : core.listRuns()),
+    getTreeItem: runItem,
+  };
+  const setupChanged = new vscode.EventEmitter<void>();
+  const setupTree: vscode.TreeDataProvider<SetupNode> = {
+    onDidChangeTreeData: setupChanged.event,
+    getChildren: (parent) => {
+      if (parent) return "pack" in parent ? setupNodes(parent.pack) : [];
+      const packs = core.setupStatus();
+      return packs.length === 1 ? setupNodes(packs[0]) : packs.map((pack) => ({ pack }));
+    },
+    getTreeItem: (node) => {
+      if ("pack" in node) return setupPack(node.pack);
+      return "item" in node ? setupItem(node.packId, node.item) : setupButton(node.packId, node.button);
+    },
+  };
+  const refreshSetup = () => {
+    core.refreshSetup().catch((error) => console.error("Skill Relay could not check the setup:", error));
+  };
+  const runSetup = async (packId: string) => {
+    const problem = await core.runSetup(packId);
+    if (problem) void vscode.window.showWarningMessage(problem);
+  };
+  const setupSection = vscode.window.createTreeView("skillRelay.setup", { treeDataProvider: setupTree });
+  const sections = [
+    vscode.window.createTreeView("skillRelay.runs", { treeDataProvider: runsTree }),
+    setupSection,
+    vscode.window.createTreeView("skillRelay.about", { treeDataProvider: emptyTree }),
+  ];
   let sidebarOpen = false;
   const onSidebarChange = () => {
     const wasOpen = sidebarOpen;
@@ -45,13 +123,144 @@ export function activate(context: vscode.ExtensionContext): void {
   // The first click activates the extension with the sidebar already showing, so no change event follows.
   onSidebarChange();
 
+  /** The Setup Checks change with the Skill Packs, and so do the files to watch. */
+  let setupWatcher: vscode.Disposable | undefined;
+  let watchedFiles = "";
+  const followPacks = () => {
+    refreshSetup();
+    const files = [...new Set(core.setupFiles().flatMap(withParents))];
+    if (!folder || files.join() === watchedFiles) return;
+    watchedFiles = files.join();
+    setupWatcher?.dispose();
+    setupWatcher = files.length > 0 ? watch(folder, files, refreshSetup) : undefined;
+  };
+  const loadSkillPacks = () => core.loadSkillPacks().then(followPacks);
+
+  if (folder) {
+    // Teammates and Agents may change the Runs too, for example through a git pull.
+    // Deleting a folder is reported for that folder only, so the folders are watched as well.
+    context.subscriptions.push(
+      watch(folder, [...withParents(RUNS_FOLDER), `${RUNS_FOLDER}/*`], loadRuns),
+      watch(folder, [...withParents(SKILL_PACKS_FOLDER), `${SKILL_PACKS_FOLDER}/*`], loadSkillPacks),
+    );
+  }
+
   context.subscriptions.push(
     ...sections,
+    { dispose: () => clearInterval(renewing) },
+    runsChanged,
+    setupChanged,
+    { dispose: core.onRunsChange(() => runsChanged.fire()) },
+    { dispose: core.onSetupChange(() => setupChanged.fire()) },
+    { dispose: () => setupWatcher?.dispose() },
+    // Skills are installed outside the repo, where nothing is watched, and so are the user's own Skill Packs.
+    setupSection.onDidChangeVisibility(({ visible }) => visible && loadSkillPacks()),
+    vscode.window.onDidChangeWindowState(({ focused }) => focused && (sidebarOpen || panel) && loadSkillPacks()),
+    // Editing one of them in this window doesn't bring the focus back.
+    vscode.workspace.onDidSaveTextDocument(({ uri }) => uri.path.includes(`/${SKILL_PACKS_FOLDER}/`) && loadSkillPacks()),
+    vscode.commands.registerCommand("skillRelay.refreshSetup", loadSkillPacks),
+    vscode.commands.registerCommand(RUN_SETUP, runSetup),
+    { dispose: core.followAgent(showSaveError) },
+    vscode.commands.registerCommand(OPEN_RUN, (runId: string) => {
+      openWorkflow();
+      send({ type: "selectRun", runId });
+    }),
     vscode.commands.registerCommand("skillRelay.openWorkflow", openWorkflow),
+    vscode.workspace.onDidChangeConfiguration((change) => {
+      if (change.affectsConfiguration("skillRelay.allowLoops")) {
+        core.setAllowLoops(setting("allowLoops"));
+        followPacks();
+      }
+      if (change.affectsConfiguration("skillRelay.keepRunsOutOfGit")) {
+        core
+          .setKeepRunsOutOfGit(setting("keepRunsOutOfGit"))
+          .catch((error) => showError(vscode.l10n.t("The .gitignore file could not be changed: {0}", messageOf(error))));
+      }
+    }),
   );
+
+  // The Runs may follow Workflows of the user's Skill Packs.
+  void loadSkillPacks().then(loadRuns);
+  notifyMissingSkills(core).catch((error) => console.error("Skill Relay could not list the installed Skills:", error));
 }
 
-export function deactivate(): void {}
+/** VS Code waits for it, but only for a few seconds. */
+export const deactivate = (): Promise<void> | undefined => closeCore?.();
+
+function runItem({ id, title, status, ticket, startedAt }: RunSummary): vscode.TreeItem {
+  const item = new vscode.TreeItem(title);
+  item.id = id;
+  item.description = ticket ? `${status} · ${ticket}` : status;
+  if (startedAt) {
+    const date = new Date(startedAt).toLocaleString(vscode.env.language, { dateStyle: "medium", timeStyle: "short" });
+    item.tooltip = vscode.l10n.t("Started {0}", date);
+  }
+  item.command = { command: OPEN_RUN, title: vscode.l10n.t("Open Workflow Run"), arguments: [id] };
+  return item;
+}
+
+/** What the Setup view shows for one Skill Pack. */
+const setupNodes = ({ packId, items, run }: SetupStatus): SetupNode[] => [
+  ...items.map((item) => ({ packId, item })),
+  ...(run ? [{ packId, button: run.label }] : []),
+];
+
+function setupPack({ packId, title }: SetupStatus): vscode.TreeItem {
+  const item = new vscode.TreeItem(title, vscode.TreeItemCollapsibleState.Expanded);
+  item.id = packId;
+  return item;
+}
+
+function setupItem(packId: string, { id, label, passed, detail, installUrl }: SetupItem): vscode.TreeItem {
+  const item = new vscode.TreeItem(label);
+  item.id = `${packId}#${id}`;
+  item.iconPath = passed
+    ? new vscode.ThemeIcon("pass", new vscode.ThemeColor("testing.iconPassed"))
+    : new vscode.ThemeIcon("error", new vscode.ThemeColor("testing.iconFailed"));
+  // The icon alone says nothing to a screen reader.
+  item.accessibilityInformation = { label: [label, passed ? vscode.l10n.t("Passed") : vscode.l10n.t("Failed"), detail].filter(Boolean).join(", ") };
+  item.description = detail;
+  item.tooltip = detail ?? label;
+  if (installUrl) {
+    const title = vscode.l10n.t("How to Install");
+    item.tooltip = `${detail}\n${title}: ${installUrl}`;
+    item.command = { command: "vscode.open", title, arguments: [vscode.Uri.parse(installUrl)] };
+  }
+  return item;
+}
+
+function setupButton(packId: string, label: string): vscode.TreeItem {
+  const item = new vscode.TreeItem(label);
+  item.iconPath = new vscode.ThemeIcon("play");
+  item.command = { command: RUN_SETUP, title: label, arguments: [packId] };
+  return item;
+}
+
+/** Calls back when one of these files or folders changes. */
+function watch(folder: vscode.Uri, paths: string[], onChange: () => void): vscode.Disposable {
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, `{${paths.join(",")}}`));
+  return vscode.Disposable.from(watcher, watcher.onDidCreate(onChange), watcher.onDidChange(onChange), watcher.onDidDelete(onChange));
+}
+
+/** The path and the folders it is in. */
+const withParents = (path: string) => path.split("/").map((_, i, names) => names.slice(0, i + 1).join("/"));
+
+function showError(message: string): void {
+  void vscode.window.showErrorMessage(message);
+}
+
+function showSaveError(error: unknown): void {
+  showError(vscode.l10n.t("The Workflow Run could not be saved: {0}", messageOf(error)));
+}
+
+async function notifyMissingSkills(core: ReturnType<typeof createCore>): Promise<void> {
+  const missing = await core.findMissingSkills();
+  if (!missing) return;
+  const { message, installUrl } = missing;
+  const howToInstall = vscode.l10n.t("How to Install");
+  const choice = await vscode.window.showWarningMessage(message, ...(installUrl ? [howToInstall] : []));
+  if (choice && installUrl) await vscode.env.openExternal(vscode.Uri.parse(installUrl));
+}
 
 function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
   const asset = (file: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", file));

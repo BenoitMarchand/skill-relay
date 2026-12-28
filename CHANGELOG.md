@@ -1,0 +1,29 @@
+# Changelog
+
+Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-28
+
+### Added
+
+- Skill Relay icon in the Activity Bar, opening the Workflow graph (#2)
+- About view stating that Skill Relay is made by Orlika Labs, and is not affiliated with or endorsed by Matt Pocock (#2, #10)
+- Default Skill Pack with five Default Workflows (New feature, Build a ticket, Bug fix, Refactor, PR review) that follow the flows mattpocock-skills recommends, each shown as a graph with its branches (#3, #25)
+- Steps can have a plain title and a description, shown in the graph along with the Skill's name. Those of the Default Workflows do. A graph too wide to be readable as a whole opens at the current Step (#25)
+- A Workflow Run that no longer fits its Workflow says that the Workflow may have changed (#25)
+- Notification when Skills that the Default Skill Pack needs are not installed in Claude Code, with a link to install them (#3)
+- "Allow Loops" setting, off by default, for Workflows whose Steps lead back to earlier ones (#3)
+- Workflow Runs: start one from a Workflow, optionally linked to a Ticket, mark its Steps done or skip them, and choose the path at each branch. Runs are listed in the sidebar and saved as files in `.skill-relay/runs/`, so they can be resumed later and shared (#4)
+- "Keep Runs Out Of Git" setting, off by default, which adds the Runs folder to `.gitignore` (#4)
+- The current Step follows Claude Code: when it starts a Skill of the Workflow Run you last started or opened, the Run moves to that Step. The path at a branch stays yours to choose, by clicking it or by typing the Skill's command (#5)
+- Question Cards: when a Skill asks a round of questions during a Workflow Run, each one is shown as a card where you write your Answer or accept the recommendation. Your Answers go together to the integrated terminal running Claude Code, or to the clipboard when it runs elsewhere, and are saved in the Run (#6)
+- "Start in Claude Code" on the current Step: types its Skill's command into the integrated terminal running Claude Code, or copies it to the clipboard when that terminal can't be determined (#18)
+- "Launch Claude Code and start" on the current Step when Claude Code isn't running in the workspace: opens a terminal and starts Claude Code there with the Step's Skill (#20)
+- Setup view in the sidebar: shows whether the repo passes the Skill Pack's Setup Checks and whether its Skills are installed in Claude Code, with a button that runs the Project Setup when a check fails (#7)
+- Workflow Recommendation: describe what you want to do, and Claude Code recommends a Workflow with its reason and the alternatives, each of which you can start from there. The first request adds a small Skill, `skill-relay-recommend`, to your Claude Code folder (#8)
+- Your own Skill Packs: YAML files in `.skill-relay/packs/`, in a repo or in your home folder. Their Workflows are listed by pack next to the Default Workflows and can use any Skill installed in Claude Code. A pack with errors is reported without affecting the others (#9)
+- "Remote Control" setting, off by default: when Skill Relay launches Claude Code, it turns on Remote Control, so you can follow and continue the session from the Claude app on your phone (#11)
+- Claude Code is launched even when it already runs in the background for the workspace. The Workflow Recommendation also launches it when it only runs outside VS Code's terminals (#29)
+- `/skill-relay`, a Skill to type in Claude Code: it lists where you are in the active Workflow Run, with the command that starts the current Step, for example when you continue the session from your phone. It is added to your Claude Code folder when you start or open a Run; a session that was already open may need a restart to know it (#11)

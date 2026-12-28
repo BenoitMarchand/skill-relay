@@ -2,9 +2,13 @@
   "name": "skill-relay",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.0.1",
-  "publisher": "BenoitMarchand",
+  "version": "0.1.0",
+  "publisher": "orlikalabs",
+  "author": {
+    "name": "Orlika Labs"
+  },
   "license": "MIT",
+  "icon": "media/icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/BenoitMarchand/skill-relay.git"
@@ -35,6 +39,10 @@
           "name": "%view.runs%"
         },
         {
+          "id": "skillRelay.setup",
+          "name": "%view.setup%"
+        },
+        {
           "id": "skillRelay.about",
           "name": "%view.about%"
         }
@@ -50,25 +58,82 @@
         "contents": "%welcome.about%"
       }
     ],
+    "configuration": {
+      "title": "Skill Relay",
+      "properties": {
+        "skillRelay.allowLoops": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.allowLoops%"
+        },
+        "skillRelay.keepRunsOutOfGit": {
+          "type": "boolean",
+          "default": false,
+          "description": "%config.keepRunsOutOfGit%"
+        },
+        "skillRelay.remoteControl": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "%config.remoteControl%"
+        }
+      }
+    },
     "commands": [
       {
         "command": "skillRelay.openWorkflow",
         "title": "%command.openWorkflow%",
+        "category": "Skill Relay",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "skillRelay.refreshSetup",
+        "title": "%command.refreshSetup%",
+        "category": "Skill Relay",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "skillRelay.runSetup",
+        "title": "%command.runSetup%",
         "category": "Skill Relay"
       }
-    ]
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "skillRelay.runSetup",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "skillRelay.openWorkflow",
+          "when": "view == skillRelay.runs",
+          "group": "navigation"
+        },
+        {
+          "command": "skillRelay.refreshSetup",
+          "when": "view == skillRelay.setup",
+          "group": "navigation"
+        }
+      ]
+    }
   },
   "scripts": {
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "version": "node scripts/stamp-changelog.mjs && git add CHANGELOG.md",
+    "package": "vsce package --no-dependencies",
+    "vscode:prepublish": "npm run build"
   },
   "dependencies": {
     "@xyflow/react": "^13.0.3",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -76,6 +141,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "typescript": "^5.9.3",

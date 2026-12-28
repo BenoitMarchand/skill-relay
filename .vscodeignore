@@ -1,0 +1,13 @@
+# Leaves out everything but what the extension needs to run, so that a new file has to be added here on purpose.
+# vsce always adds package.json, and the README, LICENSE and CHANGELOG are needed on the Marketplace page.
+**
+!dist/extension.js
+!dist/webview.js
+!dist/webview.css
+!l10n/*.json
+!media/icon.png
+!media/relay.svg
+!package.nls.json
+!README.md
+!LICENSE
+!CHANGELOG.md

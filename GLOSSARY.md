@@ -6,15 +6,15 @@ A packaged set of instructions an **Agent** follows for one kind of task (e.g. g
 
 ## Workflow
 
-An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → tdd → code-review → pr). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it.
+An ordered, possibly branching, chain of **Skills** serving one goal, where the output of one Skill feeds the next (e.g. *New feature*: grill-with-docs → prototype → to-spec → to-tickets → implement → pr → retro). Shown as a graph whose nodes are **Steps**. At a branch, the Agent may suggest a path, but the user always chooses it, in the graph or by starting a path's Skill themselves. Steps may lead back to earlier ones only when the user allows loops; starting an earlier Step's Skill again takes a **Workflow Run** back to it in any case.
 
 ## Step
 
-One position in a **Workflow**: a single **Skill** to run at that point. The same Skill may appear as several Steps in different Workflows.
+One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for. The same Skill may appear as several Steps in different Workflows.
 
 ## Skill Pack
 
-A set of **Skills** together with the **Workflows** built from them, its **Setup Checks**, and how its **Question Rounds** are written. Users can add their own or third-party Skill Packs. A Skill Pack refers to Skills installed in the Agent; it does not contain copies of them.
+A set of **Skills** together with the **Workflows** built from them, its **Setup Checks**, and how its **Question Rounds** are written. It may also name where its Skills come from (its *namespace*, such as a plugin), to tell them apart from other Skills of the same name, and the page that explains how to install them. Users can add their own or third-party Skill Packs, to one repo or, in their home folder, for all their repos. A Skill Pack refers to Skills installed in the Agent; it does not contain copies of them.
 
 ## Default Skill Pack
 
@@ -30,11 +30,11 @@ The AI coding assistant that actually runs Skills (Claude Code first; others lat
 
 ## Agent Adapter
 
-The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, and install the Workflow Recommendation instructions. One Adapter per supported Agent.
+The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, start a Skill when the user asks for it, launching the Agent if need be, and install the product's own instructions: for the Workflow Recommendation, and for listing the progress of the active **Workflow Run**. One Adapter per supported Agent.
 
 ## Observer Mode
 
-The user runs the **Agent** themselves; the product follows the session from the outside and hands Answers back to it.
+The user runs the **Agent** themselves, in their own terminal, which the product can open for them when they ask; the product follows the session from the outside, hands Answers back to it, and starts a **Step**'s **Skill** in it only when the user asks.
 
 ## Host Mode
 
@@ -42,7 +42,7 @@ The product starts and runs the **Agent** itself, and the whole conversation hap
 
 ## Workflow Run
 
-One execution of a **Workflow** for one piece of work: which Steps are done, skipped or in progress, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it.
+One execution of a **Workflow** for one piece of work: which Steps are done, skipped or in progress, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. The *active* Run is the unfinished one the user last started or opened: it moves along as the Agent starts Skills.
 
 ## Issue Tracker
 

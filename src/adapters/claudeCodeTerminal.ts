@@ -1,0 +1,241 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import type { LaunchResult, SentTo } from "../core";
+import { inProjects, isRunning, notedSessions, runningIn, type RunningSession } from "./claudeCodeRunning";
+
+/** A request to follow a Skill for, in the two ways to put it to Claude Code. */
+export interface SkillRequest {
+  /** Such as `/tdd`, for a session that knows the Skill. */
+  command: string;
+  /** What the Skill says, for one that may not: a session only notices a new or changed Skill after a while, or not at all. */
+  instructions: string;
+  /** When the Skill was last written, in milliseconds. */
+  changedAt: number;
+  request: string;
+}
+
+/** The part of VS Code's terminals that matters here. */
+export interface Terminal {
+  /** The process the terminal started, normally a shell. */
+  readonly processId: PromiseLike<number | undefined>;
+  /** Types the text, followed by Enter unless `execute` is false. */
+  sendText(text: string, execute?: boolean): void;
+  show(preserveFocus?: boolean): void;
+}
+
+export interface Clipboard {
+  writeText(text: string): PromiseLike<void>;
+}
+
+interface TerminalSenderOptions {
+  configDir: string;
+  projectDirs: string[];
+  terminals: () => readonly Terminal[];
+  openTerminal: (options: { name: string; cwd: string }) => Terminal;
+  /** Milliseconds a launched Claude Code gets to start a session. */
+  launchTimeout: number;
+  /** Whether to launch Claude Code with Remote Control, asked at each launch. */
+  remoteControl: () => boolean;
+  clipboard: Clipboard;
+}
+
+/** Tells Claude Code that the text is pasted, so that its line breaks don't submit it. */
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+/** An Enter that comes along with a paste may be taken as part of it. */
+const ENTER_DELAY_MS = 200;
+const PASTE_DELAY_MS = 200;
+/** Typed, since Claude Code tells Claude which part of a message was pasted. */
+const FOLLOW_THESE = "Follow these instructions:";
+const LAUNCH_CHECK_MS = 250;
+/** Commands that mean the same in every shell, between double quotes. */
+const SHELL_SAFE = /^\/[\w:.-]+$/;
+/** All but tabs and line breaks. */
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTERS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+
+/**
+ * Types into the integrated terminal that runs Claude Code. Any other terminal could run the text as shell commands, so
+ * without certainty it goes to the clipboard instead.
+ */
+export function createTerminalSender({
+  configDir,
+  projectDirs,
+  terminals,
+  openTerminal,
+  launchTimeout,
+  remoteControl,
+  clipboard,
+}: TerminalSenderOptions) {
+  /** Undefined when the search fails, which is no reason to keep the text from the user. */
+  const search = async (find: (located: LocatedSession[]) => TerminalSession | undefined | Promise<TerminalSession | undefined>) => {
+    try {
+      return await find(await locateSessions(configDir, terminals()));
+    } catch (error) {
+      console.error("Skill Relay could not look for Claude Code's terminal:", error);
+      return undefined;
+    }
+  };
+  const send = async (text: string, terminal: Terminal | undefined): Promise<SentTo> => {
+    if (!terminal) {
+      await clipboard.writeText(text);
+      return "clipboard";
+    }
+    await paste(text, terminal);
+    return "session";
+  };
+  const inTerminal = (located: LocatedSession[]) => located.filter((session): session is TerminalSession => !!session.terminal);
+
+  /** Without the session, or once it has ended, takes the only one running in this workspace's terminals. */
+  const choose = async (located: LocatedSession[], session: string | undefined): Promise<TerminalSession | undefined> => {
+    const known = located.find(({ sessionId }) => sessionId === session);
+    const candidates = inTerminal(known ? [known] : await inProjects(located, projectDirs));
+    return candidates.length === 1 ? candidates[0] : undefined;
+  };
+  const findSession = async (session: string | undefined): Promise<TerminalSession | undefined> => {
+    const found = await search((located) => choose(located, session));
+    // The Skill's work is there to watch, and may be out of sight.
+    found?.terminal.show(true);
+    return found;
+  };
+  /**
+   * This session, or else the only one in this workspace's terminals. "none" when Claude Code surely runs in none of them.
+   * Looks for the terminals only once, since that takes a while.
+   */
+  const findAnySession = async (session: string | undefined): Promise<TerminalSession | "none" | undefined> => {
+    const running = await isRunning(configDir, projectDirs);
+    if (running === false) return "none";
+    let none = false;
+    const found = await search(async (located) => {
+      none = !!running && inTerminal(await inProjects(located, projectDirs)).length === 0;
+      return none ? undefined : (await choose(located, session)) ?? (await choose(located, undefined));
+    });
+    found?.terminal.show(true);
+    return none ? "none" : found;
+  };
+  const sendCommand = async (command: string, session: string | undefined): Promise<SentTo> =>
+    send(command, (await findSession(session))?.terminal);
+
+  /** Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells whether a session shows up in time. */
+  const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; started: boolean }> => {
+    const before = (await runningIn(configDir, projectDirs)) ?? [];
+    const terminal = openTerminal({ name: "Claude Code", cwd: projectDirs[0] });
+    terminal.show(true);
+    // Through the user's shell, which knows where `claude` is.
+    // Remote Control goes last: it takes a prompt that follows it for the session's name.
+    terminal.sendText(["claude", ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
+    for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
+      const running = (await runningIn(configDir, projectDirs)) ?? [];
+      if (running.some((pid) => !before.includes(pid))) return { terminal, started: true };
+    }
+    return { terminal, started: false };
+  };
+
+  return {
+    sendCommand,
+
+    async sendToSession(text: string, session: string): Promise<SentTo> {
+      return send(text, (await search((located) => inTerminal(located).find(({ sessionId }) => sessionId === session)))?.terminal);
+    },
+
+    /** Starts Claude Code in a new terminal, with the command as its first prompt, unless it runs here already. */
+    async launch(command: string): Promise<LaunchResult> {
+      if (await isRunning(configDir, projectDirs)) return sendCommand(command, undefined);
+      if (!SHELL_SAFE.test(command)) return send(command, undefined);
+
+      // Git Bash would take a first `/` for a path and change it.
+      const { started } = await launchWith(` ${command}`);
+      return started ? "session" : "unconfirmed";
+    },
+
+    /**
+     * Launches Claude Code when it doesn't run in VS Code's terminals: a request doesn't depend on the conversation, so any
+     * session will do. The request is typed there, since a shell could run parts of it.
+     */
+    async sendRequest({ command, instructions, changedAt, request }: SkillRequest, session: string | undefined): Promise<LaunchResult> {
+      // Claude Code would ask for permission to read the Skill's file.
+      const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
+      const toClipboard = () => clipboard.writeText(withInstructions);
+      const found = await findAnySession(session);
+      if (found === "none") {
+        const { terminal, started } = await launchWith();
+        if (started) await typeRequest(command, request, terminal);
+        else await toClipboard();
+        return started ? "session" : "unconfirmed";
+      }
+      if (!found) {
+        await toClipboard();
+        return "clipboard";
+      }
+      if (found.startedAt > changedAt) await typeRequest(command, request, found.terminal);
+      else await typeRequest(FOLLOW_THESE, withInstructions, found.terminal);
+      return "session";
+    },
+  };
+}
+
+/** Pastes the text as one message and submits it. */
+async function paste(text: string, terminal: Terminal): Promise<void> {
+  terminal.sendText(`${PASTE_START}${text.replace(CONTROL_CHARACTERS, "")}${PASTE_END}`, false);
+  await new Promise((resolve) => setTimeout(resolve, ENTER_DELAY_MS));
+  terminal.sendText("", true);
+}
+
+/**
+ * Only the request is pasted, since a command inside a long paste isn't run. The space between them goes with the paste:
+ * typed while Claude Code is still starting, it can get lost.
+ */
+async function typeRequest(start: string, request: string, terminal: Terminal): Promise<void> {
+  terminal.sendText(start, false);
+  await new Promise((resolve) => setTimeout(resolve, PASTE_DELAY_MS));
+  await paste(` ${request}`, terminal);
+}
+
+/** A running session, with the integrated terminal it runs in, normally through a shell. */
+interface LocatedSession extends RunningSession {
+  terminal?: Terminal;
+}
+type TerminalSession = LocatedSession & { terminal: Terminal };
+
+async function locateSessions(configDir: string, terminals: readonly Terminal[]): Promise<LocatedSession[]> {
+  if (terminals.length === 0) return [];
+  const sessions = await notedSessions(configDir);
+  if (!sessions?.length) return [];
+
+  const [parents, pids] = await Promise.all([parentProcesses(), Promise.all(terminals.map(({ processId }) => processId))]);
+  const terminalOf = (pid: number): Terminal | undefined => {
+    const seen = new Set<number>();
+    for (let current: number | undefined = pid; current && parents.has(current) && !seen.has(current); current = parents.get(current)) {
+      const found = pids.indexOf(current);
+      if (found >= 0) return terminals[found];
+      seen.add(current);
+    }
+    return undefined;
+  };
+  // The note of a process that has ended may still be there.
+  // One in the background may descend from a terminal, but doesn't read what is typed there.
+  return sessions
+    .filter(({ pid }) => parents.has(pid))
+    .map((session) => ({ ...session, terminal: session.inBackground ? undefined : terminalOf(session.pid) }));
+}
+
+/** The parent of every process on this machine, by process id. */
+async function parentProcesses(): Promise<Map<number, number>> {
+  const run = promisify(execFile);
+  const { stdout } =
+    process.platform === "win32"
+      ? await run(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            'Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }',
+          ],
+          { windowsHide: true },
+        )
+      : await run("ps", ["-A", "-o", "pid=,ppid="]);
+  const pairs = [...stdout.matchAll(/^\s*(\d+)\s+(\d+)\s*$/gm)];
+  return new Map(pairs.map(([, pid, parent]) => [Number(pid), Number(parent)]));
+}

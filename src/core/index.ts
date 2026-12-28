@@ -4,27 +4,154 @@
  * and the state to display goes out to views.
  */
 
+import { Notices } from "./notices";
+import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
+import { toSavedAnswers } from "./questionRound";
+import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
+import { ProgressFile } from "./progressFile";
+import { listProgress, progressInstructions } from "./progressList";
+import { listRuns, type RunSummary } from "./runList";
+import { RunStore, type RepoFiles } from "./runStore";
+import { showProgress, type RunProgress } from "./runProgress";
+import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
+import type { QuestionRoundPattern, SkillPack, Workflow } from "./skillPack";
+import { findInstalled, isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
+import { moveToSkill, type SkillStarter } from "./stepDetection";
+import { readTicket } from "./ticket";
+import type { Translate } from "./translate";
+import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
+import { choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
+import { messageOf } from "./yamlText";
+
+export { RUNS_FOLDER, type RepoFiles } from "./runStore";
+export type { SentTo, QuestionCard, RoundView } from "./openRounds";
+export type { RecommendationView, RecommendedOption, RequestView } from "./recommendation";
+export type { RunProgress } from "./runProgress";
+export type { RunSummary } from "./runList";
+export type { SetupItem, SetupStatus } from "./setup";
+export { SKILL_PACKS_FOLDER, type PackFiles, type PackProblem } from "./skillPacks";
+export type { SkillStarter } from "./stepDetection";
+export type { GraphEdge, GraphNode, GridPosition, StepAction, WorkflowGraph } from "./workflowGraph";
+
+export interface InstalledSkill {
+  name: string;
+  /** Tells apart Skills of the same name, for example the plugin a Skill comes from. */
+  namespace?: string;
+}
+
+/** Something that happened in the Agent's session. */
+export type AgentEvent =
+  | { type: "skillStarted"; skill: InstalledSkill; startedBy: SkillStarter; /** When known. */ session?: string }
+  /** Text the Agent wrote to the user. When it ends the Agent's turn, the Agent now waits for the user. */
+  | { type: "agentMessage"; text: string; endsTurn: boolean; session: string }
+  /** The user wrote to the Agent, whether by hand or through `sendAnswers`. */
+  | { type: "userMessage"; session: string }
+  /** Whether the user runs the Agent in this workspace, told at first and at each change. Not told when there is no telling. */
+  | { type: "running"; running: boolean };
+
+/** Unconfirmed when the Agent was launched but no session has shown up. */
+export type LaunchResult = SentTo | "unconfirmed";
+
+/** Skill Relay's own instructions for the Agent, in Markdown. Each Adapter installs them the way its Agent expects. */
+export interface AgentInstructions {
+  /** In lower case, with hyphens. */
+  name: string;
+  description: string;
+  text: string;
+}
+
+/** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
   readonly name: string;
+  /** The Skills the Agent can run. The same Skill may be listed more than once. */
+  listSkills(): Promise<InstalledSkill[]>;
+  /** Calls back for each event of the Agent's sessions in this workspace from now on. Returns a function that stops this. */
+  followSession(listener: (event: AgentEvent) => void): () => void;
+  /** Hands the text to the session, named as in its events, or else to the clipboard. */
+  sendAnswers(text: string, session: string): Promise<SentTo>;
+  /**
+   * Starts a Skill, as `listSkills` names it, in this session. When there is no such session any more, in the only one the
+   * user runs in this workspace. When that isn't clear, the command goes to the clipboard.
+   */
+  startSkill(skill: InstalledSkill, session: string | undefined): Promise<SentTo>;
+  /** Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. */
+  launch(skill: InstalledSkill): Promise<LaunchResult>;
+  /**
+   * Installs or updates the instructions, then hands the Agent the request to follow them for: in this session or else as
+   * `startSkill` does, launching the Agent when it isn't running. Unless it settles as "session", the request is on the
+   * clipboard.
+   */
+  ask(instructions: AgentInstructions, request: string, session: string | undefined): Promise<LaunchResult>;
+  /** Installs or updates the instructions as something the user can start by name, and the Agent never starts by itself. */
+  install(instructions: AgentInstructions): Promise<void>;
+  /** What the user types to start a Skill, as `listSkills` names it. */
+  commandOf(skill: InstalledSkill): string;
 }
 
-export interface Step {
-  id: string;
-  skill: string;
-}
-
-export interface Workflow {
+export interface WorkflowSummary {
   id: string;
   title: string;
-  steps: Step[];
 }
 
-export interface ViewState {
-  workflow: Workflow;
+/** The Workflows of one Skill Pack. */
+export interface PackSummary {
+  title: string;
+  workflows: WorkflowSummary[];
+}
+
+export type ViewState = {
+  /** The Skill Packs that can be used. */
+  packs: PackSummary[];
+  /** The Skill Packs that can't. */
+  problems?: PackProblem[];
+} & (
+  | {
+      kind: "workflows";
+      /** The Workflow being viewed. */
+      graph: WorkflowGraph;
+      /** The Workflow Run being viewed, whose progress the graph shows. */
+      run?: RunProgress;
+      /** Present when a Run of this Workflow can be started. */
+      start?: StartForm;
+      /** Present when a Workflow can be recommended and its Run started. */
+      request?: RequestView;
+      /** What the user should know or do now. */
+      hint?: string;
+      /** The Question Round to answer in this Run. */
+      round?: RoundView;
+      /** What became of something meant for the Agent, when the user has to do something about it. */
+      notice?: string;
+    }
+  | {
+      kind: "error";
+      title: string;
+      details: string[];
+    }
+);
+
+/** The texts of the form that starts a Workflow Run. */
+export interface StartForm {
+  ticketLabel: string;
+  submitLabel: string;
+  /** What is wrong with the Ticket that was submitted. */
+  error?: string;
 }
 
 /** Messages a view sends to the Core. */
-export type FromView = { type: "ready" };
+export type FromView =
+  | { type: "ready" }
+  | { type: "selectWorkflow"; workflowId: string }
+  | { type: "selectRun"; runId: string }
+  | { type: "startRun"; workflowId: string; ticket: string }
+  /** What the user wants to do, to have a Workflow recommended for it. */
+  | { type: "requestWorkflow"; text: string }
+  | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
+  | { type: "startSkill"; runId: string; stepId: string }
+  /** Like `startSkill`, when the Agent isn't running. */
+  | { type: "launchAgent"; runId: string; stepId: string }
+  | { type: "choosePath"; runId: string; from: string; to: string }
+  /** One Answer per card, in the same order. Blank ones are left out. */
+  | { type: "sendAnswers"; roundId: string; answers: string[] };
 
 /** Messages the Core sends to a view. */
 export type ToView = { type: "state"; state: ViewState };
@@ -33,32 +160,512 @@ export interface ViewPort {
   post(message: ToView): void;
 }
 
-// Walking skeleton: a single built-in Workflow until the Default Skill Pack is loaded (#3).
-const skeletonWorkflow: Workflow = {
-  id: "new-feature",
-  title: "New feature",
-  steps: [{ id: "grill", skill: "grill-with-docs" }],
-};
-
 export interface CoreDeps {
   adapter: AgentAdapter;
-  /** Translates a user-facing English string; the shell plugs in VS Code's l10n. */
-  translate: (message: string) => string;
+  translate: Translate;
+  /** The Default Skill Pack's YAML manifest. */
+  defaultSkillPack: string;
+  /** Whether the Steps of a Workflow may lead back to earlier ones. */
+  allowLoops: boolean;
+  /** Where Workflow Runs are kept. Undefined when no folder is open. */
+  repo?: RepoFiles;
+  /** The user's home folder, where they keep Skill Packs for all their repos. */
+  home?: PackFiles;
+  /** Whether git should ignore the Workflow Runs. */
+  keepRunsOutOfGit: boolean;
 }
 
-export function createCore({ translate }: CoreDeps) {
-  const state = (): ViewState => ({
-    workflow: { ...skeletonWorkflow, title: translate(skeletonWorkflow.title) },
-  });
+/** Ready to show to the user. */
+export interface MissingSkillsNotice {
+  message: string;
+  /** The web page that explains how to install them. */
+  installUrl?: string;
+}
+
+/** Recognises nothing, so that a round is shown as it is. */
+const NO_QUESTIONS: QuestionRoundPattern = { question: /(?!)/mu, recommendation: /(?!)/mu };
+
+export function createCore({ adapter, translate, defaultSkillPack, allowLoops, repo, home, keepRunsOutOfGit }: CoreDeps) {
+  const packs = new SkillPacks(defaultSkillPack, translate, allowLoops, repo, home);
+  const refreshers = new Set<() => void>();
+  const store = repo && new RunStore(repo, translate, () => refreshAll(), keepRunsOutOfGit);
+
+  /** The Run the Agent is working on, as far as we know: the last one the user started or opened. */
+  let activeRunId: string | undefined;
+  /** By Run id: the Skills the Agent has started while the Run waits at a branch. They count once the path is chosen. */
+  const heldSkills = new Map<string, string[]>();
+
+  const notices = new Notices();
+  const openRounds = new OpenRounds(
+    translate,
+    adapter.name,
+    (text, session) => adapter.sendAnswers(text, session),
+    notices,
+    () => refreshAll(),
+  );
+  const recommendations = new Recommendations(translate, adapter.name, () => refreshAll());
+  /** By Run id: the Agent's session last heard from while the Run was active. */
+  const sessions = new Map<string, string>();
+  /** The Agent's session last heard from. */
+  let lastSession: string | undefined;
+  /** The Runs whose Skill is being started. */
+  const starting = new Set<string>();
+  /** Until the Agent is known not to run, it is taken to. */
+  let agentRunning = true;
+  let launching = false;
+
+  /** As of the last refresh of the setup. */
+  let installedSkills: InstalledSkill[] = [];
+  const progressFile = repo && new ProgressFile(repo, translate);
+  /** The Agent's sessions that are about to reply with the list, which is no part of their work. */
+  const listing = new Set<string>();
+
+  const refreshAll = () => {
+    for (const refresh of refreshers) refresh();
+    publishProgress();
+  };
+  const match = (run: LoadedRun): MatchedRun => matchRun(run, packs.workflows, translate);
+  /** The Skill Pack of the Workflow this Run follows. */
+  const packOf = (runId: string): UsablePack | undefined => {
+    const run = store?.runs.get(runId);
+    return run?.ok ? packs.withWorkflow(run.run.workflow) : undefined;
+  };
+
+  /** Keeps the list that the Agent shows on request in line with the active Run. */
+  const publishProgress = (): void => {
+    const run = activeRunId === undefined ? undefined : store?.runs.get(activeRunId);
+    if (activeRunId === undefined || !run) {
+      progressFile?.showNoRun(translate("There is no active Workflow Run. Start or open one in Skill Relay, in VS Code"));
+      return;
+    }
+    const matched = match(run);
+    const pack = packOf(activeRunId);
+    if (!matched.ok || !pack) {
+      progressFile?.showRun(translate("The Workflow Run {0} can't be opened", activeRunId));
+      return;
+    }
+    const commandOf = (name: string) => {
+      const skill = findInstalled(name, pack, installedSkills);
+      return skill && adapter.commandOf(skill);
+    };
+    progressFile?.showRun(listProgress(matched.run, matched.workflow, commandOf, translate));
+  };
+
+  const activate = (runId: string): void => {
+    activeRunId = runId;
+    publishProgress();
+    const instructions = progressInstructions();
+    adapter.install(instructions).catch((error) => {
+      notices.set(runId, translate("The Skill {0} could not be installed in {1}: {2}", adapter.commandOf(instructions), adapter.name, messageOf(error)));
+      refreshAll();
+    });
+  };
+
+  /** Changes a Run, unless it doesn't fit its Workflow. */
+  const updateRun = async (id: string, change: (run: WorkflowRun, workflow: Workflow) => WorkflowRun) =>
+    store?.update(id, (run) => {
+      const matched = match({ ok: true, run });
+      return matched.ok ? change(run, matched.workflow) : run;
+    });
+
+  const isFinished = (id: string): boolean => {
+    const run = store?.runs.get(id);
+    const matched = run && match(run);
+    return !!matched?.ok && positionOf(matched.run, matched.workflow).at === "end";
+  };
+
+  const followSkill = async (runId: string, skill: string, startedBy: SkillStarter): Promise<void> =>
+    updateRun(runId, (run, workflow) => {
+      const moved = moveToSkill(run, workflow, skill, startedBy);
+      if (positionOf(moved, workflow).at === "branch") heldSkills.set(runId, [...(heldSkills.get(runId) ?? []), skill]);
+      else heldSkills.delete(runId);
+      return moved;
+    });
+
+  const launch = async (skill: InstalledSkill): Promise<LaunchResult | undefined> => {
+    // Another Run may be launching it.
+    if (launching) return undefined;
+    launching = true;
+    try {
+      return await adapter.launch(skill);
+    } finally {
+      launching = false;
+    }
+  };
+
+  /** Starts one of a pack's Skills with this call to the Agent. Yields what the user should know, if anything. */
+  const startByName = async (
+    name: string,
+    pack: SkillPack,
+    startIn: (skill: InstalledSkill) => Promise<LaunchResult | undefined>,
+  ): Promise<{ text: string; untilRunning?: boolean } | undefined> => {
+    try {
+      const skill = findInstalled(name, pack, await adapter.listSkills());
+      if (!skill) return { text: translate("The Skill {0} is not installed in {1}", name, adapter.name) };
+      const result = await startIn(skill);
+      if (result === "clipboard") {
+        return { text: translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name) };
+      }
+      if (result === "unconfirmed" && !agentRunning) {
+        const text = translate(
+          "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
+          adapter.name,
+        );
+        return { text, untilRunning: true };
+      }
+      return undefined;
+    } catch (error) {
+      return { text: translate("{0} could not be started: {1}", name, messageOf(error)) };
+    }
+  };
+
+  /** Starts the Skill of the Step in progress with this call to the Agent. What goes wrong is told in a notice. */
+  const startSkill = async (
+    runId: string,
+    stepId: string,
+    startIn: (skill: InstalledSkill) => Promise<LaunchResult | undefined>,
+  ): Promise<void> => {
+    const run = store?.runs.get(runId);
+    const matched = run && match(run);
+    const pack = packOf(runId);
+    if (!matched?.ok || !pack || starting.has(runId)) return;
+    const position = positionOf(matched.run, matched.workflow);
+    if (position.at !== "step" || position.step.id !== stepId) return;
+
+    starting.add(runId);
+    notices.clear(runId);
+    const problem = await startByName(position.step.skill, pack, startIn);
+    starting.delete(runId);
+    if (problem?.untilRunning) notices.setUntilRunning(runId, problem.text);
+    else if (problem) notices.set(runId, problem.text);
+  };
+
+  /** What the Setup Checks and the look at the installed Skills last found. */
+  let setups: { pack: UsablePack; items: SetupItem[] }[] = [];
+  let lastRefresh = 0;
+  let settingUp = false;
+  const setupListeners = new Set<() => void>();
+
+  const checkSkills = async (pack: SkillPack, installed: Promise<InstalledSkill[]>): Promise<SetupItem> => {
+    const item = { id: "skills", label: translate("Skills installed in {0}", adapter.name) };
+    try {
+      const missing = missingSkills(pack, await installed);
+      const { installUrl } = pack;
+      if (missing.length === 0) return { ...item, passed: true };
+      return { ...item, passed: false, detail: translate("Missing: {0}", missing.join(", ")), ...(installUrl && { installUrl }) };
+    } catch (error) {
+      return { ...item, passed: false, detail: translate("Can't be read: {0}", messageOf(error)) };
+    }
+  };
+
+  /** The setup Skill, when a Setup Check of the repo fails. */
+  const neededSetupSkill = ({ pack, items }: (typeof setups)[number]): string | undefined =>
+    items.some(({ id, passed }) => id !== "skills" && !passed) ? pack.setupSkill : undefined;
+
+  const missingSkills = (pack: SkillPack, installed: InstalledSkill[]): string[] =>
+    pack.skills.filter((listed) => !installed.some((skill) => isListedAs(listed, skill, pack)));
+
+  const handleAgentEvent = async (event: AgentEvent): Promise<void> => {
+    if (event.type === "running") {
+      agentRunning = event.running;
+      if (agentRunning) notices.agentRuns();
+      return refreshAll();
+    }
+    const runId = activeRunId;
+    if (event.type === "skillStarted" && event.session !== undefined) {
+      const { name, namespace } = event.skill;
+      if (namespace === undefined && name === progressInstructions().name) listing.add(event.session);
+      else listing.delete(event.session);
+    }
+    if (event.type === "userMessage") listing.delete(event.session);
+    if (event.type === "agentMessage" && listing.has(event.session)) {
+      if (event.endsTurn) listing.delete(event.session);
+      return;
+    }
+    if (event.type !== "skillStarted") {
+      lastSession = event.session;
+      if (runId !== undefined) sessions.set(runId, event.session);
+    }
+    switch (event.type) {
+      case "userMessage":
+        notices.userWrote(event.session);
+        recommendations.userWrote(event.session);
+        return openRounds.userWrote(event.session);
+      case "agentMessage":
+        if (recommendations.agentWrote(event, packs.workflows)) return refreshAll();
+        if (runId === undefined || isFinished(runId)) return;
+        return openRounds.agentWrote(runId, event, packOf(runId)?.questionRound ?? packs.default?.questionRound ?? NO_QUESTIONS);
+      case "skillStarted": {
+        const pack = runId === undefined ? undefined : packOf(runId);
+        const skill = pack && listedName(event.skill, pack);
+        if (runId === undefined || skill === undefined) return;
+        return followSkill(runId, skill, event.startedBy);
+      }
+    }
+  };
 
   return {
+    /** Moves the active Run along with the Agent. Returns a function that stops this. */
+    followAgent(onError: (error: unknown) => void): () => void {
+      return adapter.followSession((event) => void handleAgentEvent(event).catch(onError));
+    },
+
     attachView(view: ViewPort) {
+      let viewed: { workflowId?: string; runId?: string } = {};
+      let ticketError: string | undefined;
+
+      const state = (): ViewState => {
+        const { workflows } = packs;
+        // Without any Workflow, the first problem is the whole story: the Default Skill Pack can't be loaded.
+        const [first, ...others] = packs.problems;
+        if (workflows.length === 0) return { kind: "error", packs: [], ...first, ...(others.length > 0 && { problems: others }) };
+        const summaries = {
+          packs: packs.usable.map((pack) => ({
+            title: pack.title,
+            workflows: pack.workflows.map(({ id, title }) => ({ id, title: translate(title) })),
+          })),
+          ...(first && { problems: packs.problems }),
+        };
+
+        const viewedRun = viewed.runId === undefined ? undefined : store?.runs.get(viewed.runId);
+        if (viewedRun) {
+          const matched = match(viewedRun);
+          if (!matched.ok) {
+            return {
+              kind: "error",
+              title: translate("The Workflow Run {0} can't be opened", viewed.runId!),
+              details: matched.errors,
+              ...summaries,
+            };
+          }
+          const { run, workflow } = matched;
+          const graph = layOutWorkflow(workflow, translate);
+          const round = openRounds.show(viewed.runId!);
+          const notice = notices.get(viewed.runId!);
+          return {
+            kind: "workflows",
+            ...summaries,
+            ...showProgress(graph, viewed.runId!, run, workflow, { name: adapter.name, running: agentRunning }, translate),
+            ...(round && { round }),
+            ...(notice && { notice }),
+          };
+        }
+
+        const workflow = workflows.find(({ id }) => id === viewed.workflowId) ?? workflows[0];
+        return {
+          kind: "workflows",
+          ...summaries,
+          graph: layOutWorkflow(workflow, translate),
+          ...(store
+            ? {
+                start: {
+                  ticketLabel: translate("Ticket number or web address (optional)"),
+                  submitLabel: translate("Start Workflow Run"),
+                  ...(ticketError && { error: ticketError }),
+                },
+                request: recommendations.show(packs.usable),
+              }
+            : { hint: translate("Open a folder to start a Workflow Run") }),
+        };
+      };
+      const refresh = () => view.post({ type: "state", state: state() });
+      refreshers.add(refresh);
+
+      const start = async (workflowId: string, ticketText: string) => {
+        const workflow = packs.workflows.find(({ id }) => id === workflowId);
+        if (!workflow || !store) return;
+        const ticket = readTicket(ticketText.trim());
+        if (ticketText.trim() && !ticket) {
+          ticketError = translate("The Ticket must be a number or a web address");
+          return;
+        }
+        const runId = await store.add(startRun(workflow, ticket, new Date()));
+        activate(runId);
+        viewed = { workflowId, runId };
+        recommendations.clear();
+      };
+
+      const requestWorkflow = async (text: string) => {
+        const request = text.trim();
+        if (!request || packs.workflows.length === 0) return;
+        const instructions = recommenderInstructions(packs.workflows);
+        await recommendations.request(() => adapter.ask(instructions, request, lastSession));
+      };
+
+      const answer = async (runId: string, roundId: string, answers: string[]) => {
+        const round = await openRounds.answer(runId, roundId, answers);
+        if (!round) return;
+        await updateRun(runId, (run, workflow) => {
+          const position = positionOf(run, workflow);
+          const step = position.at === "end" ? undefined : position.step.id;
+          return { ...run, answers: [...(run.answers ?? []), ...toSavedAnswers(round, answers, step, new Date())] };
+        });
+      };
+
+      /** Undefined when the message only concerns what this view shows. */
+      const handleRunMessage = (message: FromView): Promise<void> | undefined => {
+        switch (message.type) {
+          case "startRun":
+            return start(message.workflowId, message.ticket);
+          case "requestWorkflow":
+            return requestWorkflow(message.text);
+          case "finishStep":
+            return updateRun(message.runId, (run, workflow) =>
+              finishStep(run, workflow, message.stepId, message.state),
+            );
+          case "startSkill":
+            return startSkill(message.runId, message.stepId, (skill) => adapter.startSkill(skill, sessions.get(message.runId)));
+          case "launchAgent":
+            return startSkill(message.runId, message.stepId, launch);
+          case "sendAnswers":
+            return viewed.runId === undefined ? undefined : answer(viewed.runId, message.roundId, message.answers);
+          case "choosePath":
+            return updateRun(message.runId, (run, workflow) => {
+              const chosen = choosePath(run, workflow, message.from, message.to);
+              if (chosen === run) return run;
+              const held = heldSkills.get(message.runId) ?? [];
+              heldSkills.delete(message.runId);
+              return held.reduce((moved, skill) => moveToSkill(moved, workflow, skill, "agent"), chosen);
+            });
+        }
+      };
+
       return {
-        receive(message: FromView): void {
-          if (message.type === "ready") {
-            view.post({ type: "state", state: state() });
+        /** Settles once the message is dealt with. Rejects when a change can't be saved. */
+        async receive(message: FromView): Promise<void> {
+          if (message.type !== "ready") ticketError = undefined;
+          if (message.type === "selectWorkflow") {
+            const exists = packs.workflows.some(({ id }) => id === message.workflowId);
+            if (exists) viewed = { workflowId: message.workflowId };
+          }
+          if (message.type === "selectRun" && store?.runs.has(message.runId)) {
+            viewed = { runId: message.runId };
+            // Looking back at a finished Run doesn't stop the work on another one.
+            if (!isFinished(message.runId)) activate(message.runId);
+          }
+          try {
+            const changing = handleRunMessage(message);
+            if (changing) await changing;
+          } finally {
+            refresh();
           }
         },
+        /** Call once the view is closed. */
+        detach(): void {
+          refreshers.delete(refresh);
+        },
+      };
+    },
+
+    /** Looks for the user's Skill Packs, in the repo and in their home folder. Refresh the setup afterwards. */
+    async loadSkillPacks(): Promise<void> {
+      if (await packs.load()) refreshAll();
+    },
+
+    /** Call every minute or so: the time in the list tells the user how fresh it is. */
+    async renewProgress(): Promise<void> {
+      await progressFile?.renew();
+    },
+
+    /** Call when VS Code closes: nothing follows the Agent from then on. */
+    async close(): Promise<void> {
+      await progressFile?.close(translate("Skill Relay is not running in VS Code, so this may be out of date"));
+    },
+
+    /** Reads the Workflow Runs saved in the repo. */
+    async loadRuns(): Promise<void> {
+      await store?.load();
+    },
+
+    /** The Workflow Runs of the repo, newest first. */
+    listRuns: (): RunSummary[] => listRuns(store?.runs ?? new Map(), match, translate),
+
+    /** Calls back whenever the list of Runs may have changed. Returns a function that stops this. */
+    onRunsChange(listener: () => void): () => void {
+      refreshers.add(listener);
+      return () => void refreshers.delete(listener);
+    },
+
+    /** Checks the Skill Packs again and updates every view. Refresh the setup afterwards. */
+    setAllowLoops(allow: boolean): void {
+      packs.setAllowLoops(allow);
+      refreshAll();
+    },
+
+    /** Adds the Workflow Runs to the repo's .gitignore, or removes them from it. */
+    async setKeepRunsOutOfGit(keep: boolean): Promise<void> {
+      await store?.setKeepOutOfGit(keep);
+    },
+
+    /** Whether the repo and the Agent are ready for each Skill Pack, as of the last refresh. */
+    setupStatus(): SetupStatus[] {
+      return [
+        ...setups.map((setup) => {
+          const { pack, items } = setup;
+          const run = neededSetupSkill(setup) && { label: translate("Run Project Setup in {0}", adapter.name) };
+          return { packId: pack.id, title: pack.title, items, ...(run && { run }) };
+        }),
+        ...packs.problems.map(({ title, details }) => ({
+          packId: title,
+          title,
+          items: details.map((label, i) => ({ id: `problem:${i}`, label, passed: false })),
+        })),
+      ];
+    },
+
+    /** The files of the repo that the Setup Checks look at. Refresh when one changes. */
+    setupFiles: (): string[] => [...new Set(packs.usable.flatMap(({ setupChecks }) => setupChecks.flatMap(filesOf)))],
+
+    async refreshSetup(): Promise<void> {
+      const refresh = ++lastRefresh;
+      const installed = adapter.listSkills();
+      // Each pack tells about a failure. Without any pack, nobody is there to.
+      installed.catch(() => {});
+      const found = await Promise.all(
+        packs.usable.map(async (pack) => {
+          const checks = repo ? pack.setupChecks.map((check) => runCheck(check, repo, translate)) : [];
+          return { pack, items: await Promise.all([...checks, checkSkills(pack, installed)]) };
+        }),
+      );
+      // A later refresh has seen newer files.
+      if (refresh !== lastRefresh) return;
+      setups = found;
+      installedSkills = await installed.catch(() => installedSkills);
+      publishProgress();
+      for (const listener of setupListeners) listener();
+    },
+
+    /** Calls back after each refresh of the setup status. Returns a function that stops this. */
+    onSetupChange(listener: () => void): () => void {
+      setupListeners.add(listener);
+      return () => void setupListeners.delete(listener);
+    },
+
+    /** Starts this Skill Pack's setup in the Agent. Yields what the user should know, if anything. */
+    async runSetup(packId: string): Promise<string | undefined> {
+      const setup = setups.find(({ pack }) => pack.id === packId);
+      const skill = setup && neededSetupSkill(setup);
+      if (!skill || settingUp) return undefined;
+      settingUp = true;
+      const problem = await startByName(skill, setup.pack, agentRunning ? (found) => adapter.startSkill(found, lastSession) : launch);
+      settingUp = false;
+      return problem?.text;
+    },
+
+    /** Compares the Default Skill Pack with what is installed in the Agent. Undefined when nothing is missing. */
+    async findMissingSkills(): Promise<MissingSkillsNotice | undefined> {
+      const pack = packs.default;
+      if (!pack) return undefined;
+      const { installUrl } = pack;
+      const missing = missingSkills(pack, await adapter.listSkills());
+      if (missing.length === 0) return undefined;
+      return {
+        message: translate(
+          "The Default Skill Pack needs Skills that are not installed in {0}: {1}",
+          adapter.name,
+          missing.join(", "),
+        ),
+        installUrl,
       };
     },
   };
