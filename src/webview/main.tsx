@@ -331,6 +331,7 @@ function RoutedEdge({ id, sourceX, sourceY, targetX, targetY, label, data }: Edg
   return <BaseEdge id={id} path={path} label={label} labelX={labelX} labelY={labelY} />;
 }
 
+const FIT = { padding: `${MARGIN}px`, maxZoom: 1 } as const;
 const edgeTypes = { routed: RoutedEdge };
 const nodeTypes = { step: StepNode };
 
@@ -381,7 +382,8 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
     // Read-only graph: focusable nodes would announce React Flow's untranslated editing instructions.
     <ReactFlow
       ref={container}
-      onInit={setFlow}
+      // Only once it is fitted does its zoom tell whether it is readable.
+      onInit={(instance) => void instance.fitView(FIT).then(() => setFlow(instance))}
       nodes={[...nodes, ...placeholders]}
       edges={edges}
       nodeTypes={nodeTypes}
@@ -392,8 +394,6 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
       nodesFocusable={false}
       edgesFocusable={false}
       disableKeyboardA11y
-      fitView
-      fitViewOptions={{ padding: `${MARGIN}px`, maxZoom: 1 }}
       proOptions={{ hideAttribution: true }}
     />
   );
