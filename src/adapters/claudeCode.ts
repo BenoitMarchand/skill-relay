@@ -93,8 +93,8 @@ export function createClaudeCodeAdapter({
       return () => stops.forEach((stop) => stop());
     },
     sendAnswers: sender.sendToSession,
-    startSkill: (skill, session) => sender.sendCommand(commandOf(skill), session),
-    launch: (skill) => sender.launch(commandOf(skill)),
+    startSkill: (skill, session, about) => sender.sendCommand(commandOf(skill), session, about),
+    launch: (skill, about) => sender.launch(commandOf(skill), about),
     commandOf,
     async findVersion() {
       const sessions = (await notedSessions(configDir)) ?? [];

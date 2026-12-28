@@ -108,6 +108,10 @@ function readChoices(message: string, workflows: Workflow[]): Choice[] | null | 
 export class Recommendations {
   private sending = false;
   private waiting = false;
+  /** What the user asked for, as long as the reply is about it. */
+  private asked?: string;
+  /** The user has written to the session since its recommendation, so that another one may be about something else. */
+  private wroteSince = false;
   /** The session that deals with the request, once known. */
   private session?: string;
   private notice?: string;
@@ -120,9 +124,10 @@ export class Recommendations {
     private readonly onChange: () => void,
   ) {}
 
-  async request(send: () => Promise<LaunchResult>): Promise<void> {
+  async request(text: string, send: () => Promise<LaunchResult>): Promise<void> {
     if (this.sending) return;
     this.clear();
+    this.asked = text;
     this.sending = true;
     this.waiting = true;
     this.onChange();
@@ -143,6 +148,7 @@ export class Recommendations {
     if (!this.waiting) {
       // An answer to a reply without a recommendation, which may still follow.
       if (this.session === session && this.reply && "raw" in this.reply) this.waiting = true;
+      else if (this.session === session) this.wroteSince = true;
       return;
     }
     this.session ??= session;
@@ -156,6 +162,8 @@ export class Recommendations {
       if (!this.waiting || this.session !== session) return false;
       if (!endsTurn) return true;
     }
+    if (this.wroteSince || (this.session !== undefined && this.session !== session)) this.asked = undefined;
+    this.wroteSince = false;
     this.reply = choices ? { choices } : { raw: text.trim() };
     this.session = session;
     this.waiting = false;
@@ -164,6 +172,8 @@ export class Recommendations {
   }
 
   clear(): void {
+    this.asked = undefined;
+    this.wroteSince = false;
     this.waiting = false;
     this.session = undefined;
     this.notice = undefined;
@@ -200,7 +210,7 @@ export class Recommendations {
           reason,
           ...(i === 0 && { badge: this.translate("Recommended") }),
           actions: [
-            { label: this.translate("Start Workflow Run"), message: { type: "startRun", workflowId: id, ticket: "" } },
+            { label: this.translate("Start Workflow Run"), message: { type: "startRun", workflowId: id, ticket: "", ...(this.asked && { description: this.asked }) } },
             { label: this.translate("Show Workflow"), message: { type: "selectWorkflow", workflowId: id } },
           ],
         },

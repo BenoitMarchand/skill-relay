@@ -150,6 +150,52 @@ describe("Starting a Skill in Claude Code", () => {
   });
 });
 
+describe("Starting a Skill with what the work is about", () => {
+  const tdd = { name: "tdd", namespace: "team" };
+  const ABOUT = '#52\n\nSay "hi" & $(run) this';
+  const typed = ["/team:tdd", `\x1b[200~ ${ABOUT}\x1b[201~`, "\r"];
+
+  test("it is pasted after the command into the running session", async () => {
+    running("mine");
+    const terminal = fakeTerminal(process.ppid);
+    const { adapter, copied } = adapterFor([terminal]);
+    expect(await adapter.startSkill(tdd, "mine", ABOUT)).toBe("session");
+    expect([terminal.typed, copied]).toEqual([typed, []]);
+  });
+
+  test("it goes to the clipboard along with the command", async () => {
+    running("one");
+    running("two", process.ppid);
+    const { adapter, copied } = adapterFor([process.pid, process.ppid].map(fakeTerminal));
+    expect(await adapter.startSkill(tdd, undefined, ABOUT)).toBe("clipboard");
+    expect(copied).toEqual([`/team:tdd ${ABOUT}`]);
+  });
+
+  test("it never reaches the shell that launches Claude Code, but waits for the session", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(process.pid);
+    const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
+    expect(await adapter.launch(tdd, ABOUT)).toBe("session");
+    expect([opened.typed, copied]).toEqual([["claude\r", ...typed], []]);
+  });
+
+  test("nothing is typed into the new terminal when Claude Code only gets going in another one", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(999_999_999);
+    const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("elsewhere")) }));
+    expect(await adapter.launch(tdd, ABOUT)).toBe("unconfirmed");
+    expect([opened.typed, copied]).toEqual([["claude\r"], [`/team:tdd ${ABOUT}`]]);
+  });
+
+  test("it is on the clipboard when the launch isn't confirmed", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(undefined);
+    const { adapter, copied } = adapterFor([], () => opened);
+    expect(await adapter.launch(tdd, ABOUT)).toBe("unconfirmed");
+    expect([opened.typed, copied]).toEqual([["claude\r"], [`/team:tdd ${ABOUT}`]]);
+  });
+});
+
 describe("Launching Claude Code", () => {
   const launch = async (skill: InstalledSkill, whenTyped = () => {}, terminals: ReturnType<typeof fakeTerminal>[] = [], remoteControl = false) => {
     const opened: { cwd: string; typed: string[] }[] = [];
@@ -337,7 +383,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
     expect(await silent.adapter.ask(instructions, REQUEST, "mine")).toBe("unconfirmed");
     expect(silent.copied).toEqual([COMPLETE]);
 
-    const opened = fakeTerminal(undefined);
+    const opened = fakeTerminal(process.pid);
     const { adapter, copied } = adapterFor([unrelated], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
     expect(await adapter.ask(instructions, REQUEST, "mine")).toBe("session");
     expect(opened.typed).toEqual(["claude\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
@@ -346,7 +392,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
 
   test("Claude Code is launched first when it isn't running", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(undefined);
+    const opened = fakeTerminal(process.pid);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
     expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("session");
     expect(opened.typed).toEqual(["claude\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
@@ -355,7 +401,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
 
   test("it is launched with Remote Control when that is on", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(undefined);
+    const opened = fakeTerminal(process.pid);
     const openTerminal = () => ({ ...opened, sendText: (text: string, execute?: boolean) => (opened.sendText(text, execute), running("new")) });
     expect(await adapterFor([], openTerminal, true).adapter.ask(instructions, REQUEST, undefined)).toBe("session");
     expect(opened.typed).toEqual(["claude --remote-control\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);

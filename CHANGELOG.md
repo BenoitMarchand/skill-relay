@@ -4,9 +4,14 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- Describe the work in your own words when you start a Workflow Run. The description is saved in the Run's file. A Run started from a recommendation takes your request as its description, unless you typed one in the start form (#52)
+
 ### Fixed
 
 - "Start in Claude Code", and running a Skill Pack's setup, launch Claude Code in a new terminal when the session to use runs outside VS Code, instead of leaving the command on the clipboard (#51)
+- The first Step's Skill now gets the Workflow Run's Ticket and description, instead of starting without knowing what the work is about (#52)
 
 ## [0.4.0] - 2026-12-28
 

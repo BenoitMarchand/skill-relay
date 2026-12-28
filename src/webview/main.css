@@ -90,6 +90,11 @@ textarea {
   resize: vertical;
 }
 
+header form textarea {
+  width: 30em;
+  max-width: 100%;
+}
+
 input::placeholder,
 textarea::placeholder {
   color: var(--vscode-input-placeholderForeground);

@@ -5,9 +5,10 @@ import "@xyflow/react/dist/style.css";
 import "./main.css";
 import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
 
-/** Answers being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
-type Drafts = Record<RoundView["id"] | typeof REQUEST, string[]>;
+/** Texts being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
+type Drafts = Record<RoundView["id"] | typeof REQUEST | typeof DESCRIPTION, string[]>;
 const REQUEST = "request";
+const DESCRIPTION = "description";
 
 declare function acquireVsCodeApi(): {
   postMessage(message: FromView): void;
@@ -30,6 +31,8 @@ const toPixels = ({ column, row }: GridPosition) => ({ x: column * COLUMN_WIDTH,
 
 function App() {
   const [state, setState] = useState<ViewState>();
+  /** As typed in the start form, for a Run started from a recommendation too. */
+  const [ticket, setTicket] = useState("");
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<ToView>) => {
@@ -39,6 +42,16 @@ function App() {
     vscode.postMessage({ type: "ready" });
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  const shownRun = state?.kind === "workflows" ? state.run : undefined;
+  useEffect(() => {
+    if (shownRun) setTicket("");
+  }, [shownRun?.id]);
+  const described = shownRun?.description;
+  useEffect(() => {
+    // The draft is in a Run now, so it isn't for the next one.
+    if (described !== undefined && described === descriptionDraft().trim()) keepDescriptionDraft("");
+  }, [described]);
 
   if (!state) return null;
 
@@ -56,7 +69,7 @@ function App() {
   const key = run?.id ?? graph.workflowId;
   return (
     <div className="app">
-      {request && <Request request={request} />}
+      {request && <Request request={request} ticket={ticket} />}
       <WorkflowPicker packs={packs} chosenId={run ? undefined : graph.workflowId} />
       {problems && (
         <div className="problems">
@@ -66,7 +79,7 @@ function App() {
       <header>
         <h2>{graph.title}</h2>
         {run?.ticket && (run.ticket.url ? <a href={run.ticket.url}>{run.ticket.label}</a> : <span>{run.ticket.label}</span>)}
-        {start && <StartRun key={key} form={start} workflowId={graph.workflowId} />}
+        {start && <StartRun key={key} form={start} workflowId={graph.workflowId} ticket={ticket} setTicket={setTicket} />}
         <span role="status">{hint}</span>
         <span className="notice" role="status">{notice}</span>
       </header>
@@ -114,8 +127,18 @@ function WorkflowPicker({ packs, chosenId }: { packs: PackSummary[]; chosenId?: 
   );
 }
 
-function StartRun({ form, workflowId }: { form: StartForm; workflowId: string }) {
-  const [ticket, setTicket] = useState("");
+const descriptionDraft = () => vscode.getState()?.[DESCRIPTION]?.[0] ?? "";
+const keepDescriptionDraft = (text: string) => vscode.setState({ ...vscode.getState(), [DESCRIPTION]: [text] });
+
+interface StartRunProps {
+  form: StartForm;
+  workflowId: string;
+  ticket: string;
+  setTicket: (ticket: string) => void;
+}
+
+function StartRun({ form, workflowId, ticket, setTicket }: StartRunProps) {
+  const [description, setDescription] = useState(descriptionDraft);
   // Every answer of the Core brings a new form, so this also tells whether one is still awaited.
   const [submitted, setSubmitted] = useState<StartForm>();
   return (
@@ -123,7 +146,7 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
       onSubmit={(event) => {
         event.preventDefault();
         setSubmitted(form);
-        vscode.postMessage({ type: "startRun", workflowId, ticket });
+        vscode.postMessage({ type: "startRun", workflowId, ticket, description });
       }}
     >
       <input
@@ -133,6 +156,16 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
         aria-label={form.ticketLabel}
         aria-invalid={form.error !== undefined}
       />
+      <textarea
+        rows={2}
+        value={description}
+        onChange={(event) => {
+          setDescription(event.target.value);
+          keepDescriptionDraft(event.target.value);
+        }}
+        placeholder={form.descriptionLabel}
+        aria-label={form.descriptionLabel}
+      />
       <button disabled={submitted === form}>{form.submitLabel}</button>
       {form.error && <span className="invalid" role="alert">{form.error}</span>}
     </form>
@@ -140,7 +173,7 @@ function StartRun({ form, workflowId }: { form: StartForm; workflowId: string })
 }
 
 /** Asks for a Workflow Recommendation, and shows it. */
-function Request({ request }: { request: RequestView }) {
+function Request({ request, ticket }: { request: RequestView; ticket: string }) {
   const [text, setText] = useState(() => vscode.getState()?.[REQUEST]?.[0] ?? "");
   // Every answer of the Core brings a new request view, so this also tells whether one is still awaited.
   const [submitted, setSubmitted] = useState<RequestView>();
@@ -169,12 +202,18 @@ function Request({ request }: { request: RequestView }) {
           {request.error && <span className="invalid" role="alert">{request.error}</span>}
         </div>
       </form>
-      {request.recommendation && <Recommendation recommendation={request.recommendation} />}
+      {request.recommendation && <Recommendation recommendation={request.recommendation} ticket={ticket} />}
     </section>
   );
 }
 
-function Recommendation({ recommendation }: { recommendation: RecommendationView }) {
+/** What the user typed in the start form goes before what the recommendation would start the Run with. */
+const withStartForm = (message: FromView, ticket: string): FromView =>
+  message.type === "startRun"
+    ? { ...message, ticket: ticket.trim() || message.ticket, description: descriptionDraft().trim() || message.description }
+    : message;
+
+function Recommendation({ recommendation, ticket }: { recommendation: RecommendationView; ticket: string }) {
   if ("raw" in recommendation) {
     return (
       <section className="card">
@@ -193,7 +232,7 @@ function Recommendation({ recommendation }: { recommendation: RecommendationView
           <p className="text">{reason}</p>
           <div className="submit">
             {actions.map(({ label, message }) => (
-              <button key={label} onClick={() => vscode.postMessage(message)}>
+              <button key={label} onClick={() => vscode.postMessage(withStartForm(message, ticket))}>
                 {label}
               </button>
             ))}

@@ -7,6 +7,8 @@ import { positionOf, type RunPosition, type StepState, type WorkflowRun } from "
 export interface RunProgress {
   id: string;
   ticket?: { label: string; url?: string };
+  /** What the work is about, in the user's words. */
+  description?: string;
 }
 
 const STATE_LABELS: Record<StepState, string> = { "in progress": "In progress", done: "Done", skipped: "Skipped" };
@@ -43,7 +45,11 @@ export function showProgress(
         return taken ? { ...edge, taken } : edge;
       }),
     },
-    run: { id: runId, ...(run.ticket && { ticket: { label: run.ticket, url: ticketUrl(run.ticket) } }) },
+    run: {
+      id: runId,
+      ...(run.ticket && { ticket: { label: run.ticket, url: ticketUrl(run.ticket) } }),
+      ...(run.description && { description: run.description }),
+    },
     ...(hint && { hint }),
   };
 }

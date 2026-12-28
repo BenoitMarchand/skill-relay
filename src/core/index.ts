@@ -20,7 +20,7 @@ import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type WorkflowGraph } from "./workflowGraph";
-import { choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
+import { aboutWork, choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
 import { messageOf } from "./yamlText";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
@@ -74,11 +74,15 @@ export interface AgentAdapter {
   /**
    * Starts a Skill, as `listSkills` names it, in this session. When there is no such session any more, in the only one the
    * user runs in this workspace. When that isn't clear, the command goes to the clipboard. When this session, or without it
-   * every one, runs where it can't be reached, the Agent is launched.
+   * every one, runs where it can't be reached, the Agent is launched, as `launch` does. The Skill is told what the work is about,
+   * if given.
    */
-  startSkill(skill: InstalledSkill, session: string | undefined): Promise<LaunchResult>;
-  /** Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. */
-  launch(skill: InstalledSkill): Promise<LaunchResult>;
+  startSkill(skill: InstalledSkill, session: string | undefined, about?: string): Promise<LaunchResult>;
+  /**
+   * Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. In
+   * the latter case the command is on the clipboard if it says what the work is about.
+   */
+  launch(skill: InstalledSkill, about?: string): Promise<LaunchResult>;
   /**
    * Installs or updates the instructions, then hands the Agent the request to follow them for, as `startSkill` does. But
    * when this session can't be reached, the only one that can is used before the Agent is launched. Unless it settles as
@@ -135,6 +139,7 @@ export type ViewState = {
 /** The texts of the form that starts a Workflow Run. */
 export interface StartForm {
   ticketLabel: string;
+  descriptionLabel: string;
   submitLabel: string;
   /** What is wrong with the Ticket that was submitted. */
   error?: string;
@@ -145,7 +150,7 @@ export type FromView =
   | { type: "ready" }
   | { type: "selectWorkflow"; workflowId: string }
   | { type: "selectRun"; runId: string }
-  | { type: "startRun"; workflowId: string; ticket: string }
+  | { type: "startRun"; workflowId: string; ticket: string; description?: string }
   /** What the user wants to do, to have a Workflow recommended for it. */
   | { type: "requestWorkflow"; text: string }
   | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
@@ -342,40 +347,49 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   /** Any start may launch the Agent. While one is under way, another Run or a setup starts nothing, so as not to launch it twice. */
   const oneAtATime =
-    (startIn: (skill: InstalledSkill) => Promise<LaunchResult>) =>
-    async (skill: InstalledSkill): Promise<LaunchResult | undefined> => {
+    (startIn: (skill: InstalledSkill, about?: string) => Promise<LaunchResult>) =>
+    async (skill: InstalledSkill, about?: string): Promise<LaunchResult | undefined> => {
       if (launching) return undefined;
       launching = true;
       try {
-        return await startIn(skill);
+        return await startIn(skill, about);
       } finally {
         launching = false;
       }
     };
-  const launch = oneAtATime((skill) => adapter.launch(skill));
-  const startInSession = (session: string | undefined) => oneAtATime((skill) => adapter.startSkill(skill, session));
+  const launch = oneAtATime((skill, about) => adapter.launch(skill, about));
+  const startInSession = (session: string | undefined) => oneAtATime((skill, about) => adapter.startSkill(skill, session, about));
 
   /** Starts one of a pack's Skills with this call to the Agent. Yields what the user should know, if anything. */
   const startByName = async (
     name: string,
     pack: SkillPack,
-    startIn: (skill: InstalledSkill) => Promise<LaunchResult | undefined>,
+    startIn: (skill: InstalledSkill, about?: string) => Promise<LaunchResult | undefined>,
+    about?: string,
   ): Promise<{ text: string; untilRunning?: boolean } | undefined> => {
     try {
       const skill = findInstalled(name, pack, await adapter.listSkills());
       if (!skill) return { text: translate("The Skill {0} is not installed in {1}", name, adapter.name) };
       const ranBefore = agentRunning;
-      const result = await startIn(skill);
+      const result = await startIn(skill, about);
       if (result === "clipboard") {
         return { text: translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name) };
       }
-      // An Agent that ran before, out of reach, says nothing about the launched one.
-      if (result === "unconfirmed" && (ranBefore || !agentRunning)) {
-        const text = translate(
-          "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
-          adapter.name,
-        );
-        return { text, untilRunning: true };
+      // An Agent that ran before, out of reach, says nothing about the launched one. One that got going just too late has its
+      // command, unless that was still to be typed.
+      if (result === "unconfirmed" && (about || ranBefore || !agentRunning)) {
+        const text = about
+          ? translate(
+              "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. The command that starts {1} is on the clipboard: paste it once {0} runs",
+              adapter.name,
+              name,
+            )
+          : translate(
+              "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
+              adapter.name,
+            );
+        // What is on the clipboard is still to be pasted once the Agent runs.
+        return { text, untilRunning: !about };
       }
       return undefined;
     } catch (error) {
@@ -387,7 +401,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const startSkill = async (
     runId: string,
     stepId: string,
-    startIn: (skill: InstalledSkill) => Promise<LaunchResult | undefined>,
+    startIn: (skill: InstalledSkill, about?: string) => Promise<LaunchResult | undefined>,
   ): Promise<void> => {
     const run = store?.runs.get(runId);
     const matched = run && match(run);
@@ -398,7 +412,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
     starting.add(runId);
     notices.clear(runId);
-    const problem = await startByName(position.step.skill, pack, startIn);
+    const problem = await startByName(position.step.skill, pack, startIn, aboutWork(matched.run, matched.workflow, position.step));
     starting.delete(runId);
     if (problem?.untilRunning) notices.setUntilRunning(runId, problem.text);
     else if (problem) notices.set(runId, problem.text);
@@ -532,6 +546,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             ? {
                 start: {
                   ticketLabel: translate("Ticket number or web address (optional)"),
+                  descriptionLabel: translate("What is it about? (optional)"),
                   submitLabel: translate("Start Workflow Run"),
                   ...(ticketError && { error: ticketError }),
                 },
@@ -543,7 +558,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       const refresh = () => view.post({ type: "state", state: state() });
       refreshers.add(refresh);
 
-      const start = async (workflowId: string, ticketText: string) => {
+      const start = async (workflowId: string, ticketText: string, description = "") => {
         const workflow = packs.workflows.find(({ id }) => id === workflowId);
         if (!workflow || !store) return;
         const ticket = readTicket(ticketText.trim());
@@ -551,7 +566,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           ticketError = translate("The Ticket must be a number or a web address");
           return;
         }
-        const runId = await store.add(startRun(workflow, ticket, new Date()));
+        const runId = await store.add(startRun(workflow, ticket, description.trim(), new Date()));
         activate(runId);
         viewed = { workflowId, runId };
         recommendations.clear();
@@ -561,7 +576,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         const request = text.trim();
         if (!request || packs.workflows.length === 0) return;
         const instructions = recommenderInstructions(packs.workflows);
-        await recommendations.request(() => adapter.ask(instructions, request, lastSession));
+        await recommendations.request(request, () => adapter.ask(instructions, request, lastSession));
       };
 
       const answer = async (runId: string, roundId: string, answers: string[]) => {
@@ -578,7 +593,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       const handleRunMessage = (message: FromView): Promise<void> | undefined => {
         switch (message.type) {
           case "startRun":
-            return start(message.workflowId, message.ticket);
+            return start(message.workflowId, message.ticket, message.description);
           case "requestWorkflow":
             return requestWorkflow(message.text);
           case "finishStep":

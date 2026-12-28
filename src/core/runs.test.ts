@@ -136,6 +136,24 @@ describe("Starting a Workflow Run", () => {
     expect(shown().run).toMatchObject({ ticket: { label: "#4" } });
   });
 
+  test("a Run keeps the description it was started with, next to its Ticket", async () => {
+    const { files, repo } = memoryRepo();
+    const { send, shown } = await open(repo);
+    expect(shown()).toMatchObject({ start: { descriptionLabel: "What is it about? (optional)" } });
+    await send({ type: "startRun", workflowId: "feature", ticket: "4", description: "  Add: a field\n\n# not a comment " });
+    const [saved] = Object.values(savedFiles(files));
+    expect(parse(saved)).toMatchObject({ ticket: "#4", description: "Add: a field\n\n# not a comment" });
+    // Tells the view that the text it was given is in a Run now.
+    expect(shown().run?.description).toBe("Add: a field\n\n# not a comment");
+  });
+
+  test("a blank description is left out", async () => {
+    const { files, repo } = memoryRepo();
+    const { send } = await open(repo);
+    await send({ type: "startRun", workflowId: "feature", ticket: "", description: " \n" });
+    expect(parse(Object.values(savedFiles(files))[0])).not.toHaveProperty("description");
+  });
+
   test("needs no Ticket", async () => {
     const { files, repo } = memoryRepo();
     const { send, shown } = await open(repo);

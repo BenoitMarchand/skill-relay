@@ -9,9 +9,9 @@ const LAUNCH = "Launch Fake Agent and start";
 const fromPlugin = (name: string): InstalledSkill => ({ name, namespace: "mattpocock-skills" });
 
 /** Opens VS Code on a repo with one Run, which the user opens. */
-async function openRun({ steps = { grill: "in progress" } as object, installed = ["grill-with-docs", "prototype"].map(fromPlugin) } = {}) {
+async function openRun({ about = {} as object, steps = { grill: "in progress" } as object, installed = ["grill-with-docs", "prototype"].map(fromPlugin) } = {}) {
   const files: Record<string, string> = {
-    ".skill-relay/runs/run.yaml": JSON.stringify({ workflow: "new-feature", startedAt: "2026-12-22T14:30:05Z", steps }),
+    ".skill-relay/runs/run.yaml": JSON.stringify({ workflow: "new-feature", startedAt: "2026-12-22T14:30:05Z", ...about, steps }),
   };
   const repo: RepoFiles = {
     list: async () => ["run.yaml"],
@@ -21,6 +21,8 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
   };
   const started: { skill: InstalledSkill; session?: string }[] = [];
   const launched: InstalledSkill[] = [];
+  /** What the Agent was told about the work, at each start or launch. */
+  const told: (string | undefined)[] = [];
   const agent = {
     startSkill: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
     launch: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
@@ -33,8 +35,8 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
       listSkills: async () => installed,
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async () => "session",
-      startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
-      launch: (skill) => (launched.push(skill), agent.launch()),
+      startSkill: (skill, session, about) => (started.push({ skill, session }), told.push(about), agent.startSkill()),
+      launch: (skill, about) => (launched.push(skill), told.push(about), agent.launch()),
       ask: async () => "session",
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,
@@ -66,6 +68,7 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
     agent,
     started,
     launched,
+    told,
     shown,
     action,
     emit: (event: AgentEvent) => emit(event),
@@ -152,6 +155,38 @@ describe("Starting the current Step's Skill", () => {
     const { click, started } = await openRun();
     await Promise.all([click(START), click(START)]);
     expect(started).toHaveLength(1);
+  });
+});
+
+describe("Telling the Agent what the Run is about", () => {
+  const about = { ticket: "#52", description: "The form has no text field.\n\nAdd one." };
+
+  test.each([
+    ["its Ticket", { ticket: "#52" }, "#52"],
+    ["its description", { description: about.description }, about.description],
+    ["both", about, `#52\n\n${about.description}`],
+    ["nothing, when the Run says nothing", {}, undefined],
+  ])("the first Step's Skill gets %s, whether the Agent runs or is launched", async (_, given, expected) => {
+    const { click, emit, told } = await openRun({ about: given });
+    await click(START);
+    emit({ type: "running", running: false });
+    await click(LAUNCH);
+    expect(told).toEqual([expected, expected]);
+  });
+
+  test("later Steps don't get it, since their Skills may take it for something else", async () => {
+    const { click, told } = await openRun({ about, steps: { grill: "done", prototype: "in progress" } });
+    await click(START);
+    expect(told).toEqual([undefined]);
+  });
+
+  test("a launch that doesn't get going says that it is on the clipboard", async () => {
+    const { click, agent, emit, shown } = await openRun({ about });
+    emit({ type: "running", running: false });
+    // It may get going just too late.
+    agent.launch = async () => (emit({ type: "running", running: true }), "unconfirmed");
+    await click(LAUNCH);
+    expect(shown().notice).toContain("The command that starts grill-with-docs is on the clipboard: paste it once Fake Agent runs");
   });
 });
 
