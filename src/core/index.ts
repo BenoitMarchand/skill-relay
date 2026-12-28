@@ -8,8 +8,8 @@ import { Notices } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
-import { ProgressFile } from "./progressFile";
-import { listProgress, progressInstructions } from "./progressList";
+import { numberedFile, PROGRESS_FILE, ProgressFiles, RUNS_FILE } from "./progressFiles";
+import { listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions } from "./progressList";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
@@ -41,7 +41,7 @@ export interface InstalledSkill {
 
 /** Something that happened in the Agent's session. */
 export type AgentEvent =
-  | { type: "skillStarted"; skill: InstalledSkill; startedBy: SkillStarter; /** When known. */ session?: string }
+  | { type: "skillStarted"; skill: InstalledSkill; startedBy: SkillStarter; /** When known. */ session?: string; /** What the user typed after the Skill's command. */ args?: string }
   /** Text the Agent wrote to the user. When it ends the Agent's turn, the Agent now waits for the user. */
   | { type: "agentMessage"; text: string; endsTurn: boolean; session: string }
   /** The user wrote to the Agent, whether by hand or through `sendAnswers`. */
@@ -218,7 +218,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   /** As of the last refresh of the setup. */
   let installedSkills: InstalledSkill[] = [];
-  const progressFile = repo && new ProgressFile(repo, translate);
+  const progressFiles = repo && new ProgressFiles(repo, translate);
+  /** What the user types to see their progress. */
+  const progressCommand = adapter.commandOf({ name: PROGRESS_SKILL });
+  let skillInstalled = false;
+  /** Make each open view show a Run. */
+  const runViewers = new Set<(runId: string) => void>();
   /** The Agent's sessions that are about to reply with the list, which is no part of their work. */
   const listing = new Set<string>();
 
@@ -233,37 +238,73 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     return run?.ok ? packs.withWorkflow(run.run.workflow) : undefined;
   };
 
-  /** Keeps the list that the Agent shows on request in line with the active Run. */
-  const publishProgress = (): void => {
-    const run = activeRunId === undefined ? undefined : store?.runs.get(activeRunId);
-    if (activeRunId === undefined || !run) {
-      progressFile?.showNoRun(translate("There is no active Workflow Run. Start or open one in Skill Relay, in VS Code"));
-      return;
-    }
+  const summariseRuns = (): RunSummary[] => listRuns(store?.runs ?? new Map(), match, translate);
+  /** In the order of their numbers: oldest first, so that a new Run doesn't change those of the others. */
+  const unfinishedRuns = (): RunSummary[] => summariseRuns().filter(({ state }) => state === "unfinished").reverse();
+
+  const progressOf = (runId: string, run: LoadedRun): string => {
     const matched = match(run);
-    const pack = packOf(activeRunId);
-    if (!matched.ok || !pack) {
-      progressFile?.showRun(translate("The Workflow Run {0} can't be opened", activeRunId));
-      return;
-    }
+    const pack = packOf(runId);
+    if (!matched.ok || !pack) return translate("The Workflow Run {0} can't be opened", runId);
     const commandOf = (name: string) => {
       const skill = findInstalled(name, pack, installedSkills);
       return skill && adapter.commandOf(skill);
     };
-    progressFile?.showRun(listProgress(matched.run, matched.workflow, commandOf, translate));
+    return listProgress(matched.run, matched.workflow, commandOf, translate);
+  };
+
+  /** Keeps what the Agent shows on request in line with the Runs. */
+  const publishProgress = (): void => {
+    if (!store) return;
+    const active = activeRunId === undefined ? undefined : store.runs.get(activeRunId);
+    const unfinished = unfinishedRuns();
+    const seeList = `\`${progressCommand} list\``;
+    const texts = new Map(unfinished.map(({ id }, i) => [numberedFile(i + 1), progressOf(id, store.runs.get(id)!)]));
+    const list = listUnfinished(unfinished, activeRunId, progressCommand, translate);
+    if (unfinished.length > 0) texts.set(RUNS_FILE, list);
+    if (activeRunId !== undefined && active) {
+      const others = unfinished.some(({ id }) => id !== activeRunId);
+      const more = others ? `\n\n${translate("More unfinished Workflow Runs: {0}", seeList)}` : "";
+      texts.set(PROGRESS_FILE, progressOf(activeRunId, active) + more);
+    } else if (unfinished.length > 0) {
+      texts.set(PROGRESS_FILE, `${translate("There is no active Workflow Run")}\n\n${list}`);
+    }
+    progressFiles?.show(texts, (path) => {
+      if (path === PROGRESS_FILE) return translate("There is no active Workflow Run. Start or open one in Skill Relay, in VS Code");
+      if (path === RUNS_FILE) return translate("There is no unfinished Workflow Run");
+      return translate("There is no unfinished Workflow Run with this number. See {0}", seeList);
+    });
+
+    // After VS Code was reloaded, the user can switch to a Run before opening any.
+    if (unfinished.length > 0 && !skillInstalled) {
+      installProgressSkill().catch((error) => console.error("Skill Relay could not install its Skill:", error));
+    }
+  };
+
+  const installProgressSkill = (): Promise<void> => {
+    skillInstalled = true;
+    return adapter.install(progressInstructions(progressCommand));
   };
 
   const activate = (runId: string): void => {
     activeRunId = runId;
     publishProgress();
-    const instructions = progressInstructions();
-    adapter.install(instructions).catch((error) => {
-      notices.set(runId, translate("The Skill {0} could not be installed in {1}: {2}", adapter.commandOf(instructions), adapter.name, messageOf(error)));
+    installProgressSkill().catch((error) => {
+      notices.set(runId, translate("The Skill {0} could not be installed in {1}: {2}", progressCommand, adapter.name, messageOf(error)));
       refreshAll();
     });
   };
 
-  const summariseRuns = (): RunSummary[] => listRuns(store?.runs ?? new Map(), match, translate);
+  /** Follows what the user typed after the command that shows their progress: a number switches to that Run. */
+  const switchRun = (args: string, session: string | undefined): void => {
+    const run = /^\d+$/.test(args.trim()) ? unfinishedRuns()[Number(args) - 1] : undefined;
+    if (!run) return;
+    if (session !== undefined) sessions.set(run.id, session);
+    activate(run.id);
+    for (const show of runViewers) show(run.id);
+    refreshAll();
+  };
+
   const finishListeners = new Set<(run: RunSummary) => void>();
 
   /** Changes a Run, unless it doesn't fit its Workflow. */
@@ -388,10 +429,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return refreshAll();
     }
     const runId = activeRunId;
-    if (event.type === "skillStarted" && event.session !== undefined) {
-      const { name, namespace } = event.skill;
-      if (namespace === undefined && name === progressInstructions().name) listing.add(event.session);
-      else listing.delete(event.session);
+    if (event.type === "skillStarted") {
+      const { skill, session, startedBy, args } = event;
+      const showsProgress = skill.namespace === undefined && skill.name === PROGRESS_SKILL;
+      if (session !== undefined && showsProgress) listing.add(session);
+      else if (session !== undefined) listing.delete(session);
+      if (showsProgress) return startedBy === "user" && args ? switchRun(args, session) : undefined;
     }
     if (event.type === "userMessage") listing.delete(event.session);
     if (event.type === "agentMessage" && listing.has(event.session)) {
@@ -429,6 +472,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     attachView(view: ViewPort) {
       let viewed: { workflowId?: string; runId?: string } = {};
       let ticketError: string | undefined;
+      const showRun = (runId: string) => {
+        const run = store?.runs.get(runId);
+        // The Workflow is what remains to show once the Run is deleted.
+        viewed = { runId, ...(run?.ok && { workflowId: run.run.workflow }) };
+      };
+      runViewers.add(showRun);
 
       const state = (): ViewState => {
         const { workflows } = packs;
@@ -555,9 +604,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             if (exists) viewed = { workflowId: message.workflowId };
           }
           if (message.type === "selectRun" && store?.runs.has(message.runId)) {
-            const run = store.runs.get(message.runId);
-            // The Workflow is what remains to show once the Run is deleted.
-            viewed = { runId: message.runId, ...(run?.ok && { workflowId: run.run.workflow }) };
+            showRun(message.runId);
             // Looking back at a finished Run doesn't stop the work on another one.
             if (!isFinished(message.runId)) activate(message.runId);
           }
@@ -571,6 +618,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         /** Call once the view is closed. */
         detach(): void {
           refreshers.delete(refresh);
+          runViewers.delete(showRun);
         },
       };
     },
@@ -580,14 +628,14 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       if (await packs.load()) refreshAll();
     },
 
-    /** Call every minute or so: the time in the list tells the user how fresh it is. */
+    /** Call every minute or so: the time in the lists tells the user how fresh it is. */
     async renewProgress(): Promise<void> {
-      await progressFile?.renew();
+      await progressFiles?.renew();
     },
 
     /** Call when VS Code closes: nothing follows the Agent from then on. */
     async close(): Promise<void> {
-      await progressFile?.close(translate("Skill Relay is not running in VS Code, so this may be out of date"));
+      await progressFiles?.close(translate("Skill Relay is not running in VS Code, so this may be out of date"));
     },
 
     /** Reads the Workflow Runs saved in the repo. */
