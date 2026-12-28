@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { LaunchResult, SentTo } from "../core";
-import { inProjects, isRunning, notedSessions, type RunningSession } from "./claudeCodeRunning";
+import { inProjects, isRunning, notedSessions, runningIn, type RunningSession } from "./claudeCodeRunning";
 
 /** A request to follow a Skill for, in the two ways to put it to Claude Code. */
 export interface SkillRequest {
@@ -87,21 +87,38 @@ export function createTerminalSender({
   const inTerminal = (located: LocatedSession[]) => located.filter((session): session is TerminalSession => !!session.terminal);
 
   /** Without the session, or once it has ended, takes the only one running in this workspace's terminals. */
+  const choose = async (located: LocatedSession[], session: string | undefined): Promise<TerminalSession | undefined> => {
+    const known = located.find(({ sessionId }) => sessionId === session);
+    const candidates = inTerminal(known ? [known] : await inProjects(located, projectDirs));
+    return candidates.length === 1 ? candidates[0] : undefined;
+  };
   const findSession = async (session: string | undefined): Promise<TerminalSession | undefined> => {
-    const found = await search(async (located) => {
-      const known = located.find(({ sessionId }) => sessionId === session);
-      const candidates = inTerminal(known ? [known] : await inProjects(located, projectDirs));
-      return candidates.length === 1 ? candidates[0] : undefined;
-    });
+    const found = await search((located) => choose(located, session));
     // The Skill's work is there to watch, and may be out of sight.
     found?.terminal.show(true);
     return found;
+  };
+  /**
+   * This session, or else the only one in this workspace's terminals. "none" when Claude Code surely runs in none of them.
+   * Looks for the terminals only once, since that takes a while.
+   */
+  const findAnySession = async (session: string | undefined): Promise<TerminalSession | "none" | undefined> => {
+    const running = await isRunning(configDir, projectDirs);
+    if (running === false) return "none";
+    let none = false;
+    const found = await search(async (located) => {
+      none = !!running && inTerminal(await inProjects(located, projectDirs)).length === 0;
+      return none ? undefined : (await choose(located, session)) ?? (await choose(located, undefined));
+    });
+    found?.terminal.show(true);
+    return none ? "none" : found;
   };
   const sendCommand = async (command: string, session: string | undefined): Promise<SentTo> =>
     send(command, (await findSession(session))?.terminal);
 
   /** Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells whether a session shows up in time. */
   const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; started: boolean }> => {
+    const before = (await runningIn(configDir, projectDirs)) ?? [];
     const terminal = openTerminal({ name: "Claude Code", cwd: projectDirs[0] });
     terminal.show(true);
     // Through the user's shell, which knows where `claude` is.
@@ -109,7 +126,8 @@ export function createTerminalSender({
     terminal.sendText(["claude", ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
     for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
-      if (await isRunning(configDir, projectDirs)) return { terminal, started: true };
+      const running = (await runningIn(configDir, projectDirs)) ?? [];
+      if (running.some((pid) => !before.includes(pid))) return { terminal, started: true };
     }
     return { terminal, started: false };
   };
@@ -131,18 +149,21 @@ export function createTerminalSender({
       return started ? "session" : "unconfirmed";
     },
 
-    /** Launches Claude Code when it isn't running. The request is typed there: a shell could run parts of it. */
+    /**
+     * Launches Claude Code when it doesn't run in VS Code's terminals: a request doesn't depend on the conversation, so any
+     * session will do. The request is typed there, since a shell could run parts of it.
+     */
     async sendRequest({ command, instructions, changedAt, request }: SkillRequest, session: string | undefined): Promise<LaunchResult> {
       // Claude Code would ask for permission to read the Skill's file.
       const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
       const toClipboard = () => clipboard.writeText(withInstructions);
-      if ((await isRunning(configDir, projectDirs)) === false) {
+      const found = await findAnySession(session);
+      if (found === "none") {
         const { terminal, started } = await launchWith();
         if (started) await typeRequest(command, request, terminal);
         else await toClipboard();
         return started ? "session" : "unconfirmed";
       }
-      const found = await findSession(session);
       if (!found) {
         await toClipboard();
         return "clipboard";
@@ -193,7 +214,10 @@ async function locateSessions(configDir: string, terminals: readonly Terminal[])
     return undefined;
   };
   // The note of a process that has ended may still be there.
-  return sessions.filter(({ pid }) => parents.has(pid)).map((session) => ({ ...session, terminal: terminalOf(session.pid) }));
+  // One in the background may descend from a terminal, but doesn't read what is typed there.
+  return sessions
+    .filter(({ pid }) => parents.has(pid))
+    .map((session) => ({ ...session, terminal: session.inBackground ? undefined : terminalOf(session.pid) }));
 }
 
 /** The parent of every process on this machine, by process id. */

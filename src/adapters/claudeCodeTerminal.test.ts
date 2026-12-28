@@ -16,10 +16,12 @@ afterEach(() => rmSync(configDir, { recursive: true, force: true }));
 /** The folder open in VS Code. */
 const projectDir = () => join(configDir, "project");
 /** A session that Claude Code runs in this process. This test's own process stands in for it. */
-const running = (sessionId: string, pid = process.pid, cwd = projectDir(), startedAt = Date.now() + 60_000) => {
+const running = (sessionId: string, pid = process.pid, cwd = projectDir(), startedAt = Date.now() + 60_000, kind = "interactive") => {
   mkdirSync(join(configDir, "sessions"), { recursive: true });
-  writeFileSync(join(configDir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId, cwd, startedAt }));
+  writeFileSync(join(configDir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId, cwd, startedAt, kind }));
 };
+/** A session that goes on without any terminal. */
+const runningInBackground = (sessionId: string, pid: number) => running(sessionId, pid, projectDir(), 0, "bg");
 /** Records everything typed, with Enter as `\r` like VS Code does. */
 const fakeTerminal = (processId: number | undefined) => {
   const typed: string[] = [];
@@ -169,6 +171,12 @@ describe("Launching Claude Code", () => {
     expect(opened).toMatchObject([{ typed: ['claude " /team:tdd" --remote-control\r'] }]);
   });
 
+  test("a session in the background doesn't keep it from starting, nor count as the one that has started", async () => {
+    runningInBackground("background", process.ppid);
+    expect(await launch(tdd)).toMatchObject({ result: "unconfirmed", opened: [{}] });
+    expect(await launch(tdd, () => running("new"))).toMatchObject({ result: "session", opened: [{}] });
+  });
+
   test("it is unconfirmed when no session shows up", async () => {
     expect(await launch(tdd)).toMatchObject({ result: "unconfirmed", opened: [{}] });
   });
@@ -202,6 +210,13 @@ describe("Telling whether Claude Code runs in the workspace", () => {
     await vi.waitFor(() => expect(events).toEqual(said(false, true)));
     rmSync(join(configDir, "sessions", `${process.pid}.json`));
     await vi.waitFor(() => expect(events).toEqual(said(false, true, false)));
+    stop();
+  });
+
+  test("a session in the background doesn't count", async () => {
+    runningInBackground("background", process.pid);
+    const { events, stop } = follow();
+    await vi.waitFor(() => expect(events).toEqual(said(false)));
     stop();
   });
 
@@ -261,10 +276,45 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
   });
 
   test("without a clear terminal the whole request goes to the clipboard", async () => {
-    running("mine");
-    const { adapter, copied } = adapterFor([]);
-    expect(await adapter.ask(instructions, REQUEST, "mine")).toBe("clipboard");
+    running("one");
+    running("two", process.ppid);
+    const terminals = [process.pid, process.ppid].map(fakeTerminal);
+    const { adapter, copied } = adapterFor(terminals);
+    expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("clipboard");
     expect(copied).toEqual([COMPLETE]);
+    expect(terminals.flatMap(({ typed }) => typed)).toEqual([]);
+  });
+
+  test("the only session in VS Code's terminals is used when the known one can't be reached", async () => {
+    runningInBackground("mine", process.ppid);
+    running("other");
+    const terminal = fakeTerminal(process.pid);
+    expect(await adapterFor([terminal]).adapter.ask(instructions, REQUEST, "mine")).toBe("session");
+    expect(terminal.typed).toEqual(["/relay-ask", pasted(` ${REQUEST}`), "\r"]);
+  });
+
+  test("nothing is typed into the terminal that a session in the background was started from", async () => {
+    runningInBackground("background", process.pid);
+    running("elsewhere", process.ppid);
+    const terminal = fakeTerminal(process.pid);
+    const { adapter } = adapterFor([terminal], () => fakeTerminal(undefined));
+    expect(await adapter.ask(instructions, REQUEST, "background")).toBe("unconfirmed");
+    expect(await adapter.sendAnswers("1. Yes", "background")).toBe("clipboard");
+    expect(terminal.typed).toEqual([]);
+  });
+
+  test("Claude Code is launched when it only runs outside VS Code's terminals, and the request waits for the new session", async () => {
+    running("mine", process.ppid);
+    const unrelated = fakeTerminal(999_999_999);
+    const silent = adapterFor([unrelated], () => fakeTerminal(undefined));
+    expect(await silent.adapter.ask(instructions, REQUEST, "mine")).toBe("unconfirmed");
+    expect(silent.copied).toEqual([COMPLETE]);
+
+    const opened = fakeTerminal(undefined);
+    const { adapter, copied } = adapterFor([unrelated], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
+    expect(await adapter.ask(instructions, REQUEST, "mine")).toBe("session");
+    expect(opened.typed).toEqual(["claude\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
+    expect([...copied, ...unrelated.typed]).toEqual([]);
   });
 
   test("Claude Code is launched first when it isn't running", async () => {

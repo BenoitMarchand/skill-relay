@@ -9,6 +9,8 @@ export interface RunningSession {
   cwd: string;
   /** In milliseconds, as for `Date`. */
   startedAt: number;
+  /** It goes on without a terminal, even after VS Code is closed. */
+  inBackground: boolean;
 }
 
 /** Undefined when Claude Code has never noted down any. The note of a process that has ended may still be there. */
@@ -17,9 +19,9 @@ export async function notedSessions(configDir: string): Promise<RunningSession[]
   const files = (await ifExists(readdir(folder)))?.filter((name) => name.endsWith(".json"));
   const notes = files && (await Promise.all(
     // One that is being written can't be read. It is then as if that session wasn't running.
-    files.map((name) => readJson<Partial<RunningSession>>(join(folder, name)).catch(() => undefined)),
+    files.map((name) => readJson<Partial<RunningSession> & { kind?: string }>(join(folder, name)).catch(() => undefined)),
   ));
-  return notes?.flatMap((note) => (note?.pid && note.sessionId ? [{ pid: note.pid, sessionId: note.sessionId, cwd: note.cwd ?? "", startedAt: note.startedAt ?? 0 }] : []));
+  return notes?.flatMap((note) => (note?.pid && note.sessionId ? [{ pid: note.pid, sessionId: note.sessionId, cwd: note.cwd ?? "", startedAt: note.startedAt ?? 0, inBackground: note.kind === "bg" }] : []));
 }
 
 export async function inProjects<T extends RunningSession>(sessions: T[], projectDirs: string[]): Promise<T[]> {
@@ -27,10 +29,18 @@ export async function inProjects<T extends RunningSession>(sessions: T[], projec
   return sessions.filter(({ cwd }) => folders.some((folder) => relative(folder, cwd) === ""));
 }
 
+/** The processes that run Claude Code in these projects, in any terminal. Undefined when there is no telling. */
+export async function runningIn(configDir: string, projectDirs: string[]): Promise<number[] | undefined> {
+  const sessions = await notedSessions(configDir);
+  if (!sessions) return undefined;
+  const inTerminals = (await inProjects(sessions, projectDirs)).filter(({ inBackground }) => !inBackground);
+  return inTerminals.map(({ pid }) => pid).filter(isAlive);
+}
+
 /** Whether Claude Code runs in one of these projects, in any terminal. Undefined when there is no telling. */
 export async function isRunning(configDir: string, projectDirs: string[]): Promise<boolean | undefined> {
-  const sessions = await notedSessions(configDir);
-  return sessions && (await inProjects(sessions, projectDirs)).some(({ pid }) => isAlive(pid));
+  const running = await runningIn(configDir, projectDirs);
+  return running && running.length > 0;
 }
 
 /** Calls back with whether Claude Code runs in these projects, at first and at each change. Returns a function that stops this. */
