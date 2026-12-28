@@ -6,7 +6,7 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 ### Fixed
 
-- "Start in Claude Code" launches Claude Code in a new terminal when it only runs outside VS Code, instead of leaving the command on the clipboard (#51)
+- "Start in Claude Code", and running a Skill Pack's setup, launch Claude Code in a new terminal when the session to use runs outside VS Code, instead of leaving the command on the clipboard (#51)
 
 ## [0.4.0] - 2026-12-28
 

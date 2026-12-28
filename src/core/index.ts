@@ -73,16 +73,16 @@ export interface AgentAdapter {
   sendAnswers(text: string, session: string): Promise<SentTo>;
   /**
    * Starts a Skill, as `listSkills` names it, in this session. When there is no such session any more, in the only one the
-   * user runs in this workspace. When that isn't clear, the command goes to the clipboard. When the Agent runs nowhere it
-   * can be reached, it is launched.
+   * user runs in this workspace. When that isn't clear, the command goes to the clipboard. When this session, or without it
+   * every one, runs where it can't be reached, the Agent is launched.
    */
   startSkill(skill: InstalledSkill, session: string | undefined): Promise<LaunchResult>;
   /** Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. */
   launch(skill: InstalledSkill): Promise<LaunchResult>;
   /**
-   * Installs or updates the instructions, then hands the Agent the request to follow them for: in this session or else as
-   * `startSkill` does, launching the Agent when it isn't running. Unless it settles as "session", the request is on the
-   * clipboard.
+   * Installs or updates the instructions, then hands the Agent the request to follow them for, as `startSkill` does. But
+   * when this session can't be reached, the only one that can is used before the Agent is launched. Unless it settles as
+   * "session", the request is on the clipboard.
    */
   ask(instructions: AgentInstructions, request: string, session: string | undefined): Promise<LaunchResult>;
   /** Installs or updates the instructions as something the user can start by name, and the Agent never starts by itself. */
@@ -340,16 +340,20 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       return moved;
     });
 
-  const launch = async (skill: InstalledSkill): Promise<LaunchResult | undefined> => {
-    // Another Run may be launching it.
-    if (launching) return undefined;
-    launching = true;
-    try {
-      return await adapter.launch(skill);
-    } finally {
-      launching = false;
-    }
-  };
+  /** Any start may launch the Agent. While one is under way, another Run or a setup starts nothing, so as not to launch it twice. */
+  const oneAtATime =
+    (startIn: (skill: InstalledSkill) => Promise<LaunchResult>) =>
+    async (skill: InstalledSkill): Promise<LaunchResult | undefined> => {
+      if (launching) return undefined;
+      launching = true;
+      try {
+        return await startIn(skill);
+      } finally {
+        launching = false;
+      }
+    };
+  const launch = oneAtATime((skill) => adapter.launch(skill));
+  const startInSession = (session: string | undefined) => oneAtATime((skill) => adapter.startSkill(skill, session));
 
   /** Starts one of a pack's Skills with this call to the Agent. Yields what the user should know, if anything. */
   const startByName = async (
@@ -582,7 +586,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
               finishStep(run, workflow, message.stepId, message.state),
             );
           case "startSkill":
-            return startSkill(message.runId, message.stepId, (skill) => adapter.startSkill(skill, sessions.get(message.runId)));
+            return startSkill(message.runId, message.stepId, startInSession(sessions.get(message.runId)));
           case "launchAgent":
             return startSkill(message.runId, message.stepId, launch);
           case "sendAnswers":
@@ -728,7 +732,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       const skill = setup && neededSetupSkill(setup);
       if (!skill || settingUp) return undefined;
       settingUp = true;
-      const problem = await startByName(skill, setup.pack, agentRunning ? (found) => adapter.startSkill(found, lastSession) : launch);
+      const problem = await startByName(skill, setup.pack, agentRunning ? startInSession(lastSession) : launch);
       settingUp = false;
       return problem?.text;
     },

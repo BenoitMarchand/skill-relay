@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -131,9 +132,16 @@ describe("Starting a Skill in Claude Code", () => {
     },
   );
 
+  test("the known session is used even when it has moved to another folder, and one runs outside the terminals", async () => {
+    running("mine", process.pid, join(projectDir(), "packages"));
+    running("outside", process.ppid);
+    const terminal = fakeTerminal(process.pid);
+    expect(await start("mine", [terminal])).toEqual({ sentTo: "session", copied: [] });
+    expect(terminal.typed).toEqual(typedCommand("/team:tdd"));
+  });
+
   test.each([
     ["several sessions could be meant", undefined, () => (running("one"), running("two", process.ppid)), () => [process.pid, process.ppid]],
-    ["the known session runs outside the terminals", "mine", () => (running("mine", process.ppid), running("other")), () => [process.pid]],
   ])("its command goes to the clipboard when %s", async (_, session, prepare, pids) => {
     prepare();
     const terminals = pids().map(fakeTerminal);
@@ -187,24 +195,24 @@ describe("Launching Claude Code", () => {
     expect(terminal.typed).toHaveLength(2);
   });
 
-  test("starting a Skill launches it when it only runs outside VS Code's terminals", async () => {
-    running("outside", process.ppid);
-    const unrelated = fakeTerminal(999_999_999);
+  test.each([
+    ["it only runs outside VS Code's terminals", "outside", () => running("outside", process.ppid)],
+    ["the only session runs in another project", undefined, () => running("elsewhere", process.pid, configDir)],
+    ["the known session runs outside VS Code's terminals, even with another one in them", "outside", () => (running("outside", process.ppid), running("other"))],
+  ])("starting a Skill launches it when %s", async (_, session, prepare) => {
+    prepare();
+    const terminal = fakeTerminal(process.pid);
     const opened = fakeTerminal(undefined);
-    const { adapter, copied } = adapterFor([unrelated], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new")) }));
-    expect(await adapter.startSkill(tdd, "outside")).toBe("session");
-    expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
-    expect([...copied, ...unrelated.typed]).toEqual([]);
-  });
-
-  test("starting a Skill launches it when the only session runs in another project", async () => {
-    running("elsewhere", process.ppid, configDir);
-    const terminal = fakeTerminal(process.ppid);
-    const opened = fakeTerminal(undefined);
-    const { adapter, copied } = adapterFor([terminal], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new")) }));
-    expect(await adapter.startSkill(tdd, undefined)).toBe("session");
-    expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
-    expect([...copied, ...terminal.typed]).toEqual([]);
+    // The new session needs a living process of its own, which the others don't use.
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
+    try {
+      const { adapter, copied } = adapterFor([terminal], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new", child.pid)) }));
+      expect(await adapter.startSkill(tdd, session)).toBe("session");
+      expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
+      expect([...copied, ...terminal.typed]).toEqual([]);
+    } finally {
+      child.kill();
+    }
   });
 
   test("a Skill's name can't run anything else in the shell", async () => {

@@ -155,6 +155,20 @@ describe("Starting the current Step's Skill", () => {
   });
 });
 
+describe("Starting Skills from two places at once", () => {
+  test.each([true, false])("the Agent isn't launched twice (running elsewhere: %s)", async (running) => {
+    const setup = "setup-matt-pocock-skills";
+    const { core, click, emit, started, launched } = await openRun({ installed: ["grill-with-docs", setup].map(fromPlugin) });
+    await core.refreshSetup();
+    emit({ type: "running", running });
+    await Promise.all([click(running ? START : LAUNCH), core.runSetup("default")]);
+    expect([...started, ...launched]).toHaveLength(1);
+    // It is only held back meanwhile.
+    await core.runSetup("default");
+    expect([...started, ...launched]).toHaveLength(2);
+  });
+});
+
 describe("Launching the Agent when it isn't running", () => {
   const openWithoutAgent = async (options?: Parameters<typeof openRun>[0]) => {
     const run = await openRun(options);
