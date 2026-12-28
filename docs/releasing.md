@@ -27,7 +27,7 @@ Semantic Versioning, without suffixes such as `-beta` (the Marketplace rejects t
 
 `npm run package` builds the extension into `skill-relay-<version>.vsix`, which git ignores. To try it in your own VS Code, run `code --install-extension <file> --force`, or choose "Install from VSIX…" in the `…` menu of the Extensions view, then reload the window.
 
-`npm run install-local` builds `skill-relay-local.vsix` from the current branch and installs it, replacing the installed version. It carries the last release's number, so VS Code doesn't show which build it is. To go back to a release, install that release's `.vsix`.
+`npm run install-local` builds `skill-relay-local.vsix` from the current branch and installs it, replacing the installed version. Each build gets a version of its own: the last number is one higher than what is installed, or than the last release if that is newer. Only the installed copy has it: `package.json` keeps the last release's version, and a local `0.4.3` is not a release. The command says which commit it was built from. To go back to a release, install that release's `.vsix`.
 
 `.githooks/post-merge` runs it after each pull or merge that brings something into your local `develop`. Turn it on once per clone, with `git config core.hooksPath .githooks`. Git does not run it for a pull that rebases.
 
