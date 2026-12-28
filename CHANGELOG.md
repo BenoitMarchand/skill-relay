@@ -4,6 +4,8 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 ### Added
 
 - Skill Relay icon in the Activity Bar, opening the Workflow graph (#2)
