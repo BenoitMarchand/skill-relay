@@ -26,6 +26,8 @@ Semantic Versioning, without suffixes such as `-beta` (the Marketplace rejects t
 
 `npm run package` builds the extension into `skill-relay-<version>.vsix`, which git ignores. To try it in your own VS Code, run `code --install-extension <file> --force`, or choose "Install from VSIX…" in the `…` menu of the Extensions view, then reload the window.
 
+Build the `.vsix` you install for daily use from a release: builds in between all carry the last release's number, so nothing tells them apart.
+
 Only the files listed in `.vscodeignore` are packaged: add there any new file the extension needs at runtime.
 
 ## Releasing
