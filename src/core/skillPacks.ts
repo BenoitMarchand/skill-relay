@@ -155,6 +155,12 @@ export function isListedAs(listed: string, skill: InstalledSkill, pack: SkillPac
   return skill.name === name && (skill.namespace === undefined || skill.namespace === namespace);
 }
 
+/** The installed Skill that the pack lists under this name, rather its plugin's than one of the same name. */
+export function findInstalled(listed: string, pack: SkillPack, installed: InstalledSkill[]): InstalledSkill | undefined {
+  const candidates = installed.filter((skill) => isListedAs(listed, skill, pack));
+  return candidates.find(({ namespace }) => namespace !== undefined) ?? candidates[0];
+}
+
 /** How the pack lists this Skill. Undefined when it isn't one of the pack's. */
 export function listedName(skill: InstalledSkill, pack: SkillPack): string | undefined {
   const names = pack.skills.filter((listed) => isListedAs(listed, skill, pack));

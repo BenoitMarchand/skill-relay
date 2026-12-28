@@ -11,6 +11,8 @@ const fakeAdapter = (installed: string[] = []): AgentAdapter => ({
   startSkill: async () => "session",
   launch: async () => "session",
   ask: async () => "session",
+  install: async () => {},
+  commandOf: ({ name }) => `/${name}`,
   listSkills: async () =>
     installed.map((skill) => {
       const [name, namespace] = skill.split(":").reverse();
