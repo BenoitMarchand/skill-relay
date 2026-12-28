@@ -17,4 +17,4 @@ Early design. See the spec and tickets in [Issues](https://github.com/BenoitMarc
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Made by Orlika Labs.
