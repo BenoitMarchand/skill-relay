@@ -7,7 +7,7 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 ### Added
 
 - Skill Relay icon in the Activity Bar, opening the Workflow graph (#2)
-- About view stating that Skill Relay is not affiliated with or endorsed by Matt Pocock (#2)
+- About view stating that Skill Relay is made by Orlika Labs, and is not affiliated with or endorsed by Matt Pocock (#2, #10)
 - Default Skill Pack with five Default Workflows (New feature, Build a ticket, Bug fix, Refactor, PR review) that follow the flows mattpocock-skills recommends, each shown as a graph with its branches (#3, #25)
 - Steps can have a plain title and a description, shown in the graph along with the Skill's name. Those of the Default Workflows do. A graph too wide to be readable as a whole opens at the current Step (#25)
 - A Workflow Run that no longer fits its Workflow says that the Workflow may have changed (#25)

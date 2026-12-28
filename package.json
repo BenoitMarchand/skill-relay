@@ -3,7 +3,10 @@
   "displayName": "%displayName%",
   "description": "%description%",
   "version": "0.0.1",
-  "publisher": "BenoitMarchand",
+  "publisher": "orlikalabs",
+  "author": {
+    "name": "Orlika Labs"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
