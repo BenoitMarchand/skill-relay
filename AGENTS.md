@@ -2,6 +2,8 @@
 
 A VS Code extension that shows Workflows of agent Skills as a graph, recommends the right Workflow for a request, tracks progress through it, and turns a Skill's Question Rounds into Question Cards. See `GLOSSARY.md` for the domain language and `docs/adr/` for decisions.
 
+Read `docs/architecture.md` before changing anything in `src/`: the parts, the path of a Step's start and of an Agent event through them, and where each is tested.
+
 ## Project rules
 
 - The extension never calls an LLM directly; all reasoning runs in the user's own Agent (see `docs/adr/0001-no-direct-llm-calls.md`).

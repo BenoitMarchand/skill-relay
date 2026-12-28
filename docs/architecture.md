@@ -1,0 +1,46 @@
+# Architecture
+
+How the parts work together. The words in bold are defined in `GLOSSARY.md`.
+
+## Parts
+
+- **The Core** (`src/core`, entry point `index.ts`) makes every decision: which **Step** a **Workflow Run** is at, which session a **Skill** is started in, what the views show. It knows neither VS Code nor any particular **Agent**.
+- **The Agent Adapter** (`src/adapters`) is the only part that knows Claude Code: its files, its commands and the terminals it runs in. The interface it implements, `AgentAdapter`, is in the Core.
+- **The shell** (`src/extension.ts`) connects the Core to VS Code: sidebar, messages, settings, file watchers. VS Code's own messages, such as the offer to delete a finished Run, are here.
+- **The webview** (`src/webview/main.tsx`) draws the `ViewState` that the Core posts, and sends the user's actions back as `FromView` messages. It runs in a page of its own and shares only types with the rest.
+
+## The user starts a Step
+
+1. The webview sends `startSkill`, or `launchAgent` when the Agent isn't running.
+2. The Core checks that the Run is at that Step, finds the installed Skill, and picks the session last heard from in that Run. Only the first Step's Skill is told what the work is about (`aboutWork` in `workflowRun.ts`).
+3. The Adapter turns the Skill into a command. `claudeCodeTerminal.ts` looks for the terminal that runs this session, and either types the command there, opens a new terminal, or puts the command on the clipboard.
+4. The result comes back as a `LaunchResult`. The Core turns a problem into a notice on the Run.
+
+The Run hasn't moved yet: it moves only when the Agent reports that the Skill started, as below. That is why a Skill typed by hand moves it just as well.
+
+## The Agent does something
+
+1. Claude Code writes each session to a transcript. `claudeCodeSession.ts` polls these files and turns their entries into `AgentEvent`s. `claudeCodeRunning.ts` reads the notes that Claude Code keeps on its running processes, and tells whether it runs in this project.
+2. `handleAgentEvent` in the Core applies each event to the active Run: a started Skill moves it (`stepDetection.ts`), and a message may hold a **Question Round** (`openRounds.ts`) or a **Workflow Recommendation** (`recommendation.ts`).
+3. `RunStore` saves the Run, and the Core posts the new state to every view.
+
+## What is kept where
+
+| Place | What | Shared through Git |
+|---|---|---|
+| `.skill-relay/runs` | One file per Run. The files are the truth: teammates and Agents may change them | Yes, unless the user keeps them out |
+| `.skill-relay/packs` | The repo's own **Skill Packs** | Yes |
+| `.skill-relay/local` | Progress lists that the Agent shows, for this computer only | No |
+| The webview's state | What the user typed but hasn't sent | No |
+
+## What isn't obvious
+
+- **Text from the user never goes on a shell's command line**, since a shell could run parts of it. It is typed only once Claude Code runs in that terminal, or it goes to the clipboard.
+- **Claude Code's transcripts and notes are its own format** and may change without notice. Only the Adapter reads them, and it has to cope with anything missing.
+- **The Core posts the state often**, also while something is still being saved. A view can't take a new state to mean that its last action succeeded.
+
+## Where to test
+
+- **Core:** `src/core/*.test.ts`, with a fake Adapter that emits events and a repo held in memory. Most tests belong here.
+- **Adapter:** `src/adapters/*.test.ts`, with fake terminals and recorded transcripts in `fixtures`.
+- **The webview and the shell** have no tests of their own, so keep decisions out of them.
