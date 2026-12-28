@@ -41,6 +41,7 @@ async function open({
     list: async (folder) => Object.keys(files).flatMap((path) => (path.startsWith(`${folder}/`) ? [path.slice(folder.length + 1)] : [])),
     read: async (path) => files[path],
     write: async (path, text) => void (files[path] = text),
+    delete: async (path) => void delete files[path],
   };
   const agent = { installs: [] as AgentInstructions[], install: async () => {}, listSkills: async () => installed };
   let emit!: (event: AgentEvent) => void;

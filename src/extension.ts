@@ -15,6 +15,9 @@ const setting = (name: (typeof SETTINGS)[number]) =>
 /** Run by clicking a Run in the list; takes its id. */
 const OPEN_RUN = "skillRelay.openRun";
 
+/** Run from a Run in the list; takes the Run. */
+const DELETE_RUN = "skillRelay.deleteRun";
+
 /** Run by clicking the button of a Skill Pack; takes its id. */
 const RUN_SETUP = "skillRelay.runSetup";
 
@@ -110,6 +113,28 @@ export function activate(context: vscode.ExtensionContext): void {
     const problem = await core.runSetup(packId);
     if (problem) void vscode.window.showWarningMessage(problem);
   };
+  const deleteRun = async (run: RunSummary) => {
+    try {
+      await core.deleteRun(run.id);
+    } catch (error) {
+      showError(vscode.l10n.t("The Workflow Run could not be deleted: {0}", messageOf(error)));
+    }
+  };
+  const confirmDeleteRun = async (run: RunSummary) => {
+    const confirm = vscode.l10n.t("Delete");
+    const detail = [startOf(run), vscode.l10n.t("Its file will be deleted, with the Answers saved in it.")].filter(Boolean).join("\n");
+    const question = vscode.l10n.t("Delete the Workflow Run {0}?", nameOf(run));
+    if ((await vscode.window.showWarningMessage(question, { modal: true, detail }, confirm)) === confirm) await deleteRun(run);
+  };
+  const offerToDeleteRun = async (run: RunSummary) => {
+    const confirm = vscode.l10n.t("Delete");
+    const question = vscode.l10n.t(
+      "The Workflow Run {0} is finished. Do you want to delete it, with the Answers saved in it?",
+      nameOf(run),
+    );
+    const choice = await vscode.window.showInformationMessage(question, confirm, vscode.l10n.t("Keep"));
+    if (choice === confirm) await deleteRun(run);
+  };
   const setupSection = vscode.window.createTreeView("skillRelay.setup", { treeDataProvider: setupTree });
   const sections = [
     vscode.window.createTreeView("skillRelay.runs", { treeDataProvider: runsTree }),
@@ -154,6 +179,7 @@ export function activate(context: vscode.ExtensionContext): void {
     runsChanged,
     setupChanged,
     { dispose: core.onRunsChange(() => runsChanged.fire()) },
+    { dispose: core.onRunFinished((run) => void offerToDeleteRun(run)) },
     { dispose: core.onSetupChange(() => setupChanged.fire()) },
     { dispose: () => setupWatcher?.dispose() },
     // Skills are installed outside the repo, where nothing is watched, and so are the user's own Skill Packs.
@@ -163,6 +189,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidSaveTextDocument(({ uri }) => uri.path.includes(`/${SKILL_PACKS_FOLDER}/`) && loadSkillPacks()),
     vscode.commands.registerCommand("skillRelay.refreshSetup", loadSkillPacks),
     vscode.commands.registerCommand(RUN_SETUP, runSetup),
+    vscode.commands.registerCommand(DELETE_RUN, confirmDeleteRun),
     vscode.commands.registerCommand("skillRelay.reportIssue", () => reportIssue(context.extension.packageJSON, adapter)),
     { dispose: core.followAgent(showSaveError) },
     vscode.commands.registerCommand(OPEN_RUN, (runId: string) => {
@@ -206,14 +233,29 @@ async function reportIssue(manifest: { version: string; repository: { url: strin
   await vscode.commands.executeCommand("vscode.open", url);
 }
 
-function runItem({ id, title, status, ticket, startedAt }: RunSummary): vscode.TreeItem {
+/** Each state's icon. The status next to it says the same in words. */
+const RUN_ICONS: Record<RunSummary["state"], vscode.ThemeIcon> = {
+  unfinished: new vscode.ThemeIcon("circle-large-outline"),
+  finished: new vscode.ThemeIcon("pass-filled", new vscode.ThemeColor("testing.iconPassed")),
+  unreadable: new vscode.ThemeIcon("warning", new vscode.ThemeColor("list.warningForeground")),
+};
+
+const nameOf = ({ title, ticket }: RunSummary) => (ticket ? `"${title}" (${ticket})` : `"${title}"`);
+
+function startOf({ startedAt }: RunSummary): string | undefined {
+  if (!startedAt) return undefined;
+  const date = new Date(startedAt).toLocaleString(vscode.env.language, { dateStyle: "medium", timeStyle: "short" });
+  return vscode.l10n.t("Started {0}", date);
+}
+
+function runItem(run: RunSummary): vscode.TreeItem {
+  const { id, title, status, state, ticket } = run;
   const item = new vscode.TreeItem(title);
   item.id = id;
+  item.iconPath = RUN_ICONS[state];
+  item.contextValue = "run";
   item.description = ticket ? `${status} · ${ticket}` : status;
-  if (startedAt) {
-    const date = new Date(startedAt).toLocaleString(vscode.env.language, { dateStyle: "medium", timeStyle: "short" });
-    item.tooltip = vscode.l10n.t("Started {0}", date);
-  }
+  item.tooltip = startOf(run);
   item.command = { command: OPEN_RUN, title: vscode.l10n.t("Open Workflow Run"), arguments: [id] };
   return item;
 }

@@ -6,8 +6,9 @@ import { positionOf, type LoadedRun, type MatchedRun, type RunPosition } from ".
 export interface RunSummary {
   id: string;
   title: string;
-  /** Where the Run stands. */
+  /** Where the Run stands, ready to show. */
   status: string;
+  state: "unfinished" | "finished" | "unreadable";
   ticket?: string;
   /** Missing when the Run's file can't be read. */
   startedAt?: string;
@@ -23,10 +24,11 @@ export function listRuns(
     const { ticket, startedAt } = loaded.ok ? loaded.run : {};
     const details = { ...(ticket && { ticket }), ...(startedAt && { startedAt }) };
     const matched = match(loaded);
-    if (!matched.ok) return { id, title: id, status: translate("Can't be opened"), ...details };
+    if (!matched.ok) return { id, title: id, status: translate("Can't be opened"), state: "unreadable", ...details };
 
-    const status = statusAt(positionOf(matched.run, matched.workflow), translate);
-    return { id, title: translate(matched.workflow.title), status, ...details };
+    const position = positionOf(matched.run, matched.workflow);
+    const state = position.at === "end" ? "finished" : "unfinished";
+    return { id, title: translate(matched.workflow.title), status: statusAt(position, translate), state, ...details };
   });
   const time = ({ startedAt }: RunSummary) => (startedAt ? Date.parse(startedAt) : 0);
   return summaries.sort((a, b) => time(b) - time(a) || a.id.localeCompare(b.id));

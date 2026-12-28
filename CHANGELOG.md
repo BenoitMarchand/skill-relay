@@ -4,6 +4,11 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- Finished Workflow Runs stand out in the sidebar with a green check, and those that can't be opened with a warning sign (#45)
+- Delete a Workflow Run from the sidebar, with the trash icon or a right-click. When a Run is finished, Skill Relay offers to delete it. Its file goes to the trash where there is one (#45)
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

@@ -9,6 +9,7 @@
   "command.refreshSetup": "Refresh Setup",
   "command.runSetup": "Run Project Setup",
   "command.reportIssue": "Report an Issue",
+  "command.deleteRun": "Delete Workflow Run",
   "config.allowLoops": "Allow the Steps of a Workflow to lead back to earlier Steps, for example to review again after a fix. When off, a Skill Pack with such a Workflow is reported as invalid.",
   "config.keepRunsOutOfGit": "Keep Workflow Runs out of git, by adding their folder (.skill-relay/runs/) to the repo's .gitignore. When off, Runs can be committed and shared with your team. Runs that are already committed stay in git until you remove them.",
   "config.remoteControl": "Launch Claude Code with Remote Control, so that you can follow and continue its session from the Claude app on your phone. It applies only when Skill Relay launches Claude Code. While connected, the conversation is stored on Anthropic's servers. Needs a claude.ai subscription.",

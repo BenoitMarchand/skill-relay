@@ -15,6 +15,7 @@ async function open({ folder = true, files = {} as Record<string, string> } = {}
     list: async () => Object.keys(files).map((path) => path.split("/").at(-1)!),
     read: async (path) => files[path],
     write: async (path, text) => void (files[path] = text),
+    delete: async (path) => void delete files[path],
   };
   const asked: { instructions: AgentInstructions; request: string; session?: string }[] = [];
   const agent = { ask: async (): Promise<LaunchResult> => "session" };

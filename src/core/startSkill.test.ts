@@ -17,6 +17,7 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
     list: async () => ["run.yaml"],
     read: async (file) => files[file],
     write: async (file, text) => void (files[file] = text),
+    delete: async (file) => void delete files[file],
   };
   const started: { skill: InstalledSkill; session?: string }[] = [];
   const launched: InstalledSkill[] = [];
