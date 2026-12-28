@@ -6,7 +6,7 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 ### Added
 
-- Describe the work in your own words when you start a Workflow Run. The description is saved in the Run's file. A Run started from a recommendation takes your request as its description (#52)
+- Describe the work in your own words when you start a Workflow Run. The description is saved in the Run's file. A Run started from a recommendation takes your request as its description, unless you typed one in the start form (#52)
 
 ### Fixed
 

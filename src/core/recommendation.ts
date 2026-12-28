@@ -1,7 +1,6 @@
 import type { AgentEvent, AgentInstructions, FromView, LaunchResult } from "./index";
 import type { Workflow } from "./skillPack";
 import type { UsablePack } from "./skillPacks";
-import { pasteOnceItRuns } from "./notices";
 import type { Translate } from "./translate";
 import { isMapping, messageOf } from "./yamlText";
 
@@ -111,6 +110,8 @@ export class Recommendations {
   private waiting = false;
   /** What the user asked for, as long as the reply is about it. */
   private asked?: string;
+  /** The user has written to the session since its recommendation, so that another one may be about something else. */
+  private wroteSince = false;
   /** The session that deals with the request, once known. */
   private session?: string;
   private notice?: string;
@@ -147,6 +148,7 @@ export class Recommendations {
     if (!this.waiting) {
       // An answer to a reply without a recommendation, which may still follow.
       if (this.session === session && this.reply && "raw" in this.reply) this.waiting = true;
+      else if (this.session === session) this.wroteSince = true;
       return;
     }
     this.session ??= session;
@@ -160,7 +162,8 @@ export class Recommendations {
       if (!this.waiting || this.session !== session) return false;
       if (!endsTurn) return true;
     }
-    if (this.session !== undefined && this.session !== session) this.asked = undefined;
+    if (this.wroteSince || (this.session !== undefined && this.session !== session)) this.asked = undefined;
+    this.wroteSince = false;
     this.reply = choices ? { choices } : { raw: text.trim() };
     this.session = session;
     this.waiting = false;
@@ -170,6 +173,7 @@ export class Recommendations {
 
   clear(): void {
     this.asked = undefined;
+    this.wroteSince = false;
     this.waiting = false;
     this.session = undefined;
     this.notice = undefined;
@@ -218,6 +222,9 @@ export class Recommendations {
   private noticeOf(result: LaunchResult): string | undefined {
     if (result === "clipboard") return this.translate("Your request is on the clipboard: paste it into {0}", this.agentName);
     if (result === "session") return undefined;
-    return pasteOnceItRuns(this.translate, this.agentName);
+    return this.translate(
+      "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. Your request is on the clipboard: paste it once {0} runs",
+      this.agentName,
+    );
   }
 }

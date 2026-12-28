@@ -4,7 +4,7 @@
  * and the state to display goes out to views.
  */
 
-import { Notices, pasteOnceItRuns } from "./notices";
+import { Notices } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
@@ -379,7 +379,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       // command, unless that was still to be typed.
       if (result === "unconfirmed" && (about || ranBefore || !agentRunning)) {
         const text = about
-          ? pasteOnceItRuns(translate, adapter.name)
+          ? translate(
+              "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. The command that starts {1} is on the clipboard: paste it once {0} runs",
+              adapter.name,
+              name,
+            )
           : translate(
               "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
               adapter.name,

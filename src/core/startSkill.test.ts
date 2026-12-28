@@ -186,7 +186,7 @@ describe("Telling the Agent what the Run is about", () => {
     // It may get going just too late.
     agent.launch = async () => (emit({ type: "running", running: true }), "unconfirmed");
     await click(LAUNCH);
-    expect(shown().notice).toContain("Your request is on the clipboard: paste it once Fake Agent runs");
+    expect(shown().notice).toContain("The command that starts grill-with-docs is on the clipboard: paste it once Fake Agent runs");
   });
 });
 

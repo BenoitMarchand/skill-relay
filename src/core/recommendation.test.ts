@@ -155,6 +155,20 @@ describe("Reading a Workflow Recommendation", () => {
     expect(JSON.stringify(shown().request?.recommendation)).not.toContain("Fix it");
   });
 
+  test("one made for a follow-up request doesn't keep the first one as its description", async () => {
+    const { request, emit, says, shown } = await open();
+    await request("Fix it");
+    emit({ type: "userMessage", session: "s1" });
+    says(block(bugFix));
+    // The same reply may hold it twice.
+    says(block(bugFix));
+    expect(JSON.stringify(shown().request?.recommendation)).toContain("Fix it");
+    emit({ type: "userMessage", session: "s1" });
+    says(block({ ...bugFix, workflow: "new-feature" }));
+    expect(shown().request?.recommendation).toMatchObject({ options: [{ title: "New feature" }, {}] });
+    expect(JSON.stringify(shown().request?.recommendation)).not.toContain("Fix it");
+  });
+
   test.each([0, 1])("starting option %i creates its Run, and the recommendation is done with", async (index) => {
     const { request, says, shown, view, files } = await open();
     await request("Fix it");
