@@ -22,6 +22,12 @@ Semantic Versioning, without suffixes such as `-beta` (the Marketplace rejects t
 - `minor`: new features or breaking changes
 - `patch`: bug fixes only
 
+## Packaging
+
+`npm run package` builds the extension into `skill-relay-<version>.vsix`, which git ignores. To try it in your own VS Code, run `code --install-extension <file> --force`, or choose "Install from VSIX…" in the `…` menu of the Extensions view, then reload the window.
+
+Only the files listed in `.vscodeignore` are packaged: add there any new file the extension needs at runtime.
+
 ## Releasing
 
 1. On an up-to-date `develop` with passing CI and a clean working tree, run `npm version minor` (or `patch`). It updates `package.json` and `package-lock.json`, moves the Unreleased entries under the new version, commits, and creates the tag `v<version>` locally. If it stops with an error, undo the half-done bump with `git restore package.json package-lock.json`, fix the cause and retry.
