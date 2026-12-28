@@ -134,7 +134,6 @@ describe("Starting a Skill in Claude Code", () => {
   test.each([
     ["several sessions could be meant", undefined, () => (running("one"), running("two", process.ppid)), () => [process.pid, process.ppid]],
     ["the known session runs outside the terminals", "mine", () => (running("mine", process.ppid), running("other")), () => [process.pid]],
-    ["the only session runs in another project", undefined, () => running("one", process.pid, configDir), () => [process.pid]],
   ])("its command goes to the clipboard when %s", async (_, session, prepare, pids) => {
     prepare();
     const terminals = pids().map(fakeTerminal);
@@ -186,6 +185,26 @@ describe("Launching Claude Code", () => {
     const terminal = fakeTerminal(process.pid);
     expect(await launch(tdd, undefined, [terminal])).toMatchObject({ result: "session", opened: [] });
     expect(terminal.typed).toHaveLength(2);
+  });
+
+  test("starting a Skill launches it when it only runs outside VS Code's terminals", async () => {
+    running("outside", process.ppid);
+    const unrelated = fakeTerminal(999_999_999);
+    const opened = fakeTerminal(undefined);
+    const { adapter, copied } = adapterFor([unrelated], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new")) }));
+    expect(await adapter.startSkill(tdd, "outside")).toBe("session");
+    expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
+    expect([...copied, ...unrelated.typed]).toEqual([]);
+  });
+
+  test("starting a Skill launches it when the only session runs in another project", async () => {
+    running("elsewhere", process.ppid, configDir);
+    const terminal = fakeTerminal(process.ppid);
+    const opened = fakeTerminal(undefined);
+    const { adapter, copied } = adapterFor([terminal], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new")) }));
+    expect(await adapter.startSkill(tdd, undefined)).toBe("session");
+    expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
+    expect([...copied, ...terminal.typed]).toEqual([]);
   });
 
   test("a Skill's name can't run anything else in the shell", async () => {

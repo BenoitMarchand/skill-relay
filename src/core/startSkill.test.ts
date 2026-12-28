@@ -22,7 +22,7 @@ async function openRun({ steps = { grill: "in progress" } as object, installed =
   const started: { skill: InstalledSkill; session?: string }[] = [];
   const launched: InstalledSkill[] = [];
   const agent = {
-    startSkill: async (): Promise<"session" | "clipboard"> => "session",
+    startSkill: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
     launch: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
   };
   let emit!: (event: AgentEvent) => void;
@@ -115,6 +115,18 @@ describe("Starting the current Step's Skill", () => {
     agent.startSkill = async () => "clipboard";
     await click(START);
     expect(shown().notice).toBe("The command that starts grill-with-docs is on the clipboard: paste it into Fake Agent");
+    emit({ type: "userMessage", session: "new" });
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("a notice points to the new terminal when the Agent only ran elsewhere and doesn't get going", async () => {
+    const { click, agent, shown, emit } = await openRun();
+    emit({ type: "running", running: true });
+    agent.startSkill = async () => "unconfirmed";
+    await click(START);
+    expect(shown().notice).toBe(
+      "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
+    );
     emit({ type: "userMessage", session: "new" });
     expect(shown().notice).toBeUndefined();
   });

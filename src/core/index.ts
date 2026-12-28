@@ -73,9 +73,10 @@ export interface AgentAdapter {
   sendAnswers(text: string, session: string): Promise<SentTo>;
   /**
    * Starts a Skill, as `listSkills` names it, in this session. When there is no such session any more, in the only one the
-   * user runs in this workspace. When that isn't clear, the command goes to the clipboard.
+   * user runs in this workspace. When that isn't clear, the command goes to the clipboard. When the Agent runs nowhere it
+   * can be reached, it is launched.
    */
-  startSkill(skill: InstalledSkill, session: string | undefined): Promise<SentTo>;
+  startSkill(skill: InstalledSkill, session: string | undefined): Promise<LaunchResult>;
   /** Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. */
   launch(skill: InstalledSkill): Promise<LaunchResult>;
   /**
@@ -359,11 +360,13 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     try {
       const skill = findInstalled(name, pack, await adapter.listSkills());
       if (!skill) return { text: translate("The Skill {0} is not installed in {1}", name, adapter.name) };
+      const ranBefore = agentRunning;
       const result = await startIn(skill);
       if (result === "clipboard") {
         return { text: translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name) };
       }
-      if (result === "unconfirmed" && !agentRunning) {
+      // An Agent that ran before, out of reach, says nothing about the launched one.
+      if (result === "unconfirmed" && (ranBefore || !agentRunning)) {
         const text = translate(
           "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
           adapter.name,
