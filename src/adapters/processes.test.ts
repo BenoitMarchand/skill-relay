@@ -15,13 +15,15 @@ test("this process is found, with its parent and when it started", async () => {
   expect([isAlive(process.pid), isAlive(999_999_999)]).toEqual([true, false]);
 });
 
-test("the terminal whose shell runs the session is found", async () => {
+test("the terminal whose shell runs the session is found, whatever other notes hold for a process id", async () => {
   const configDir = mkdtempSync(join(tmpdir(), "skill-relay-"));
   try {
     // This process stands in for Claude Code, and its parent for the shell.
     mkdirSync(join(configDir, "sessions"));
     const note = { pid: process.pid, sessionId: "mine", cwd: configDir, startedAt: Date.now(), kind: "interactive" };
     writeFileSync(join(configDir, "sessions", `${process.pid}.json`), JSON.stringify(note));
+    // Looking any of these up throws an error, instead of finding nothing.
+    for (const pid of ["x", 1.5, 2 ** 40]) writeFileSync(join(configDir, "sessions", `${pid}.json`), JSON.stringify({ ...note, pid, sessionId: "broken" }));
     const typed: [terminal: string, text: string][] = [];
     const terminal = (name: string, pid: number) => ({ processId: Promise.resolve(pid), sendText: (text: string) => void typed.push([name, text]), show: () => {} });
     const adapter = createClaudeCodeAdapter({

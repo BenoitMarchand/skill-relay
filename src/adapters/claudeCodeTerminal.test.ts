@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AgentAdapter, AgentEvent, InstalledSkill } from "../core";
 import { createClaudeCodeAdapter, type ClaudeCodeOptions } from "./claudeCode";
@@ -44,6 +44,26 @@ const running = (sessionId: string, pid = CLAUDE, cwd = projectDir(), startedAt 
 };
 /** A session that goes on without any terminal. */
 const runningInBackground = (sessionId: string, pid: number) => running(sessionId, pid, projectDir(), 0, "bg");
+/** What is really noted down and running, so that a test can check that it has reached the situation it is about. */
+const sessionsNow = (): string => {
+  const folder = join(configDir, "sessions");
+  if (!existsSync(folder)) return "nothing noted";
+  const sessions = readdirSync(folder).sort().map((name) => {
+    const text = readFileSync(join(folder, name), "utf8");
+    if (!text.endsWith("}")) return "a broken note";
+    const { pid, sessionId, cwd, startedAt, kind } = JSON.parse(text);
+    const found = computer.processes.get(pid);
+    const inTerminal = [SHELL, OTHER_SHELL].includes(found?.parent ?? 0);
+    const place = () => {
+      if (!found) return "ended";
+      if (kind === "bg") return inTerminal ? "in the background of a terminal" : "in the background";
+      if (found.startedAt! > startedAt) return "replaced by another program";
+      return inTerminal ? "in a terminal" : "outside";
+    };
+    return `${sessionId} ${place()}${cwd === projectDir() ? "" : ` in ${basename(cwd)}`}`;
+  });
+  return [sessions.join(", ") || "none", ...(computer.lookupFails ? ["lookup fails"] : [])].join(", ");
+};
 const MINE = "3c5ae0ed-5e2b-49d4-afa3-fead2f836d03";
 /** The conversation was saved, as it is from its first message on. */
 const saveTranscript = (session = MINE) => {
@@ -106,11 +126,11 @@ describe("Sending Answers to Claude Code", () => {
   });
 
   test.each([
-    ["the session runs outside VS Code's terminals", () => running("mine", OUTSIDE), SHELL],
-    ["the session goes on in the background, started from a terminal", () => runningInBackground("mine", CLAUDE), SHELL],
-    ["only another session runs in a terminal", () => running("another"), SHELL],
-    ["the session has ended without cleaning up", () => running("mine", ENDED), SHELL],
-    ["Claude Code doesn't say what is running", () => {}, SHELL],
+    ["the session runs outside VS Code's terminals", () => running("mine", OUTSIDE), "mine outside"],
+    ["the session goes on in the background, started from a terminal", () => runningInBackground("mine", CLAUDE), "mine in the background of a terminal"],
+    ["only another session runs in a terminal", () => running("another"), "another in a terminal"],
+    ["the session has ended without cleaning up", () => running("mine", ENDED), "mine ended"],
+    ["Claude Code doesn't say what is running", () => {}, "nothing noted"],
     [
       "what Claude Code says can't be read",
       () => {
@@ -118,11 +138,12 @@ describe("Sending Answers to Claude Code", () => {
         writeFileSync(join(configDir, "sessions", "1.json"), "{ broken");
         rmSync(join(configDir, "sessions", `${CLAUDE}.json`));
       },
-      SHELL,
+      "a broken note",
     ],
-  ])("they go to the clipboard when %s", async (_, prepare, terminalPid) => {
+  ])("they go to the clipboard when %s", async (_, prepare, reached) => {
     prepare();
-    const terminal = fakeTerminal(terminalPid);
+    expect(sessionsNow()).toBe(reached);
+    const terminal = fakeTerminal(SHELL);
     expect(await send(ANSWERS, [terminal])).toEqual({ sentTo: "clipboard", copied: [ANSWERS] });
     expect(terminal.typed).toEqual([]);
   });
@@ -146,50 +167,52 @@ describe("Which session is used", () => {
     /** The session that the call names. */
     known: string | undefined,
     prepare: (world: World) => unknown,
+    /** The situation that this has to lead to, as `sessionsNow` tells it. */
+    reached: string,
     /** What each call does, with its result where that says more. */
-    expected: { startSkill: string; ask: string; continueSession?: string },
+    expected: { startSkill?: string; ask?: string; continueSession?: string },
   ];
 
   // Two terminals are open, SHELL and OTHER_SHELL. A session runs in the first unless it says otherwise.
   const situations: Situation[] = [
-    ["no session runs", undefined, noneRuns, { startSkill: "launched", ask: "launched" }],
-    ["one runs only in the background", undefined, () => runningInBackground("background", CLAUDE), { startSkill: "launched", ask: "launched" }],
-    ["one runs in a terminal", undefined, () => running("only"), { startSkill: "typed into only", ask: "typed into only" }],
-    ["one runs in a terminal, one outside", undefined, () => (running("only"), running("outside", OUTSIDE)), { startSkill: "typed into only", ask: "typed into only" }],
-    ["one runs in a terminal, and one of another project in the other", undefined, () => (running("only"), running("elsewhere", OTHER_CLAUDE, inAnotherProject())), { startSkill: "typed into only", ask: "typed into only" }],
-    ["several run in terminals", undefined, () => (running("one"), running("two", OTHER_CLAUDE)), { startSkill: "clipboard", ask: "clipboard" }],
-    ["one runs only outside", undefined, () => running("outside", OUTSIDE), { startSkill: "launched", ask: "launched" }],
-    ["one runs only in another project", undefined, () => running("elsewhere", CLAUDE, inAnotherProject()), { startSkill: "launched", ask: "launched" }],
-    ["Claude Code doesn't note down its sessions", undefined, nothingNoted, { startSkill: "clipboard", ask: "clipboard" }],
-    ["the processes can't be looked up", undefined, () => (running("only"), lookupFails()), { startSkill: "clipboard", ask: "clipboard" }],
+    ["no session runs", undefined, noneRuns, "none", { startSkill: "launched", ask: "launched" }],
+    ["one runs only in the background", undefined, () => runningInBackground("background", CLAUDE), "background in the background of a terminal", { startSkill: "launched", ask: "launched" }],
+    ["one runs in a terminal", undefined, () => running("only"), "only in a terminal", { startSkill: "typed into only", ask: "typed into only" }],
+    ["one runs in a terminal, one outside", undefined, () => (running("only"), running("outside", OUTSIDE)), "only in a terminal, outside outside", { startSkill: "typed into only", ask: "typed into only" }],
+    ["one runs in a terminal, and one of another project in the other", undefined, () => (running("only"), running("theirs", OTHER_CLAUDE, inAnotherProject())), "only in a terminal, theirs in a terminal in elsewhere", { startSkill: "typed into only", ask: "typed into only" }],
+    ["several run in terminals", undefined, () => (running("one"), running("two", OTHER_CLAUDE)), "one in a terminal, two in a terminal", { startSkill: "clipboard", ask: "clipboard" }],
+    ["one runs only outside", undefined, () => running("outside", OUTSIDE), "outside outside", { startSkill: "launched", ask: "launched" }],
+    ["one runs only in another project", undefined, () => running("theirs", CLAUDE, inAnotherProject()), "theirs in a terminal in elsewhere", { startSkill: "launched", ask: "launched" }],
+    ["Claude Code doesn't note down its sessions", undefined, nothingNoted, "nothing noted", { startSkill: "clipboard", ask: "clipboard" }],
+    ["the processes can't be looked up", undefined, () => (running("only"), lookupFails()), "only in a terminal, lookup fails", { startSkill: "clipboard", ask: "clipboard" }],
 
-    ["the known one runs in a terminal, with others around", MINE, () => (running(MINE), running("other", OTHER_CLAUDE), running("outside", OUTSIDE)), { startSkill: `typed into ${MINE}`, ask: `typed into ${MINE}`, continueSession: `typed into ${MINE}` }],
-    ["the known one has moved to another folder, and one runs outside", MINE, () => (running(MINE, CLAUDE, join(projectDir(), "packages")), running("outside", OUTSIDE)), { startSkill: `typed into ${MINE}`, ask: `typed into ${MINE}`, continueSession: `typed into ${MINE}` }],
-    ["the known one runs outside", MINE, () => running(MINE, OUTSIDE), { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
-    ["the known one runs outside, another in a terminal", MINE, () => (running(MINE, OUTSIDE), running("other")), { startSkill: "launched", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
-    ["the known one runs in the background, started from a terminal", MINE, () => (runningInBackground(MINE, CLAUDE), running("outside", OUTSIDE)), { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
-    ["the known one runs in the background, another in a terminal", MINE, () => (runningInBackground(MINE, OUTSIDE), running("other")), { startSkill: "launched", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
-    ["the known one has ended", MINE, noneRuns, { startSkill: "launched", ask: "launched", continueSession: "resumed" }],
-    ["the known one has ended, another runs in a terminal", MINE, () => running("other"), { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
-    ["the known one has ended, several run in terminals", MINE, () => (running("one"), running("two", OTHER_CLAUDE)), { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
-    ["the known one has ended without cleaning up", MINE, () => (running(MINE, ENDED), running("other", OTHER_CLAUDE)), { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
-    ["another program has got the known one's process id", MINE, () => (running(MINE, CLAUDE, projectDir(), Date.now() - 3_600_000), running("other", OTHER_CLAUDE)), { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
+    ["the known one runs in a terminal, with others around", MINE, () => (running(MINE), running("other", OTHER_CLAUDE), running("outside", OUTSIDE)), `${MINE} in a terminal, other in a terminal, outside outside`, { startSkill: `typed into ${MINE}`, ask: `typed into ${MINE}`, continueSession: `typed into ${MINE}` }],
+    ["the known one has moved to another folder, and one runs outside", MINE, () => (running(MINE, CLAUDE, join(projectDir(), "packages")), running("outside", OUTSIDE)), `${MINE} in a terminal in packages, outside outside`, { startSkill: `typed into ${MINE}`, ask: `typed into ${MINE}`, continueSession: `typed into ${MINE}` }],
+    ["the known one runs outside", MINE, () => running(MINE, OUTSIDE), `${MINE} outside`, { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
+    ["the known one runs outside, another in a terminal", MINE, () => (running(MINE, OUTSIDE), running("other")), `other in a terminal, ${MINE} outside`, { startSkill: "launched", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
+    ["the known one runs in the background, started from a terminal", MINE, () => (runningInBackground(MINE, CLAUDE), running("outside", OUTSIDE)), `${MINE} in the background of a terminal, outside outside`, { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
+    ["the known one runs in the background, another in a terminal", MINE, () => (runningInBackground(MINE, OUTSIDE), running("other")), `other in a terminal, ${MINE} in the background`, { startSkill: "launched", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
+    ["the known one has ended", MINE, noneRuns, "none", { startSkill: "launched", ask: "launched", continueSession: "resumed" }],
+    ["the known one has ended, another runs in a terminal", MINE, () => running("other"), "other in a terminal", { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
+    ["the known one has ended, several run in terminals", MINE, () => (running("one"), running("two", OTHER_CLAUDE)), "one in a terminal, two in a terminal", { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
+    ["the known one has ended without cleaning up", MINE, () => (running(MINE, ENDED), running("other", OTHER_CLAUDE)), `other in a terminal, ${MINE} ended`, { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
+    ["another program has got the known one's process id", MINE, () => (running(MINE, CLAUDE, projectDir(), Date.now() - 3_600_000), running("other", OTHER_CLAUDE)), `${MINE} replaced by another program, other in a terminal`, { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
     ["the known one is still being resumed", MINE, async (world) => {
       noneRuns();
       world.whenResuming = "hangs";
       await world.adapter.continueSession(MINE, skill);
-    }, { startSkill: "launched", ask: "launched", continueSession: "nothing (unconfirmed)" }],
-    ["Claude Code refuses to resume the known one", MINE, (world) => (noneRuns(), (world.whenResuming = "refuses")), { startSkill: "launched", ask: "launched", continueSession: "resumed (lost)" }],
-    ["Claude Code doesn't note down the known one", MINE, nothingNoted, { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
-    ["the known one runs, but the processes can't be looked up", MINE, () => (running(MINE), lookupFails()), { startSkill: "clipboard", ask: "clipboard", continueSession: "clipboard" }],
+    }, "none, one being resumed", { startSkill: "launched", ask: "launched", continueSession: "nothing (unconfirmed)" }],
+    ["Claude Code refuses to resume the known one", MINE, (world) => (noneRuns(), (world.whenResuming = "refuses")), "none", { continueSession: "resumed (lost)" }],
+    ["Claude Code doesn't note down the known one", MINE, nothingNoted, "nothing noted", { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
+    ["the known one runs, but the processes can't be looked up", MINE, () => (running(MINE), lookupFails()), `${MINE} in a terminal, lookup fails`, { startSkill: "clipboard", ask: "clipboard", continueSession: "clipboard" }],
   ];
 
-  describe.each(situations)("when %s", (_, known, prepare, expected) => {
+  describe.each(situations)("when %s", (_, known, prepare, reached, expected) => {
     test.each(Object.entries(expected))("%s: %s", async (call, outcome) => {
       const terminals = [SHELL, OTHER_SHELL].map(fakeTerminal);
       const opened: { cwd: string; typed: string[] }[] = [];
       const { adapter, copied } = adapterFor(terminals, ({ cwd }) => {
-        const [shell, claude] = [400 + 10 * opened.length, 401 + 10 * opened.length];
+        const [shell, claude] = [100 * (terminals.length + 2), 100 * (terminals.length + 2) + 1];
         const terminal = fakeTerminal(shell);
         opened.push({ cwd, typed: terminal.typed });
         const sendText = (text: string, execute?: boolean): undefined => {
@@ -207,7 +230,9 @@ describe("Which session is used", () => {
       const world: World = { adapter, whenResuming: "starts" };
       saveTranscript();
       await prepare(world);
-      const before = opened.length;
+      const resuming = opened.splice(0);
+      const typedWhileResuming = resuming.map(({ typed }) => typed.length);
+      expect(sessionsNow() + resuming.map(() => ", one being resumed").join("")).toBe(reached);
 
       const result = await {
         startSkill: () => adapter.startSkill(skill, known),
@@ -215,11 +240,10 @@ describe("Which session is used", () => {
         continueSession: () => adapter.continueSession(known!, skill),
       }[call]!();
 
-      const launched = opened.slice(before);
       const typedInto = [SHELL, OTHER_SHELL].filter((_, index) => terminals[index].typed.length > 0).map(sessionIn);
       const did = [
         ...typedInto.map((session) => `typed into ${session}`),
-        ...launched.map(({ typed }) => (typed[0].includes("--resume") ? "resumed" : "launched")),
+        ...opened.map(({ typed }) => (typed[0].includes("--resume") ? "resumed" : "launched")),
         ...copied.map(() => "clipboard"),
       ].join(" and ") || "nothing";
       const saysMore = typeof result === "string" && !["session", "clipboard"].includes(result);
@@ -227,13 +251,17 @@ describe("Which session is used", () => {
 
       if (typeof result === "object") expect(result.session).toBe(typedInto[0] ?? (outcome === "resumed" ? MINE : "new"));
       if (call === "ask") expect(result).toBe(copied.length > 0 ? "clipboard" : "session");
-      expect(launched.map(({ cwd }) => cwd)).toEqual(launched.map(projectDir));
+      expect(opened.map(({ cwd }) => cwd)).toEqual(opened.map(projectDir));
+      expect(resuming.map(({ typed }) => typed.length)).toEqual(typedWhileResuming);
       expect(copied).toEqual(copied.map(() => (call === "ask" ? "Do it.\n\n## The request\n\nFix it" : "/team:tdd")));
     });
   });
 
   /** The session noted down for the Claude Code in this terminal. */
-  const sessionIn = (shell: number): string => JSON.parse(readFileSync(join(configDir, "sessions", `${shell + 1}.json`), "utf8")).sessionId;
+  const sessionIn = (shell: number): string => {
+    const [claude] = [...computer.processes].find(([, { parent }]) => parent === shell)!;
+    return JSON.parse(readFileSync(join(configDir, "sessions", `${claude}.json`), "utf8")).sessionId;
+  };
 });
 
 describe("Starting a Skill in Claude Code", () => {

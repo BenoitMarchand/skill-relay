@@ -26,7 +26,11 @@ export function isAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ESRCH") return false;
+    // It exists, but belongs to someone else.
+    if (code === "EPERM") return true;
+    throw error;
   }
 }
 
