@@ -140,9 +140,10 @@ export function createTerminalSender({
     // Through the user's shell, which knows where `claude` is.
     // Remote Control goes last: it takes a prompt that follows it for the session's name.
     terminal.sendText(["claude", ...(resumed ? ["--resume", resumed.session] : []), ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
+    const nextCheck = () => new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
     let refusalCheckAt = resumed ? Date.now() + launchTimeout / 2 : Infinity;
     for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {
-      await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
+      await nextCheck();
       const fresh = ((await runningIn(configDir, projectDirs)) ?? []).filter(({ pid }) => !before.includes(pid));
       if (fresh.length === 0) {
         if (Date.now() < refusalCheckAt) continue;
@@ -151,7 +152,10 @@ export function createTerminalSender({
         continue;
       }
       const here = await search((located) => inTerminal(located).find(({ pid }) => fresh.some((session) => session.pid === pid)), [terminal]);
-      if (here) return { terminal, result: { session: here.sessionId } };
+      if (!here) continue;
+      // Claude Code also notes down a session for a moment that it then refuses to resume. The shell would get what is typed next.
+      await nextCheck();
+      if ((await runningIn(configDir, projectDirs))?.some(({ pid }) => pid === here.pid)) return { terminal, result: { session: here.sessionId } };
     }
     return { terminal, result: "unconfirmed" };
   };
