@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { LaunchResult, SentTo } from "../core";
+import type { LaunchResult, SentTo, StartResult } from "../core";
 import { inProjects, isRunning, notedSessions, runningIn, type RunningSession } from "./claudeCodeRunning";
 
 /** A request to follow a Skill for, in the two ways to put it to Claude Code. */
@@ -114,11 +114,11 @@ export function createTerminalSender({
   };
 
   /**
-   * Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells whether a session shows up in
-   * time. Without a prompt there is something to type, so then it has to run in this very terminal.
+   * Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells which session shows up,
+   * or "unconfirmed" when none does in time. Without a prompt there is something to type, so then it has to run in this very terminal.
    */
-  const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; started: boolean }> => {
-    const before = (await runningIn(configDir, projectDirs)) ?? [];
+  const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; result: "session" | "unconfirmed" | { session: string } }> => {
+    const before = ((await runningIn(configDir, projectDirs)) ?? []).map(({ pid }) => pid);
     const terminal = openTerminal({ name: "Claude Code", cwd: projectDirs[0] });
     terminal.show(true);
     // Through the user's shell, which knows where `claude` is.
@@ -126,36 +126,41 @@ export function createTerminalSender({
     terminal.sendText(["claude", ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
     for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
-      const fresh = ((await runningIn(configDir, projectDirs)) ?? []).filter((pid) => !before.includes(pid));
+      const fresh = ((await runningIn(configDir, projectDirs)) ?? []).filter(({ pid }) => !before.includes(pid));
       if (fresh.length === 0) continue;
-      const here = prompt !== undefined || (await search((located) => inTerminal(located).some(({ pid }) => fresh.includes(pid)), [terminal]));
-      if (here) return { terminal, started: true };
+      // The search takes a while, and there is normally only one.
+      const here =
+        prompt !== undefined && fresh.length === 1
+          ? fresh[0]
+          : await search((located) => inTerminal(located).find(({ pid }) => fresh.some((session) => session.pid === pid)), [terminal]);
+      if (here) return { terminal, result: { session: here.sessionId } };
+      if (prompt !== undefined) return { terminal, result: "session" };
     }
-    return { terminal, started: false };
+    return { terminal, result: "unconfirmed" };
   };
 
   /** Starts Claude Code in a new terminal and types this there once it runs, since a shell could run parts of it. */
-  const launchAndType = async (start: string, text: string, toCopy: string): Promise<LaunchResult> => {
-    const { terminal, started } = await launchWith();
-    if (started) await typeRequest(start, text, terminal);
-    else await clipboard.writeText(toCopy);
-    return started ? "session" : "unconfirmed";
+  const launchAndType = async (start: string, text: string, toCopy: string): Promise<StartResult> => {
+    const { terminal, result } = await launchWith();
+    if (result === "unconfirmed") await clipboard.writeText(toCopy);
+    else await typeRequest(start, text, terminal);
+    return result;
   };
   /** Starts Claude Code in a new terminal, with the command as its first prompt unless it says what the work is about. */
-  const launchCommand = async (command: string, about?: string): Promise<LaunchResult> => {
+  const launchCommand = async (command: string, about?: string): Promise<StartResult> => {
     if (!SHELL_SAFE.test(command)) return send(withAbout(command, about), undefined);
     if (about) return launchAndType(command, about, withAbout(command, about));
     // Git Bash would take a first `/` for a path and change it.
-    const { started } = await launchWith(` ${command}`);
-    return started ? "session" : "unconfirmed";
+    return (await launchWith(` ${command}`)).result;
   };
   /** Launches Claude Code when the session to use doesn't run in VS Code's terminals: elsewhere it can't be typed into. */
-  const sendCommand = async (command: string, session: string | undefined, about?: string, avoid?: string[]): Promise<LaunchResult> => {
+  const sendCommand = async (command: string, session: string | undefined, about?: string, avoid?: string[]): Promise<StartResult> => {
     const found = await findSession(session, { avoid });
     if (found === "none") return launchCommand(command, about);
-    if (!found || !about) return send(withAbout(command, about), found?.terminal);
-    await typeRequest(command, about, found.terminal);
-    return "session";
+    if (!found) return send(withAbout(command, about), undefined);
+    if (about) await typeRequest(command, about, found.terminal);
+    else await paste(command, found.terminal);
+    return { session: found.sessionId };
   };
 
   return {
@@ -166,7 +171,7 @@ export function createTerminalSender({
     },
 
     /** Launches Claude Code with the command, unless it runs in VS Code's terminals already. */
-    async launch(command: string, about?: string, avoid?: string[]): Promise<LaunchResult> {
+    async launch(command: string, about?: string, avoid?: string[]): Promise<StartResult> {
       return (await isRunning(configDir, projectDirs)) ? sendCommand(command, undefined, about, avoid) : launchCommand(command, about);
     },
 
@@ -179,7 +184,8 @@ export function createTerminalSender({
       const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
       const found = await findSession(session, { orAnyOther: true });
       if (found === "none") {
-        return launchAndType(command, request, withInstructions);
+        const result = await launchAndType(command, request, withInstructions);
+        return typeof result === "object" ? "session" : result;
       }
       if (!found) {
         await clipboard.writeText(withInstructions);

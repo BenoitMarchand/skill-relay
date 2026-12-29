@@ -12,9 +12,9 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
 ## The user starts a Step
 
 1. The webview sends `startSkill`, or `launchAgent` when the Agent isn't running.
-2. The Core checks that the Run is at that Step, finds the installed Skill, and picks the Run's own session. A Run without one gets the session last heard from, as long as that belongs to no other Run. Only the first Step's Skill is told what the work is about (`aboutWork` in `workflowRun.ts`).
+2. The Core checks that the Run is at that Step, finds the installed Skill, and picks the Run's own session. A Run without one gets the session last heard from while it was the active Run, as long as that belongs to no other. Only the first Step's Skill is told what the work is about (`aboutWork` in `workflowRun.ts`).
 3. The Adapter turns the Skill into a command. `claudeCodeTerminal.ts` looks for the terminal that runs this session, and either types the command there, opens a new terminal, or puts the command on the clipboard. It never uses another unfinished Run's session.
-4. The result comes back as a `LaunchResult`. The Core turns a problem into a notice on the Run.
+4. The result comes back as a `StartResult`. It names the session that was used, which is the Run's from then on. The Core turns a problem into a notice on the Run.
 
 The Run hasn't moved yet: it moves only when the Agent reports that the Skill started, as below. That is why a Skill typed by hand moves it just as well.
 
@@ -22,7 +22,7 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 
 1. Claude Code writes each session to a transcript. `claudeCodeSession.ts` polls these files and turns their entries into `AgentEvent`s. `claudeCodeRunning.ts` reads the notes that Claude Code keeps on its running processes, and tells whether it runs in this project.
 2. `handleAgentEvent` in the Core applies each event to the Run that its session belongs to: a started Skill moves it (`stepDetection.ts`), and a message may hold a **Question Round** (`openRounds.ts`) or a **Workflow Recommendation** (`recommendation.ts`).
-3. A session that belongs to no Run changes none, until the user starts a Skill there that Skill Relay is waiting for, or one of the active Run's while that has no session. The session is then that Run's. `/skill-relay <number>` does the same on request. This is kept in memory only, and a finished Run gives its session up.
+3. A session that belongs to no Run changes none, until the user starts one of the active Run's Skills there while that Run has no session. The session is then that Run's. `/skill-relay <number>` does the same on request. `RunSessions` keeps this in memory only, and a finished Run gives its session up.
 4. `RunStore` saves the Run, and the Core posts the new state to every view.
 
 ## What is kept where

@@ -31,12 +31,11 @@ export async function inProjects<T extends RunningSession>(sessions: T[], projec
   return sessions.filter(({ cwd }) => folders.some((folder) => relative(folder, cwd) === ""));
 }
 
-/** The processes that run Claude Code in these projects, in any terminal. Undefined when there is no telling. */
-export async function runningIn(configDir: string, projectDirs: string[]): Promise<number[] | undefined> {
+/** The sessions that run in these projects, in any terminal. Undefined when there is no telling. */
+export async function runningIn(configDir: string, projectDirs: string[]): Promise<RunningSession[] | undefined> {
   const sessions = await notedSessions(configDir);
   if (!sessions) return undefined;
-  const inTerminals = (await inProjects(sessions, projectDirs)).filter(({ inBackground }) => !inBackground);
-  return inTerminals.map(({ pid }) => pid).filter(isAlive);
+  return (await inProjects(sessions, projectDirs)).filter(({ inBackground, pid }) => !inBackground && isAlive(pid));
 }
 
 /** Whether Claude Code runs in one of these projects, in any terminal. Undefined when there is no telling. */

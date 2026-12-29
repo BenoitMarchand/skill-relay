@@ -58,11 +58,16 @@ export class OpenRounds {
     const round = readRound(text, pattern) ?? (endsTurn ? rawRound(text) : undefined);
     if (!round) return;
     const open = this.rounds.get(runId);
-    // Such as a reminder that the round is still to be answered, or another session's question.
+    // Such as a reminder that the round is still to be answered.
     if (open && !open.sending && isRecognised(open.round) && !isRecognised(round)) return;
     this.rounds.set(runId, { id: String(++this.lastId), session, round, sending: false });
     this.notices.clear(runId);
     this.onChange();
+  }
+
+  /** The session that asked no longer belongs to this Run. */
+  drop(runId: string): void {
+    if (this.rounds.delete(runId)) this.onChange();
   }
 
   /** The user went on in the Agent itself, so nothing there waits for an Answer any more. */
