@@ -11,6 +11,8 @@ const fakeAdapter = (installed: string[] = []): AgentAdapter => ({
   sendAnswers: async () => "session",
   startSkill: async () => ({ session: "s1" }),
   launch: async () => ({ session: "s1" }),
+  continueSession: async (session) => ({ session }),
+  startNew: async () => ({ session: "new" }),
   ask: async () => "session",
   install: async () => {},
   commandOf: ({ name }) => `/${name}`,

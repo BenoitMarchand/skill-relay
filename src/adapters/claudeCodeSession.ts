@@ -77,6 +77,16 @@ export function followSessions(
   };
 }
 
+/** The project whose folder Claude Code has to run in to resume this session. Undefined when there is no transcript of it. */
+export async function projectOf(session: string, configDir: string, projectDirs: string[]): Promise<string | undefined> {
+  for (const project of projectDirs) {
+    for (const folder of await transcriptFolders(configDir, [project])) {
+      if (await ifExists(stat(join(folder, `${session}.jsonl`)))) return project;
+    }
+  }
+  return undefined;
+}
+
 /** Claude Code names a project's folder after its path, normally the real one behind any link. */
 async function transcriptFolders(configDir: string, projectDirs: string[]): Promise<string[]> {
   return (await withRealPaths(projectDirs))

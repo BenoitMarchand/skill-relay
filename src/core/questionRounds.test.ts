@@ -46,6 +46,8 @@ async function openRun({ sentTo = "session" as "session" | "clipboard", steps = 
       sendAnswers: (text, session) => agent.sendAnswers(text, session),
       startSkill: async () => ({ session: "s1" }),
       launch: async () => ({ session: "s1" }),
+      continueSession: async (session) => ({ session }),
+      startNew: async () => ({ session: "new" }),
       ask: async () => "session",
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,

@@ -12,10 +12,11 @@ const pathOf = (id: string) => `.skill-relay/runs/${id}.yaml`;
 const ANOTHER_TICKET = { workflow: "build-ticket", steps: { implement: "in progress" } };
 
 /** Opens VS Code on a repo with two Runs: `ticket` is number 1 and `bug` number 2. The user opens `ticket`. */
-async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diagnose: "in progress" } }) {
+async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diagnose: "in progress" } }, saved: Record<string, string> = {}) {
   const files: Record<string, string> = {
     [pathOf("ticket")]: JSON.stringify({ workflow: "build-ticket", startedAt: "2026-12-01T10:00:00Z", steps: { implement: "in progress" } }),
     [pathOf("bug")]: JSON.stringify({ startedAt: "2026-12-02T10:00:00Z", ...second }),
+    ...saved,
   };
   const repo: RepoFiles = {
     list: async (folder) => Object.keys(files).flatMap((path) => (path.startsWith(`${folder}/`) ? [path.slice(folder.length + 1)] : [])),
@@ -26,6 +27,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
   const starts: { name: string; session?: string; avoid?: string[] }[] = [];
   const sent: { text: string; session: string }[] = [];
   const agent = { startSkill: async (session?: string): Promise<StartResult> => ({ session: session ?? "new" }) };
+  /** What was started in a Run's own session. */
+  const continued: { name: string; session: string }[] = [];
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: {
@@ -36,6 +39,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
       sendAnswers: async (text, session) => (sent.push({ text, session }), "session"),
       startSkill: async ({ name }, session, _about, avoid) => (starts.push({ name, session, avoid }), agent.startSkill(session)),
       launch: async () => ({ session: "new" }),
+      continueSession: async (session, { name }) => (continued.push({ name, session }), agent.startSkill(session)),
+      startNew: async () => ({ session: "new" }),
       ask: async () => "session",
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,
@@ -68,6 +73,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     errors,
     agent,
     starts,
+    continued,
     sent,
     open,
     shown,
@@ -79,6 +85,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     agentStarts: (session: string, name: string) => send({ type: "skillStarted", skill: skill(name), startedBy: "agent", session }),
     switches: (session: string, args: string) =>
       send({ type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session, args }),
+    /** These are all that are open now. */
+    sessionsOpen: (...open: string[]) => send({ type: "openSessions", sessions: open }),
     writes: (session: string) => send({ type: "userMessage", session }),
     asks: (session: string, text: string) => send({ type: "agentMessage", text, endsTurn: true, session }),
     submit: (...answers: string[]) => view.receive({ type: "sendAnswers", roundId: shown().round!.id, answers }),
@@ -129,15 +137,16 @@ describe("Two Workflow Runs, each with its own session", () => {
   });
 
   test("a Step starts in its own Run's session, and never in the other's", async () => {
-    const { click, open, starts, writes } = await openLinkedRuns();
+    const { click, open, starts, continued, writes } = await openLinkedRuns();
     await writes("s1");
     await click(START);
     await open("ticket");
     await click(START);
-    expect(starts).toEqual([
-      { name: "diagnosing-bugs", session: "s2", avoid: ["s1"] },
-      { name: "implement", session: "s1", avoid: ["s2"] },
+    expect(continued).toEqual([
+      { name: "diagnosing-bugs", session: "s2" },
+      { name: "implement", session: "s1" },
     ]);
+    expect(starts).toEqual([]);
   });
 });
 
@@ -161,6 +170,15 @@ describe("A session that belongs to no Workflow Run", () => {
     expect(steps("ticket")).toEqual({ implement: "in progress" });
     expect(question()).toBeUndefined();
     // So the Run is still free for the one where its work is done.
+    await types("s2", "pr");
+    expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+  });
+
+  test("becomes the Run's once the one it had has ended, such as with its terminal", async () => {
+    const { types, sessionsOpen, steps } = await openTwoRuns();
+    await sessionsOpen("s1");
+    await types("s1", "implement");
+    await sessionsOpen("s2");
     await types("s2", "pr");
     expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
   });
@@ -285,6 +303,51 @@ describe("A session in which Skill Relay starts a Step", () => {
     await click(START);
     await types("s2", "retro");
     expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+  });
+});
+
+describe("After VS Code was closed", () => {
+  const LINKS = ".skill-relay/local/sessions.json";
+  /** Opens VS Code again on what the files say now. */
+  const reopen = (files: Record<string, string>) => openTwoRuns(undefined, files);
+
+  test("each Run still has its own session", async () => {
+    const { files } = await openLinkedRuns();
+    const { agentStarts, steps, click, continued } = await reopen(files);
+    await agentStarts("s1", "pr");
+    expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+    expect(steps("bug")).toEqual({ diagnose: "in progress" });
+    await click(START);
+    expect(continued).toEqual([{ name: "pr", session: "s1" }]);
+  });
+
+  test("the link is only in the local folder, which Git ignores", async () => {
+    const { files } = await openLinkedRuns();
+    expect(Object.keys(files).filter((path) => /"s[12]"/.test(files[path]))).toEqual([LINKS]);
+    expect(files[".skill-relay/local/.gitignore"]).toBe("*\n");
+  });
+
+  test.each(["{ broken", "[]", "null", '{ "ticket": 1 }'])("a link that can't be read counts as missing (%s)", async (text) => {
+    const { types, steps, files, click, starts } = await reopen({ [LINKS]: text });
+    await click(START);
+    expect(starts).toMatchObject([{ name: "implement", session: undefined }]);
+    await types("new", "pr");
+    expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+    expect(JSON.parse(files[LINKS])).toEqual({ ticket: "new" });
+  });
+
+  test("a teammate, who has no link, starts the next Step in a session of their own", async () => {
+    const { files } = await openLinkedRuns();
+    const { click, starts, continued } = await reopen(Object.fromEntries(Object.entries(files).filter(([path]) => !path.includes("/local/"))));
+    await click(START);
+    expect([starts, continued]).toMatchObject([[{ name: "implement", session: undefined }], []]);
+  });
+
+  test("a deleted Run leaves no link behind", async () => {
+    const { core, files } = await openLinkedRuns();
+    await core.deleteRun("ticket");
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(JSON.parse(files[LINKS])).toEqual({ bug: "s2" });
   });
 });
 

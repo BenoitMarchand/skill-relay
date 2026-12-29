@@ -11,11 +11,13 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 ### Changed
 
 - Several Workflow Runs can go on side by side, each in its own Claude Code session. A session moves only its own Run, and its questions show only there. A Run without a session takes the one where you start one of its Skills, and `/skill-relay 2` gives Run number 2 the session you type it in (#62)
+- A Workflow Run goes on in its own session after you closed its terminal, or reloaded or restarted VS Code: starting the next Step resumes the conversation in a new terminal. When it can't be resumed, or is open outside VS Code's terminals, a notice says so and offers a new session. Which session belongs to which Run is kept in `.skill-relay/local/`, on your computer only (#63)
 
 ### Fixed
 
 - "Start in Claude Code", and running a Skill Pack's setup, launch Claude Code in a new terminal when the session to use runs outside VS Code, instead of leaving the command on the clipboard (#51)
 - The first Step's Skill now gets the Workflow Run's Ticket and description, instead of starting without knowing what the work is about (#52)
+- A Workflow Run whose session has ended moves along again when you open Claude Code yourself and start one of its Skills there (#63)
 
 ## [0.4.0] - 2026-12-28
 

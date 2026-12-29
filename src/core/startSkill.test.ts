@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type StartResult, type ViewState } from "./index";
+import { createCore, type AgentEvent, type ContinueResult, type InstalledSkill, type RepoFiles, type StartResult, type ViewState } from "./index";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
@@ -21,11 +21,14 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
   };
   const started: { skill: InstalledSkill; session?: string }[] = [];
   const launched: InstalledSkill[] = [];
+  const anew: InstalledSkill[] = [];
   /** What the Agent was told about the work, at each start or launch. */
   const told: (string | undefined)[] = [];
   const agent = {
     startSkill: async (): Promise<StartResult> => ({ session: "s1" }),
     launch: async (): Promise<StartResult> => ({ session: "s1" }),
+    continueSession: async (): Promise<ContinueResult> => ({ session: "s1" }),
+    startNew: async (): Promise<StartResult> => ({ session: "s2" }),
   };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
@@ -37,6 +40,8 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
       sendAnswers: async () => "session",
       startSkill: (skill, session, about) => (started.push({ skill, session }), told.push(about), agent.startSkill()),
       launch: (skill, about) => (launched.push(skill), told.push(about), agent.launch()),
+      continueSession: (session, skill, about) => (started.push({ skill, session }), told.push(about), agent.continueSession()),
+      startNew: (skill, about) => (anew.push(skill), told.push(about), agent.startNew()),
       ask: async () => "session",
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,
@@ -68,14 +73,81 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
     agent,
     started,
     launched,
+    anew,
     told,
     shown,
     action,
     emit: (event: AgentEvent) => emit(event),
     click: (label: string) => view.receive(action(label)!.message),
+    /** Clicks the button next to the notice. */
+    act: () => view.receive(shown().noticeAction!.message),
     steps: () => Object.fromEntries(shown().graph.nodes.flatMap(({ id, progress }) => (progress ? [[id, progress.state]] : []))),
   };
 }
+
+describe("When a Run's own session can't simply go on", () => {
+  const ANEW = "Start in a new session";
+  /** The Run has the session `s1`. */
+  const openWithSession = async (result: ContinueResult) => {
+    const run = await openRun();
+    run.emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "s1" });
+    run.agent.continueSession = async () => result;
+    return run;
+  };
+
+  test.each([
+    ["elsewhere", "This Workflow Run's session is open outside VS Code's terminals, where nothing can be typed for you. The command that starts grill-with-docs is on the clipboard: paste it there. Or start in a new session, which doesn't know what was said in this one"],
+    ["lost", "The conversation of this Workflow Run can't be resumed. You can start grill-with-docs in a new session, which doesn't know what was said before"],
+    ["unconfirmed", "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed"],
+    ["clipboard", "The command that starts grill-with-docs is on the clipboard: paste it into Fake Agent"],
+  ] as const)("the user is told and can start the Step in a new one (%s)", async (result, notice) => {
+    const { click, shown, started, anew, act, agent } = await openWithSession(result);
+    await click(START);
+    expect(shown().notice).toBe(notice);
+    expect(shown().noticeAction?.label).toBe(ANEW);
+    await act();
+    expect(anew).toEqual([fromPlugin("grill-with-docs")]);
+    expect([shown().notice, shown().noticeAction]).toEqual([undefined, undefined]);
+    // The new one is the Run's from then on.
+    agent.continueSession = async () => ({ session: "s2" });
+    await click(START);
+    expect(started.map(({ session }) => session)).toEqual(["s1", "s2"]);
+  });
+
+  test("the notice about a session open elsewhere stays until the user writes there", async () => {
+    const { click, shown, emit } = await openWithSession("elsewhere");
+    await click(START);
+    emit({ type: "userMessage", session: "other" });
+    expect(shown().notice).toBeDefined();
+    emit({ type: "userMessage", session: "s1" });
+    expect([shown().notice, shown().noticeAction]).toEqual([undefined, undefined]);
+  });
+
+  test("the offer is only for the Step it was made for", async () => {
+    const { click, shown } = await openWithSession("elsewhere");
+    await click(START);
+    await click("Mark Done");
+    expect(shown().noticeAction).toBeUndefined();
+  });
+
+  test("a new session that shows up late is the Run's all the same", async () => {
+    const { click, act, agent, emit, started } = await openWithSession("elsewhere");
+    agent.startNew = async () => "unconfirmed";
+    await click(START);
+    await act();
+    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "s3" });
+    await click(START);
+    expect(started.map(({ session }) => session)).toEqual(["s1", "s3"]);
+  });
+
+  test("the usual button goes on with it, even when the Agent isn't running", async () => {
+    const { click, action, emit, started, launched } = await openWithSession({ session: "s1" });
+    emit({ type: "running", running: false });
+    expect(action(LAUNCH)).toBeUndefined();
+    await click(START);
+    expect([started.map(({ session }) => session), launched]).toEqual([["s1"], []]);
+  });
+});
 
 describe("Starting the current Step's Skill", () => {
   test("starts it as installed, in the session last heard from", async () => {
@@ -166,12 +238,15 @@ describe("Telling the Agent what the Run is about", () => {
     ["its description", { description: about.description }, about.description],
     ["both", about, `#52\n\n${about.description}`],
     ["nothing, when the Run says nothing", {}, undefined],
-  ])("the first Step's Skill gets %s, whether the Agent runs or is launched", async (_, given, expected) => {
-    const { click, emit, told } = await openRun({ about: given });
+  ])("the first Step's Skill gets %s, whether the Agent runs, is launched or goes on with the Run's session", async (_, given, expected) => {
+    const { click, emit, told, agent } = await openRun({ about: given });
+    // Gives the Run no session.
+    agent.startSkill = async () => "clipboard";
     await click(START);
     emit({ type: "running", running: false });
     await click(LAUNCH);
-    expect(told).toEqual([expected, expected]);
+    await click(START);
+    expect(told).toEqual([expected, expected, expected]);
   });
 
   test("later Steps don't get it, since their Skills may take it for something else", async () => {

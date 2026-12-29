@@ -1,15 +1,19 @@
+interface Notice {
+  text: string;
+  /** The notice goes once the user writes to this session of the Agent, or to any when none is given. */
+  session?: string;
+  /** The notice goes once the Agent runs, too. */
+  untilRunning?: boolean;
+  /** The Step that the user can start in a new session instead. */
+  newSessionFor?: string;
+}
+
 /** What the user should know about something meant for the Agent, for each Workflow Run. */
 export class Notices {
-  private readonly byRun = new Map<string, { text: string; session?: string; untilRunning?: boolean }>();
+  private readonly byRun = new Map<string, Notice>();
 
-  /** The notice goes once the user writes to this session of the Agent, or to any when none is given. */
-  set(runId: string, text: string, session?: string): void {
-    this.byRun.set(runId, { text, session });
-  }
-
-  /** The notice goes once the Agent runs, too. */
-  setUntilRunning(runId: string, text: string): void {
-    this.byRun.set(runId, { text, untilRunning: true });
+  set(runId: string, text: string, options: Omit<Notice, "text"> = {}): void {
+    this.byRun.set(runId, { text, ...options });
   }
 
   agentRuns(): void {
@@ -26,7 +30,7 @@ export class Notices {
     }
   }
 
-  get(runId: string): string | undefined {
-    return this.byRun.get(runId)?.text;
+  get(runId: string): Notice | undefined {
+    return this.byRun.get(runId);
   }
 }

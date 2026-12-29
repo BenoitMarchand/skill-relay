@@ -89,12 +89,14 @@ export function createClaudeCodeAdapter({
     },
     followSession(listener) {
       const options = { configDir, projectDirs, pollInterval };
-      const stops = [followSessions(options, listener), followRunning(options, (running) => listener({ type: "running", running }))];
+      const stops = [followSessions(options, listener), followRunning(options, listener)];
       return () => stops.forEach((stop) => stop());
     },
     sendAnswers: sender.sendToSession,
     startSkill: (skill, session, about, avoid) => sender.sendCommand(commandOf(skill), session, about, avoid),
     launch: (skill, about, avoid) => sender.launch(commandOf(skill), about, avoid),
+    continueSession: (session, skill, about) => sender.continueSession(session, commandOf(skill), about),
+    startNew: (skill, about) => sender.launchNew(commandOf(skill), about),
     commandOf,
     async findVersion() {
       const sessions = (await notedSessions(configDir)) ?? [];

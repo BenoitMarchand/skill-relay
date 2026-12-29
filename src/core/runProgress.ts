@@ -19,7 +19,8 @@ export function showProgress(
   runId: string,
   run: WorkflowRun,
   workflow: Workflow,
-  agent: { name: string; running: boolean },
+  /** `ready` when starting a Step doesn't have to launch the Agent as if for the first time. */
+  agent: { name: string; ready: boolean },
   translate: Translate,
 ): { graph: WorkflowGraph; run: RunProgress; hint?: string } {
   const position = positionOf(run, workflow);
@@ -57,7 +58,7 @@ export function showProgress(
 function actionsAt(
   position: Exclude<RunPosition, { at: "end" }>,
   runId: string,
-  agent: { name: string; running: boolean },
+  agent: { name: string; ready: boolean },
   translate: Translate,
 ): StepAction[] {
   const { step } = position;
@@ -68,7 +69,7 @@ function actionsAt(
     }));
   }
   return [
-    agent.running
+    agent.ready
       ? { label: translate("Start in {0}", agent.name), message: { type: "startSkill", runId, stepId: step.id } }
       : { label: translate("Launch {0} and start", agent.name), message: { type: "launchAgent", runId, stepId: step.id } },
     { label: translate("Mark Done"), message: { type: "finishStep", runId, stepId: step.id, state: "done" } },

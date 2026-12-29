@@ -73,6 +73,8 @@ async function open({
       sendAnswers: async () => "session",
       startSkill: async (skill) => (started.push(skill), { session: "s1" }),
       launch: async () => ({ session: "s1" }),
+      continueSession: async (session) => ({ session }),
+      startNew: async () => ({ session: "new" }),
       ask: async (instructions) => (asked.push(instructions.text), "session"),
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,

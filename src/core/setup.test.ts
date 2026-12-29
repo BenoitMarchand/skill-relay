@@ -46,6 +46,8 @@ async function open({
       sendAnswers: async () => "session",
       startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
       launch: (skill) => (launched.push(skill), agent.launch()),
+      continueSession: async (session) => ({ session }),
+      startNew: async () => ({ session: "new" }),
       ask: async () => "session",
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,

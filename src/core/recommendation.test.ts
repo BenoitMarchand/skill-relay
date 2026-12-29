@@ -29,6 +29,8 @@ async function open({ folder = true, files = {} as Record<string, string> } = {}
       sendAnswers: async () => "session",
       startSkill: async () => ({ session: "s1" }),
       launch: async () => ({ session: "s1" }),
+      continueSession: async (session) => ({ session }),
+      startNew: async () => ({ session: "new" }),
       ask: (instructions, request, session) => (asked.push({ instructions, request, session }), agent.ask()),
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,

@@ -54,6 +54,8 @@ async function open({
       sendAnswers: async () => "session",
       startSkill: async () => ({ session: "s1" }),
       launch: async () => ({ session: "s1" }),
+      continueSession: async (session) => ({ session }),
+      startNew: async () => ({ session: "new" }),
       ask: async () => "session",
       install: (instructions) => (agent.installs.push(instructions), agent.install()),
       commandOf: ({ name, namespace }) => `/${namespace ? `${namespace}:` : ""}${name}`,

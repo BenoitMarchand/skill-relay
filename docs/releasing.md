@@ -35,6 +35,8 @@ Only the files listed in `.vscodeignore` are packaged: add there any new file th
 
 ## Releasing
 
+Before a release, and whenever Claude Code changes how it keeps its sessions, run `npm run check-resume` in a terminal. It starts real Claude Code in an empty temporary folder, ends it, resumes the conversation and says whether that works. It uses a little of your plan, so neither `npm test` nor CI runs it. If it fails, don't release: Workflow Runs would lose their sessions (`docs/adr/0002-one-session-per-run.md`).
+
 1. On an up-to-date `develop` with passing CI and a clean working tree, run `npm version minor` (or `patch`). It updates `package.json` and `package-lock.json`, moves the Unreleased entries under the new version, commits, and creates the tag `v<version>` locally. If it stops with an error, undo the half-done bump with `git restore package.json package-lock.json`, fix the cause and retry.
 2. `git push origin develop`, then open a PR from `develop` into `main`.
 3. Merge it with a **merge commit**, not squash or rebase, so the tagged commit becomes part of `main`. Keep `develop`.

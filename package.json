@@ -156,6 +156,7 @@
     "test": "vitest run",
     "version": "node scripts/stamp-changelog.mjs && git add CHANGELOG.md",
     "package": "vsce package --no-dependencies",
+    "check-resume": "node scripts/check-resume.mjs",
     "install-local": "node scripts/install-local.mjs",
     "vscode:prepublish": "npm run build"
   },

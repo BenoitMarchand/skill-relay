@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
+import type { AgentEvent } from "../core";
 import { ifExists, readJson, withRealPaths } from "./files";
 
 /** What Claude Code notes down about each of its running processes. */
@@ -44,21 +45,35 @@ export async function isRunning(configDir: string, projectDirs: string[]): Promi
   return running && running.length > 0;
 }
 
-/** Calls back with whether Claude Code runs in these projects, at first and at each change. Returns a function that stops this. */
+/** The ids of the sessions that are open now, in any folder, also in the background. Undefined when there is no telling. */
+export async function openSessions(configDir: string): Promise<string[] | undefined> {
+  const sessions = await notedSessions(configDir);
+  return sessions && [...new Set(sessions.filter(({ pid }) => isAlive(pid)).map(({ sessionId }) => sessionId))].sort();
+}
+
+/** Tells which sessions are open, and whether Claude Code runs in these projects, at first and at each change. Returns a function that stops this. */
 export function followRunning(
   { configDir, projectDirs, pollInterval }: { configDir: string; projectDirs: string[]; pollInterval: number },
-  listener: (running: boolean) => void,
+  listener: (event: Extract<AgentEvent, { type: "running" | "openSessions" }>) => void,
 ): () => void {
   let last: boolean | undefined;
+  let lastOpen: string | undefined;
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   const poll = async (): Promise<void> => {
     // Often temporary, and followed by another try.
-    const running = await isRunning(configDir, projectDirs).catch(() => undefined);
+    const [running, open] = await Promise.all([
+      isRunning(configDir, projectDirs).catch(() => undefined),
+      openSessions(configDir).catch(() => undefined),
+    ]);
     if (stopped) return;
+    if (open && open.join() !== lastOpen) {
+      lastOpen = open.join();
+      listener({ type: "openSessions", sessions: open });
+    }
     if (running !== undefined && running !== last) {
       last = running;
-      listener(running);
+      listener({ type: "running", running });
     }
     timer = setTimeout(() => void poll(), pollInterval);
   };

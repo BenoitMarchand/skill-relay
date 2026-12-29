@@ -88,7 +88,7 @@ export class OpenRounds {
       const sentTo = await this.send(text, open.session);
       if (sentTo === "clipboard") {
         const notice = this.translate("Your Answers are on the clipboard: paste them into {0}", this.agentName);
-        this.notices.set(runId, notice, open.session);
+        this.notices.set(runId, notice, { session: open.session });
       }
     } catch (error) {
       open.sending = false;

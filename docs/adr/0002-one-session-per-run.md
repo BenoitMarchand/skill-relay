@@ -28,6 +28,6 @@ A Session that the user opened themselves joins the active Run when they start a
 ## Consequences
 
 - Several Runs can be under way at once, each with its own progress and **Question Cards**.
-- Skill Relay has to remember which Session belongs to which Run, also after VS Code was reloaded, the conversation was cleared or it was resumed in another terminal. This is kept on the user's computer, not in the Run's file, which is shared with the repo. Whether it can be done reliably is still to be tried out. If not, this decision has to be looked at again.
+- Skill Relay has to remember which Session belongs to which Run, also after VS Code was reloaded, the conversation was cleared or it was resumed in another terminal. This is kept on the user's computer, not in the Run's file, which is shared with the repo. Tried out with Claude Code 2.1.358 on Windows (#63): a conversation resumed after its terminal was closed, or after VS Code was reloaded, keeps its ID and its transcript. `npm run check-resume` repeats the part that needs no VS Code. If it ever fails, this decision has to be looked at again.
 - A **Workflow Recommendation** and the **Project Setup** belong to no Run, so they use a Session that belongs to none either.
 - Terminals add up. When a Run ends or is deleted, Skill Relay asks whether to close the one it opened for it.
