@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { AgentAdapter, AgentEvent, InstalledSkill } from "../core";
+import type { AgentAdapter, AgentEvent, InstalledSkill, Work } from "../core";
 import { createClaudeCodeAdapter, type ClaudeCodeOptions } from "./claudeCode";
 import type { Process } from "./processes";
 
@@ -22,6 +22,7 @@ const ENDED = 999;
 
 /** Could run something in a shell. */
 const NAME = 'Bug fix: "$(run)"';
+const workOf = (about?: string, runId = "run"): Work => ({ runId, name: NAME, ...(about && { about }) });
 const ANSWERS = "Q1) One\nand more\nQ2) Two";
 
 let configDir: string;
@@ -202,7 +203,7 @@ describe("Which session is used", () => {
     ["the known one is still being resumed", MINE, async (world) => {
       noneRuns();
       world.whenResuming = "hangs";
-      await world.adapter.continueSession(MINE, skill, NAME);
+      await world.adapter.continueSession(MINE, skill, workOf());
     }, "none, one being resumed", { startSkill: "launched", ask: "launched", continueSession: "clipboard (unconfirmed)" }],
     ["Claude Code refuses to resume the known one", MINE, (world) => (noneRuns(), (world.whenResuming = "refuses")), "none", { continueSession: "resumed (lost)" }],
     ["Claude Code doesn't note down the known one", MINE, nothingNoted, "nothing noted", { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
@@ -241,8 +242,8 @@ describe("Which session is used", () => {
       const result = await {
         startSkill: () => adapter.startSkill(skill, known),
         ask: () => adapter.ask(instructions, "Fix it", known),
-        continueSession: () => adapter.continueSession(known!, skill, NAME),
-        startNew: () => adapter.startNew(skill, NAME),
+        continueSession: () => adapter.continueSession(known!, skill, workOf()),
+        startNew: () => adapter.startNew(skill, workOf()),
       }[call]!();
 
       const typedInto = [SHELL, OTHER_SHELL].filter((_, index) => terminals[index].typed.length > 0).map(sessionIn);
@@ -302,14 +303,14 @@ describe("Starting a Skill with what the work is about", () => {
     running("mine");
     const terminal = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([terminal]);
-    expect(await adapter.continueSession("mine", tdd, NAME, ABOUT)).toEqual({ session: "mine" });
+    expect(await adapter.continueSession("mine", tdd, workOf(ABOUT))).toEqual({ session: "mine" });
     expect([terminal.typed, copied]).toEqual([typed, []]);
   });
 
   test("it goes to the clipboard along with the command", async () => {
     running("mine", OUTSIDE);
     const { adapter, copied } = adapterFor([fakeTerminal(SHELL)]);
-    expect(await adapter.continueSession("mine", tdd, NAME, ABOUT)).toBe("elsewhere");
+    expect(await adapter.continueSession("mine", tdd, workOf(ABOUT))).toBe("elsewhere");
     expect(copied).toEqual([`/team:tdd ${ABOUT}`]);
   });
 
@@ -317,7 +318,7 @@ describe("Starting a Skill with what the work is about", () => {
     mkdirSync(join(configDir, "sessions"));
     const opened = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
-    expect(await adapter.startNew(tdd, NAME, ABOUT)).toEqual({ session: "new" });
+    expect(await adapter.startNew(tdd, workOf(ABOUT))).toEqual({ session: "new" });
     expect([opened.typed, copied]).toEqual([["claude\r", ...typed], []]);
   });
 
@@ -325,7 +326,7 @@ describe("Starting a Skill with what the work is about", () => {
     mkdirSync(join(configDir, "sessions"));
     const opened = fakeTerminal(OTHER_SHELL);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("elsewhere")) }));
-    expect(await adapter.startNew(tdd, NAME, ABOUT)).toBe("unconfirmed");
+    expect(await adapter.startNew(tdd, workOf(ABOUT))).toBe("unconfirmed");
     expect([opened.typed, copied]).toEqual([["claude\r"], [`/team:tdd ${ABOUT}`]]);
   });
 
@@ -333,7 +334,7 @@ describe("Starting a Skill with what the work is about", () => {
     mkdirSync(join(configDir, "sessions"));
     const opened = fakeTerminal(undefined);
     const { adapter, copied } = adapterFor([], () => opened);
-    expect(await adapter.startNew(tdd, NAME, ABOUT)).toBe("unconfirmed");
+    expect(await adapter.startNew(tdd, workOf(ABOUT))).toBe("unconfirmed");
     expect([opened.typed, copied]).toEqual([["claude\r"], [`/team:tdd ${ABOUT}`]]);
   });
 });
@@ -348,7 +349,7 @@ describe("Going on with a session", () => {
       opened.push({ cwd, typed: terminal.typed });
       return { ...terminal, sendText: (text, execute) => (terminal.sendText(text, execute), starts && running(session)) };
     });
-    return { result: await adapter.continueSession(session, tdd, NAME, about), opened, copied };
+    return { result: await adapter.continueSession(session, tdd, workOf(about)), opened, copied };
   };
 
   test("what the work is about is typed only once the resumed session runs", async () => {
@@ -373,7 +374,7 @@ describe("Going on with a session", () => {
         }, 200);
       },
     }));
-    expect(await adapter.continueSession(MINE, tdd, NAME, "$(run)")).toBe("lost");
+    expect(await adapter.continueSession(MINE, tdd, workOf("$(run)"))).toBe("lost");
     expect(shell.typed).toEqual([`claude --resume ${MINE}\r`]);
   });
 
@@ -382,13 +383,13 @@ describe("Going on with a session", () => {
     const slow = fakeTerminal(SHELL);
     const terminals: ReturnType<typeof fakeTerminal>[] = [];
     const { adapter, copied } = adapterFor(terminals, () => (terminals.push(slow), slow));
-    expect(await adapter.continueSession(MINE, tdd, NAME)).toBe("unconfirmed");
-    expect(await adapter.continueSession(MINE, tdd, NAME, "#52")).toBe("unconfirmed");
+    expect(await adapter.continueSession(MINE, tdd, workOf())).toBe("unconfirmed");
+    expect(await adapter.continueSession(MINE, tdd, workOf("#52"))).toBe("unconfirmed");
     expect(terminals).toHaveLength(1);
     expect(slow.typed).toEqual([`claude --resume ${MINE} " /team:tdd"\r`]);
     expect(copied).toEqual(["/team:tdd", "/team:tdd #52"]);
     terminals.length = 0;
-    await adapter.continueSession(MINE, tdd, NAME);
+    await adapter.continueSession(MINE, tdd, workOf());
     expect(slow.typed).toHaveLength(2);
   });
 
@@ -408,13 +409,31 @@ describe("Going on with a session", () => {
       opened.push({ name, typed: terminal.typed });
       return { ...terminal, sendText: (text) => (terminal.sendText(text), running(MINE)) };
     });
-    await adapter.startNew(tdd, NAME);
+    await adapter.startNew(tdd, workOf());
     rmSync(join(configDir, "sessions"), { recursive: true });
-    await adapter.continueSession(MINE, tdd, NAME);
+    await adapter.continueSession(MINE, tdd, workOf());
     expect(opened).toEqual([
       { name: NAME, typed: ['claude " /team:tdd"\r'] },
       { name: NAME, typed: [`claude --resume ${MINE} " /team:tdd"\r`] },
     ]);
+  });
+});
+
+describe("Telling which Run a session's terminal was opened for", () => {
+  const tdd = { name: "tdd", namespace: "team" };
+
+  test("a session that shows up too late is known by its terminal, and others are nobody's", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const terminals = [fakeTerminal(OTHER_SHELL)];
+    const { adapter } = adapterFor(terminals, () => (terminals.push(fakeTerminal(SHELL)), terminals[1]));
+    expect(await adapter.startNew(tdd, workOf("#52", "ticket"))).toBe("unconfirmed");
+    running("late");
+    running("own", OTHER_CLAUDE);
+    running("outside", OUTSIDE);
+    expect(sessionsNow()).toBe("late in a terminal, own in a terminal, outside outside");
+    expect(await Promise.all(["late", "own", "outside", "unknown"].map((session) => adapter.openedFor(session)))).toEqual(["ticket", undefined, undefined, undefined]);
+    computer.lookupFails = true;
+    expect(await adapter.openedFor("late")).toBeUndefined();
   });
 });
 

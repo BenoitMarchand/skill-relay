@@ -41,8 +41,8 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
       followSession: (listener) => ((emit = listener), () => {}),
       startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
       launch: (skill) => (launched.push(skill), agent.launch()),
-      continueSession: (session, skill, name, about) => (started.push({ skill, session }), names.push(name), told.push(about), agent.continueSession()),
-      startNew: (skill, name, about) => (anew.push(skill), names.push(name), told.push(about), agent.startNew()),
+      continueSession: (session, skill, { name, about }) => (started.push({ skill, session }), names.push(name), told.push(about), agent.continueSession()),
+      startNew: (skill, { name, about }) => (anew.push(skill), names.push(name), told.push(about), agent.startNew()),
     }),
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);
@@ -122,6 +122,15 @@ describe("When a Run's own session can't simply go on", () => {
     expect([shown().notice, shown().noticeAction]).toEqual([undefined, undefined]);
   });
 
+  test("the notice about one still being resumed stays until the user writes there", async () => {
+    const { click, shown, emit } = await openWithSession("unconfirmed");
+    await click(START);
+    emit({ type: "userMessage", session: "other" });
+    expect(shown().notice).toBeDefined();
+    emit({ type: "userMessage", session: "s1" });
+    expect(shown().notice).toBeUndefined();
+  });
+
   test("the offer is only for the Step it was made for", async () => {
     const { click, shown } = await openWithSession("elsewhere");
     await click(START);
@@ -135,6 +144,7 @@ describe("When a Run's own session can't simply go on", () => {
     await click(START);
     await act();
     emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "s3" });
+    await new Promise((resolve) => setTimeout(resolve));
     await click(START);
     expect(started.map(({ session }) => session)).toEqual(["s1", "s3"]);
   });
@@ -225,7 +235,11 @@ describe("Starting the current Step's Skill", () => {
     await click(NEW);
     // Claude Code was given the command already, so that pasting it at once would start the Skill twice.
     expect(shown().notice).toBe(`${NOT_YET}If it then starts without grill-with-docs, paste the command: it is on the clipboard`);
-    emit(running ? { type: "userMessage", session: "new" } : { type: "running", running: true });
+    // Any session may do either.
+    emit(running ? { type: "userMessage", session: "other" } : { type: "running", running: true });
+    expect(shown().notice).toBeDefined();
+    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "new" });
+    await new Promise((resolve) => setTimeout(resolve));
     expect(shown().notice).toBeUndefined();
   });
 
@@ -246,22 +260,28 @@ describe("Starting the current Step's Skill", () => {
     expect(shown().notice).toBeUndefined();
   });
 
-  test("a double click starts it once", async () => {
-    const { click, anew } = await openRun();
+  test("a double click starts it once, without a notice", async () => {
+    const { click, anew, shown } = await openRun();
     await Promise.all([click(NEW), click(NEW)]);
+    expect(shown().notice).toBeUndefined();
     expect(anew).toHaveLength(1);
   });
 });
 
 describe("Naming the Run's terminal", () => {
+  const STARTED = new Date("2026-12-22T14:30:05Z").toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" });
   test.each([
     ["its Ticket", { ticket: "#52", description: "Add a field" }, "New feature #52"],
     ["the number of a Ticket given by its web address", { ticket: "https://github.com/a/b/issues/52?x=1#top" }, "New feature #52"],
     ["the end of another web address", { ticket: "https://tracker.example/browse/ABC-7/" }, "New feature ABC-7"],
     ["the site, when the address has nothing else", { ticket: "https://tracker.example" }, "New feature tracker.example"],
     ["the first line of its description", { description: "\n Add\ta \u001b[31mfield\nto the form" }, "New feature: Add a [31mfield"],
-    ["the start of a long one", { description: "x".repeat(60) }, `New feature: ${"x".repeat(39)}…`],
-    ["when it was started, without either", {}, `New feature: ${new Date("2026-12-22T14:30:05Z").toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" })}`],
+    ["the start of a long one, and when it was started, since others may start alike", { description: "x".repeat(60) }, `New feature: ${"x".repeat(39)}… (${STARTED})`],
+    ["the number in a web address's query", { ticket: "https://bugs.example/show_bug.cgi?x=1&id=52" }, "New feature #52"],
+    ["the Ticket selected on a board", { ticket: "https://tracker.example/boards/12?selectedIssue=ABC-7" }, "New feature ABC-7"],
+    ["the end of a web address that goes on after its #", { ticket: "https://tracker.example/#/issue/52" }, "New feature #52"],
+    ["the end of its path, not the place on the page", { ticket: "https://github.com/a/b/issues/52#issuecomment-7" }, "New feature #52"],
+    ["when it was started, without either", {}, `New feature: ${STARTED}`],
   ])("it shows the Workflow with %s, also when the session is resumed", async (_, about, name) => {
     const { click, names } = await openRun({ about });
     await click(NEW);

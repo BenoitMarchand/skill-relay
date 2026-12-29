@@ -4,12 +4,20 @@ export function readTicket(text: string): string | undefined {
   return number ? `#${number}` : ticketUrl(text);
 }
 
-/** Short enough for a title: `#52` stays as it is, and a web address is told by its end, or its site when it has no path. */
+/** What a web address may call the Ticket in its query. */
+const TICKET_KEY = /^(selectedIssue|issue|ticket|bug|id)$/i;
+
+/**
+ * Short enough for a title: `#52` stays as it is. A web address is told by the Ticket that its query names, or by the end of its
+ * path, which may come after a `#/`, or by its site when it has none.
+ */
 export function ticketName(ticket: string): string {
   const url = ticketUrl(ticket);
   if (!url) return ticket;
-  const { host, pathname } = new URL(url);
-  const end = pathname.split("/").filter(Boolean).at(-1) ?? host;
+  const { host, pathname, hash, searchParams } = new URL(url);
+  const endOf = (path: string) => path.split("/").filter(Boolean).at(-1);
+  const named = [...searchParams].find(([key, value]) => TICKET_KEY.test(key) && /\d/.test(value))?.[1];
+  const end = named ?? endOf(hash.startsWith("#/") ? hash.slice(1) : pathname) ?? host;
   return /^\d+$/.test(end) ? `#${end}` : end;
 }
 

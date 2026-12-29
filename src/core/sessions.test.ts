@@ -28,6 +28,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
   const starts: string[] = [];
   const sent: { text: string; session: string }[] = [];
   const agent = { start: async (session?: string): Promise<StartResult> => ({ session: session ?? "new" }) };
+  /** By session: the Run whose terminal it runs in. */
+  const openedFor: Record<string, string> = {};
   /** What was started in a Run's own session. */
   const continued: { name: string; session: string }[] = [];
   let emit!: (event: AgentEvent) => void;
@@ -38,6 +40,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
       sendAnswers: async (text, session) => (sent.push({ text, session }), "session"),
       startNew: async ({ name }) => (starts.push(name), agent.start()),
       continueSession: async (session, { name }) => (continued.push({ name, session }), agent.start(session)),
+      openedFor: async (session) => openedFor[session],
     }),
     translate: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])),
     defaultSkillPack,
@@ -67,6 +70,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     files,
     errors,
     agent,
+    openedFor,
+    emit: (event: AgentEvent) => emit(event),
     starts,
     continued,
     sent,
@@ -291,6 +296,87 @@ describe("A session in which Skill Relay starts a Step", () => {
     await startStep();
     await types("s2", "retro");
     expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+  });
+});
+
+describe("A new session that shows up late", () => {
+  const build = { implement: "in progress" };
+  /** `ticket` is started in a new terminal, whose session will be `late`. The user then opens `bug`, which has the same Skills. */
+  const startLate = async () => {
+    const runs = await openTwoRuns(ANOTHER_TICKET);
+    let settle!: (result: StartResult) => void;
+    runs.agent.start = () => new Promise((resolve) => (settle = resolve));
+    runs.openedFor.late = "ticket";
+    const starting = runs.startStep();
+    await new Promise((resolve) => setTimeout(resolve));
+    return { ...runs, settles: (result: StartResult) => (settle(result), starting) };
+  };
+
+  test.each(["before", "after"])("is its own Run's, even when another one is active (%s the start has timed out)", async (when) => {
+    const { settles, open, types, steps } = await startLate();
+    await open("bug");
+    if (when === "after") await settles("unconfirmed");
+    await types("late", "implement");
+    if (when === "before") await settles("unconfirmed");
+    await types("late", "pr");
+    expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+    expect(steps("bug")).toEqual(build);
+    // The active Run is still free for another one.
+    await types("s2", "pr");
+    expect(steps("bug")).toEqual({ implement: "done", pr: "in progress" });
+  });
+
+  test("keeps what the Agent says right after the Skill has started", async () => {
+    const { settles, open, emit, question } = await startLate();
+    await settles("unconfirmed");
+    await open("bug");
+    emit({ type: "skillStarted", skill: skill("implement"), startedBy: "user", session: "late" });
+    emit({ type: "agentMessage", text: "Which database?", endsTurn: true, session: "late" });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(question()).toBeUndefined();
+    await open("ticket");
+    expect(question()).toBe("Which database?");
+  });
+
+  test("doesn't take the place of the user's own, where they started the Skill meanwhile", async () => {
+    const { settles, open, types, steps, shown } = await startLate();
+    await types("s1", "implement");
+    await settles("unconfirmed");
+    expect(shown().notice).toBeUndefined();
+    await open("bug");
+    await types("late", "implement");
+    await types("late", "retro");
+    await types("s1", "pr");
+    expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+    expect(steps("bug")).toEqual(build);
+  });
+
+  test("keeps its notice until it has started the Skill, whatever the user writes elsewhere", async () => {
+    const { settles, writes, types, shown } = await startLate();
+    await settles("unconfirmed");
+    await writes("s2");
+    await writes("late");
+    expect(shown().notice).toContain("has not started yet");
+    await types("late", "implement");
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("has no notice any more once its Step is done", async () => {
+    const { settles, finish, shown } = await startLate();
+    await settles("unconfirmed");
+    expect(shown().notice).toContain("has not started yet");
+    await finish("ticket", "implement");
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("keeps another Run from starting, which is told until it can", async () => {
+    const { settles, open, startStep, starts, shown } = await startLate();
+    await open("bug");
+    await startStep();
+    expect(starts).toEqual(["implement"]);
+    expect(shown().notice).toBe("Fake Agent is still being started for something else. Start implement once that is done");
+    await settles({ session: "late" });
+    expect(shown().notice).toBeUndefined();
   });
 });
 

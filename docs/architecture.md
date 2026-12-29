@@ -23,7 +23,7 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 
 1. Claude Code writes each session to a transcript. `claudeCodeSession.ts` polls these files and turns their entries into `AgentEvent`s. `claudeCodeRunning.ts` reads the notes that Claude Code keeps on its running processes, and tells whether it runs in this project.
 2. `handleAgentEvent` in the Core applies each event to the Run that its session belongs to: a started Skill moves it (`stepDetection.ts`), and a message may hold a **Question Round** (`openRounds.ts`) or a **Workflow Recommendation** (`recommendation.ts`).
-3. A session that belongs to no Run changes none, until the user starts one of the active Run's Skills there while that Run has no session, or one that has ended. The session is then that Run's. `/skill-relay <number>` does the same on request. `RunSessions` decides this, `SavedSessions` keeps it for the next time VS Code runs, and a finished Run gives its session up.
+3. A session that belongs to no Run changes none, until the user starts one of the active Run's Skills there while that Run has no session, or one that has ended. The session is then that Run's. One that shows up late, in a terminal opened for another Run, is that Run's instead: the Adapter tells (`openedFor`), and later events wait for its answer in an `EventQueue`. `/skill-relay <number>` does the same on request. `RunSessions` decides this, `SavedSessions` keeps it for the next time VS Code runs, and a finished Run gives its session up.
 4. `RunStore` saves the Run, and the Core posts the new state to every view.
 
 ## What is kept where
@@ -37,7 +37,7 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 
 ## What isn't obvious
 
-- **Text from the user never goes on a shell's command line**, since a shell could run parts of it. A terminal's name may hold some, and is only given to VS Code. It is typed only once Claude Code runs in that terminal, or it goes to the clipboard.
+- **Text from the user never goes on a shell's command line**, since a shell could run parts of it. It is typed only once Claude Code runs in that terminal, or it goes to the clipboard. The name of a Run's terminal may hold such text too: it is only given to VS Code.
 - **Claude Code's transcripts and notes are its own format** and may change without notice. Only the Adapter reads them, and it has to cope with anything missing. A session's note may outlive its process, whose id another program may then get. So a session only counts as open while a process with that id runs that is no younger than the note. `npm run check-resume` checks with real Claude Code that sessions can be resumed.
 - **The Core posts the state often**, also while something is still being saved. A view can't take a new state to mean that its last action succeeded.
 

@@ -146,7 +146,7 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
       // Empty, so that Claude Code refuses it.
       writeFileSync(transcript, "{}\n");
       try {
-        expect("a conversation that can't be resumed", await adapter.continueSession(UNKNOWN_SESSION, { name: "alpha" }, "Check"), "lost");
+        expect("a conversation that can't be resumed", await adapter.continueSession(UNKNOWN_SESSION, { name: "alpha" }, { runId: "check", name: "Check" }), "lost");
       } finally {
         rmSync(transcript);
       }
