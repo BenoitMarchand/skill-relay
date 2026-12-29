@@ -6,4 +6,5 @@ dist/
 .env.*
 .vscode-test/
 coverage/
+.vitest/
 .scratch/

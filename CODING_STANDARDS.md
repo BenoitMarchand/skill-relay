@@ -3,5 +3,5 @@
 For reviews. What lint, types and tests already enforce is left out.
 
 - **A silent `catch` handles one failure, which its code or comment names.** Any other failure is reported or rethrown.
-- **A check proves its own setup.** It fails when the state it is meant to test was never reached, such as a session that was to be ended but still runs.
+- **A check proves its own setup.** It fails when the state it is meant to test was never reached, such as a session that was to be ended but still runs. In a table of tests, each row asserts its state before the call. A regression test has been seen red without its fix.
 - **A changed domain rule changes its source.** When a diff changes what belongs to what, or when a Session, Workflow Run or Step begins or ends, it updates `GLOSSARY.md` and the ADR that states the rule.
