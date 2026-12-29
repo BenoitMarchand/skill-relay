@@ -1,0 +1,147 @@
+// Runs inside the VS Code that `npm run check-vscode` opens. Reloading the window starts this file again, so each phase ends
+// with a reload and leaves what the next one needs in STATE.
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import * as vscode from "vscode";
+import defaultSkillPack from "../../skill-packs/default.yaml";
+import { createClaudeCodeAdapter } from "../../src/adapters/claudeCode";
+import { createCore, type AgentEvent, type ViewState } from "../../src/core";
+import { createRepoFiles } from "../../src/repoFiles";
+
+const STEP_TIMEOUT_MS = 40_000;
+const UNKNOWN_SESSION = "11111111-2222-4333-8444-555555555555";
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function activate(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0].uri;
+  const inFolder = (name: string) => join(folder.fsPath, name);
+  const report = (line: string) => appendFileSync(inFolder("report.txt"), `${line}\n`);
+  const quit = () => void vscode.commands.executeCommand("workbench.action.quit");
+  const { phase, session } = JSON.parse(readFileSync(inFolder("state.json"), "utf8")) as { phase: number; session?: string };
+  try {
+    const next = await runPhase(phase, session, folder, report);
+    if (next) {
+      writeFileSync(inFolder("state.json"), JSON.stringify({ phase: phase + 1, session: next }));
+      // Never settles: it ends this very process.
+      void vscode.commands.executeCommand("workbench.action.reloadWindow");
+      return;
+    }
+    report("PASSED");
+  } catch (error) {
+    report(`FAILED in phase ${phase}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  for (const terminal of vscode.window.terminals) terminal.dispose();
+  quit();
+}
+
+/** Yields the session to go on with after a reload, if there is more to check. */
+async function runPhase(phase: number, known: string | undefined, folder: vscode.Uri, report: (line: string) => void): Promise<string | undefined> {
+  const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  let opened = 0;
+  const adapter = createClaudeCodeAdapter({
+    configDir,
+    projectDirs: [folder.fsPath],
+    terminals: () => vscode.window.terminals,
+    openTerminal: (options) => (opened++, vscode.window.createTerminal(options)),
+    // The user's own is left alone.
+    clipboard: { writeText: async () => {} },
+  });
+  const core = createCore({
+    adapter,
+    translate: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])),
+    defaultSkillPack,
+    allowLoops: false,
+    repo: createRepoFiles(folder),
+    keepRunsOutOfGit: false,
+  });
+  const events: AgentEvent[] = [];
+  let open: string[] | undefined;
+  adapter.followSession((event) => (event.type === "openSessions" ? (open = event.sessions) : events.push(event)));
+  core.followAgent((error) => report(`Error while following Claude Code: ${String(error)}`));
+  await core.loadSkillPacks();
+  await core.loadRuns();
+  let state: ViewState | undefined;
+  const view = core.attachView({ post: (message) => (state = message.state) });
+  await view.receive({ type: "ready" });
+  const shown = () => {
+    if (state?.kind !== "workflows") throw new Error(`no Workflow is shown: ${JSON.stringify(state)}`);
+    return state;
+  };
+
+  const until = async <T>(what: string, find: () => T | undefined | false): Promise<T> => {
+    for (const deadline = Date.now() + STEP_TIMEOUT_MS; Date.now() < deadline; await sleep(200)) {
+      const found = find();
+      if (found) return found;
+    }
+    throw new Error(`${what} never happened. Notice: ${shown().notice ?? "none"}`);
+  };
+  const expect = (what: string, actual: unknown, expected: unknown) => {
+    if (actual !== expected) throw new Error(`${what}: expected ${String(expected)}, got ${String(actual)}`);
+  };
+
+  /** Starts the Step whose Skill has the same name, and marks it as done. Yields its session. */
+  const doStep = async (name: string, situation: string, expected: { newTerminals: number; session?: string }): Promise<string> => {
+    events.length = 0;
+    opened = 0;
+    const start = shown().graph.nodes.find(({ id }) => id === name)?.actions?.[0];
+    if (!start) throw new Error(`the Step ${name} can't be started`);
+    await view.receive(start.message);
+    const isStart = (event: AgentEvent) => event.type === "skillStarted" && event.skill.name === name;
+    await until(`the start of ${name}`, () => events.some(isStart));
+    const reply = await until(`the reply to ${name}`, () =>
+      events.slice(events.findIndex(isStart)).find((event) => event.type === "agentMessage" && event.endsTurn),
+    );
+    const session = "session" in reply ? reply.session : "";
+    expect(`${situation}: new terminals`, opened, expected.newTerminals);
+    if (expected.session) expect(`${situation}: session`, session, expected.session);
+    await view.receive({ type: "finishStep", runId: shown().run!.id, stepId: name, state: "done" });
+    report(`ok  ${situation}: ${opened > 0 ? "opened a new terminal" : "used the open terminal"}, session ${session}`);
+    return session;
+  };
+  const closeTerminals = async (session: string) => {
+    await until(`${session} being open`, () => open?.includes(session));
+    for (const terminal of vscode.window.terminals) terminal.dispose();
+    await until("the end of the session", () => vscode.window.terminals.length === 0 && open !== undefined && !open.includes(session));
+  };
+  /** VS Code brings its terminals back a moment after it has started. */
+  const afterReload = async (terminals: number, isOpen: boolean) => {
+    await until("word about the open sessions", () => open);
+    await sleep(2000);
+    expect("terminals after the reload", vscode.window.terminals.length, terminals);
+    expect("the session still runs after the reload", open?.includes(known!), isOpen);
+    await view.receive({ type: "selectRun", runId: core.listRuns()[0].id });
+  };
+
+  switch (phase) {
+    case 1: {
+      const workflow = shown().packs.flatMap(({ workflows }) => workflows).find(({ title }) => title === "Check");
+      await view.receive({ type: "startRun", workflowId: workflow!.id, ticket: "" });
+      const session = await doStep("alpha", "First Step", { newTerminals: 1 });
+      await closeTerminals(session);
+      await doStep("beta", "Terminal closed", { newTerminals: 1, session });
+      return session;
+    }
+    case 2:
+      await afterReload(1, true);
+      await doStep("gamma", "VS Code reloaded, terminal open", { newTerminals: 0, session: known });
+      await closeTerminals(known!);
+      return known;
+    case 3: {
+      await afterReload(0, false);
+      await doStep("delta", "Terminal closed, VS Code reloaded", { newTerminals: 1, session: known });
+      const transcript = join(configDir, "projects", folder.fsPath.replace(/[^a-zA-Z0-9]/g, "-"), `${UNKNOWN_SESSION}.jsonl`);
+      // Empty, so that Claude Code refuses it.
+      writeFileSync(transcript, "{}\n");
+      try {
+        expect("a conversation that can't be resumed", await adapter.continueSession(UNKNOWN_SESSION, { name: "alpha" }), "lost");
+      } finally {
+        rmSync(transcript);
+      }
+      report("ok  Conversation refused by Claude Code: reported as lost");
+      return undefined;
+    }
+    default:
+      throw new Error("there is no such phase");
+  }
+}

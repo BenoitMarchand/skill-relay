@@ -30,8 +30,9 @@ const isAlive = (pid) => {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // Not allowed to signal it, but it exists.
+    return error.code === "EPERM";
   }
 };
 
