@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { AgentEvent } from "../core";
-import { listProcesses } from "./processes";
+import { isAlive, listProcesses } from "./processes";
 import { ifExists, readJson, withRealPaths } from "./files";
 
 /** What Claude Code notes down about each of its running processes. */
@@ -17,6 +17,9 @@ export interface RunningSession {
   inBackground: boolean;
 }
 
+/** Any other number can't even be looked up. */
+const isProcessId = (pid: unknown) => typeof pid === "number" && pid > 0 && pid === (pid | 0);
+
 /** Undefined when Claude Code has never noted down any. The note of a process that has ended may still be there. */
 export async function notedSessions(configDir: string): Promise<RunningSession[] | undefined> {
   const folder = join(configDir, "sessions");
@@ -25,7 +28,7 @@ export async function notedSessions(configDir: string): Promise<RunningSession[]
     // One that is being written can't be read. It is then as if that session wasn't running.
     files.map((name) => readJson<Partial<RunningSession> & { kind?: string }>(join(folder, name)).catch(() => undefined)),
   ));
-  return notes?.flatMap((note) => (note?.pid && note.sessionId ? [{ pid: note.pid, sessionId: note.sessionId, cwd: note.cwd ?? "", startedAt: note.startedAt ?? 0, version: note.version, inBackground: note.kind === "bg" }] : []));
+  return notes?.flatMap((note) => (isProcessId(note?.pid) && note?.sessionId ? [{ pid: note.pid!, sessionId: note.sessionId, cwd: note.cwd ?? "", startedAt: note.startedAt ?? 0, version: note.version, inBackground: note.kind === "bg" }] : []));
 }
 
 export async function inProjects<T extends RunningSession>(sessions: T[], projectDirs: string[]): Promise<T[]> {
@@ -104,14 +107,4 @@ export function followRunning(
     stopped = true;
     clearTimeout(timer);
   };
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    // Signal 0 only checks that the process exists.
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
