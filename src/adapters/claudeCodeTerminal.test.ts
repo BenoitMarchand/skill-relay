@@ -110,7 +110,7 @@ describe("Starting a Skill in Claude Code", () => {
   test("its command is typed into the terminal running the session", async () => {
     running("mine");
     const terminal = fakeTerminal(process.ppid);
-    expect(await start("mine", [terminal])).toEqual({ sentTo: "session", copied: [] });
+    expect(await start("mine", [terminal])).toEqual({ sentTo: { session: "mine" }, copied: [] });
     expect(terminal.typed).toEqual(typedCommand("/team:tdd"));
   });
 
@@ -127,7 +127,7 @@ describe("Starting a Skill in Claude Code", () => {
       running("only");
       running("elsewhere", process.ppid, join(configDir, "elsewhere"));
       const terminal = fakeTerminal(process.pid);
-      expect(await start(session, [terminal])).toMatchObject({ sentTo: "session" });
+      expect(await start(session, [terminal])).toMatchObject({ sentTo: { session: "only" } });
       expect(terminal.typed).toEqual(typedCommand("/team:tdd"));
     },
   );
@@ -136,7 +136,7 @@ describe("Starting a Skill in Claude Code", () => {
     running("mine", process.pid, join(projectDir(), "packages"));
     running("outside", process.ppid);
     const terminal = fakeTerminal(process.pid);
-    expect(await start("mine", [terminal])).toEqual({ sentTo: "session", copied: [] });
+    expect(await start("mine", [terminal])).toEqual({ sentTo: { session: "mine" }, copied: [] });
     expect(terminal.typed).toEqual(typedCommand("/team:tdd"));
   });
 
@@ -147,6 +147,24 @@ describe("Starting a Skill in Claude Code", () => {
     const terminals = pids().map(fakeTerminal);
     expect(await start(session, terminals)).toEqual({ sentTo: "clipboard", copied: ["/team:tdd"] });
     expect(terminals.flatMap(({ typed }) => typed)).toEqual([]);
+  });
+
+  test("with one of two sessions to avoid, the other is used", async () => {
+    running("theirs");
+    running("free", process.ppid);
+    const [theirs, free] = [process.pid, process.ppid].map(fakeTerminal);
+    const { adapter } = adapterFor([theirs, free]);
+    expect(await adapter.startSkill(tdd, undefined, undefined, ["theirs"])).toEqual({ session: "free" });
+    expect([theirs.typed, free.typed]).toEqual([[], typedCommand("/team:tdd")]);
+  });
+
+  test.each(["startSkill", "launch"] as const)("%s opens a new terminal when the only session is to be avoided", async (call) => {
+    running("theirs");
+    const [theirs, opened] = [process.pid, undefined].map(fakeTerminal);
+    const { adapter } = adapterFor([theirs], () => opened);
+    await (call === "launch" ? adapter.launch(tdd, undefined, ["theirs"]) : adapter.startSkill(tdd, "ended", undefined, ["theirs"]));
+    expect(theirs.typed).toEqual([]);
+    expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
   });
 });
 
@@ -159,7 +177,7 @@ describe("Starting a Skill with what the work is about", () => {
     running("mine");
     const terminal = fakeTerminal(process.ppid);
     const { adapter, copied } = adapterFor([terminal]);
-    expect(await adapter.startSkill(tdd, "mine", ABOUT)).toBe("session");
+    expect(await adapter.startSkill(tdd, "mine", ABOUT)).toEqual({ session: "mine" });
     expect([terminal.typed, copied]).toEqual([typed, []]);
   });
 
@@ -175,7 +193,7 @@ describe("Starting a Skill with what the work is about", () => {
     mkdirSync(join(configDir, "sessions"));
     const opened = fakeTerminal(process.pid);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
-    expect(await adapter.launch(tdd, ABOUT)).toBe("session");
+    expect(await adapter.launch(tdd, ABOUT)).toEqual({ session: "new" });
     expect([opened.typed, copied]).toEqual([["claude\r", ...typed], []]);
   });
 
@@ -200,7 +218,7 @@ describe("Launching Claude Code", () => {
   const launch = async (skill: InstalledSkill, whenTyped = () => {}, terminals: ReturnType<typeof fakeTerminal>[] = [], remoteControl = false) => {
     const opened: { cwd: string; typed: string[] }[] = [];
     const { adapter, copied } = adapterFor(terminals, ({ cwd }) => {
-      const terminal = fakeTerminal(undefined);
+      const terminal = fakeTerminal(process.pid);
       opened.push({ cwd, typed: terminal.typed });
       return { ...terminal, sendText: (text) => (terminal.sendText(text), whenTyped()) };
     }, remoteControl);
@@ -211,7 +229,7 @@ describe("Launching Claude Code", () => {
   test("it starts in a new terminal in the project, with the Skill's command as its first prompt", async () => {
     mkdirSync(join(configDir, "sessions"));
     const { result, opened, copied } = await launch(tdd, () => running("new"));
-    expect(result).toBe("session");
+    expect(result).toEqual({ session: "new" });
     // Without the space, Git Bash takes the command for a path and changes it.
     expect(opened).toEqual([{ cwd: projectDir(), typed: ['claude " /team:tdd"\r'] }]);
     expect(copied).toEqual([]);
@@ -220,14 +238,14 @@ describe("Launching Claude Code", () => {
   test("with Remote Control, its option comes after the prompt, which it would take for the session's name", async () => {
     mkdirSync(join(configDir, "sessions"));
     const { result, opened } = await launch(tdd, () => running("new"), [], true);
-    expect(result).toBe("session");
+    expect(result).toEqual({ session: "new" });
     expect(opened).toMatchObject([{ typed: ['claude " /team:tdd" --remote-control\r'] }]);
   });
 
   test("a session in the background doesn't keep it from starting, nor count as the one that has started", async () => {
     runningInBackground("background", process.ppid);
     expect(await launch(tdd)).toMatchObject({ result: "unconfirmed", opened: [{}] });
-    expect(await launch(tdd, () => running("new"))).toMatchObject({ result: "session", opened: [{}] });
+    expect(await launch(tdd, () => running("new"))).toMatchObject({ result: { session: "new" }, opened: [{}] });
   });
 
   test("it is unconfirmed when no session shows up", async () => {
@@ -237,7 +255,7 @@ describe("Launching Claude Code", () => {
   test("a session that has started in the meantime is used instead", async () => {
     running("only");
     const terminal = fakeTerminal(process.pid);
-    expect(await launch(tdd, undefined, [terminal])).toMatchObject({ result: "session", opened: [] });
+    expect(await launch(tdd, undefined, [terminal])).toMatchObject({ result: { session: "only" }, opened: [] });
     expect(terminal.typed).toHaveLength(2);
   });
 
@@ -248,17 +266,31 @@ describe("Launching Claude Code", () => {
   ])("starting a Skill launches it when %s", async (_, session, prepare) => {
     prepare();
     const terminal = fakeTerminal(process.pid);
-    const opened = fakeTerminal(undefined);
     // The new session needs a living process of its own, which the others don't use.
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
+    const opened = fakeTerminal(child.pid);
     try {
       const { adapter, copied } = adapterFor([terminal], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new", child.pid)) }));
-      expect(await adapter.startSkill(tdd, session)).toBe("session");
+      expect(await adapter.startSkill(tdd, session)).toEqual({ session: "new" });
       expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
       expect([...copied, ...terminal.typed]).toEqual([]);
     } finally {
       child.kill();
     }
+  });
+
+  test("when another session starts at the same moment, the one in the new terminal is named", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(process.pid);
+    const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => (running("theirs", process.ppid), running("new")) }));
+    expect(await adapter.launch(tdd)).toEqual({ session: "new" });
+  });
+
+  test("a session that the user starts elsewhere meanwhile isn't taken for the launched one", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(999_999_999);
+    const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => running("theirs") }));
+    expect(await adapter.launch(tdd)).toBe("unconfirmed");
   });
 
   test("a Skill's name can't run anything else in the shell", async () => {

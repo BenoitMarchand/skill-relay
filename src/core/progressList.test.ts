@@ -52,8 +52,8 @@ async function open({
       listSkills: () => agent.listSkills(),
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async () => "session",
-      startSkill: async () => "session",
-      launch: async () => "session",
+      startSkill: async () => ({ session: "s1" }),
+      launch: async () => ({ session: "s1" }),
       ask: async () => "session",
       install: (instructions) => (agent.installs.push(instructions), agent.install()),
       commandOf: ({ name, namespace }) => `/${namespace ? `${namespace}:` : ""}${name}`,
@@ -84,6 +84,12 @@ async function open({
     state: () => state as Extract<ViewState, { kind: "workflows" }>,
     openRun: async () => (await view.receive({ type: "selectRun", runId: "run" }), settle()),
     emit: async (event: AgentEvent) => (emit(event), settle()),
+    /** The session becomes the Run's. */
+    linkTo: async (session: string) => {
+      emit({ type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session, args: "1" });
+      emit({ type: "agentMessage", text: "The Run's progress", endsTurn: true, session });
+      await settle();
+    },
   };
 }
 
@@ -394,8 +400,9 @@ describe("The Skill that shows the list", () => {
   });
 
   test("starting it doesn't move the Run, and its reply isn't taken for a question", async () => {
-    const { emit, files, openRun, state } = await open();
+    const { emit, files, openRun, state, linkTo } = await open();
     await openRun();
+    await linkTo("s1");
     const before = files[RUN];
     await emit({ type: "skillStarted", skill, startedBy: "user", session: "s1" });
     await emit({ type: "agentMessage", text: "**New feature**\n\n- ▶️ **Ready to ship?**", endsTurn: true, session: "s1" });
@@ -406,17 +413,19 @@ describe("The Skill that shows the list", () => {
     expect(state().round?.cards).toEqual([{ question: "Which database?" }]);
   });
 
-  test("a question of another session still shows", async () => {
-    const { emit, openRun, state } = await open();
+  test("a list asked for in another session doesn't hide the Run's question", async () => {
+    const { emit, openRun, state, linkTo } = await open();
     await openRun();
+    await linkTo("s2");
     await emit({ type: "skillStarted", skill, startedBy: "user", session: "s1" });
     await emit({ type: "agentMessage", text: "Which database?", endsTurn: true, session: "s2" });
     expect(state().round?.cards).toEqual([{ question: "Which database?" }]);
   });
 
   test("an interrupted reply doesn't hide what follows the user's next message", async () => {
-    const { emit, openRun, state } = await open();
+    const { emit, openRun, state, linkTo } = await open();
     await openRun();
+    await linkTo("s1");
     await emit({ type: "skillStarted", skill, startedBy: "user", session: "s1" });
     await emit({ type: "userMessage", session: "s1" });
     await emit({ type: "agentMessage", text: "Which database?", endsTurn: true, session: "s1" });

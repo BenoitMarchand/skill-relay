@@ -63,8 +63,8 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
         return () => (emit = undefined);
       },
       sendAnswers: async () => "session",
-      startSkill: async () => "session",
-      launch: async () => "session",
+      startSkill: async () => ({ session: "s1" }),
+      launch: async () => ({ session: "s1" }),
       ask: async () => "session",
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,
@@ -91,10 +91,12 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
     core,
     agentErrors,
     stopFollowing,
+    /** Gives the only unfinished Run, if there is one, the session in which the Agent starts Skills here. */
+    linkSession: () => emit?.({ type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session: "s1", args: "1" }),
     /** The Agent starts a Skill, written like `pack:tdd` or `tdd`. */
     startSkill: async (skill: string, startedBy: "user" | "agent" = "agent") => {
       const [name, namespace] = skill.split(":").reverse();
-      emit?.({ type: "skillStarted", skill: { name, namespace }, startedBy });
+      emit?.({ type: "skillStarted", skill: { name, namespace }, startedBy, session: "s1" });
       // Changes to the Runs happen in turn, so this one waits for the Skill to be dealt with.
       await core.loadRuns();
     },
@@ -637,6 +639,7 @@ questionRound: { question: '(?<number>)(?<title>)', recommendation: r }
     });
     const opened = await open(repo, { defaultSkillPack: manifest, allowLoops: manifest !== longPack });
     await opened.send({ type: "selectRun", runId: "2026-12-22-143005-feature" });
+    opened.linkSession();
     return { ...opened, files, saved: () => parse(files[runPath]) };
   };
   const building = [{ grill: "done", build: "in progress" }, { grill: "build" }] as const;

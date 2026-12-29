@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type ViewState } from "./index";
+import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type StartResult, type ViewState } from "./index";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
@@ -24,8 +24,8 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
   /** What the Agent was told about the work, at each start or launch. */
   const told: (string | undefined)[] = [];
   const agent = {
-    startSkill: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
-    launch: async (): Promise<"session" | "clipboard" | "unconfirmed"> => "session",
+    startSkill: async (): Promise<StartResult> => ({ session: "s1" }),
+    launch: async (): Promise<StartResult> => ({ session: "s1" }),
   };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
@@ -108,7 +108,7 @@ describe("Starting the current Step's Skill", () => {
   test("the Run stays on the Step once the Agent reports the Skill", async () => {
     const { click, emit, steps, core } = await openRun();
     await click(START);
-    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user" });
+    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "s1" });
     await core.loadRuns();
     expect(steps()).toEqual({ grill: "in progress" });
   });
@@ -146,7 +146,7 @@ describe("Starting the current Step's Skill", () => {
     agent.startSkill = () => Promise.reject(new Error("no clipboard"));
     await click(START);
     expect(shown().notice).toBe("grill-with-docs could not be started: no clipboard");
-    agent.startSkill = async () => "session";
+    agent.startSkill = async () => ({ session: "s1" });
     await click(START);
     expect(shown().notice).toBeUndefined();
   });
@@ -257,7 +257,7 @@ describe("Launching the Agent when it isn't running", () => {
   test("clicking again while it is being launched does nothing", async () => {
     const { click, agent, launched } = await openWithoutAgent();
     let finish!: () => void;
-    agent.launch = () => new Promise((resolve) => (finish = () => resolve("session")));
+    agent.launch = () => new Promise((resolve) => (finish = () => resolve({ session: "s1" })));
     const first = click(LAUNCH);
     await click(LAUNCH);
     finish();
