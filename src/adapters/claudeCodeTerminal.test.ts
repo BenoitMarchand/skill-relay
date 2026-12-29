@@ -278,6 +278,21 @@ describe("Going on with a session", () => {
     }
   });
 
+  test("nothing is typed when Claude Code notes the session down for a moment, and then refuses to resume it", async () => {
+    saveTranscript();
+    const shell = fakeTerminal(process.pid);
+    const { adapter } = adapterFor([], () => ({
+      ...shell,
+      sendText: (text, execute) => {
+        shell.sendText(text, execute);
+        running(MINE);
+        setTimeout(() => rmSync(join(configDir, "sessions", `${process.pid}.json`)), 200);
+      },
+    }));
+    expect(await adapter.continueSession(MINE, tdd, "$(run)")).toBe("unconfirmed");
+    expect(shell.typed).toEqual([`claude --resume ${MINE}\r`]);
+  });
+
   test("one that is still being resumed isn't resumed a second time", async () => {
     saveTranscript();
     // Something runs in it: this very process.
