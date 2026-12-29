@@ -108,7 +108,7 @@ describe("Starting the current Step's Skill", () => {
   test("the Run stays on the Step once the Agent reports the Skill", async () => {
     const { click, emit, steps, core } = await openRun();
     await click(START);
-    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user" });
+    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "s1" });
     await core.loadRuns();
     expect(steps()).toEqual({ grill: "in progress" });
   });

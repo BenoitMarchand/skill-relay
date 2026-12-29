@@ -148,6 +148,24 @@ describe("Starting a Skill in Claude Code", () => {
     expect(await start(session, terminals)).toEqual({ sentTo: "clipboard", copied: ["/team:tdd"] });
     expect(terminals.flatMap(({ typed }) => typed)).toEqual([]);
   });
+
+  test("with one of two sessions to avoid, the other is used", async () => {
+    running("theirs");
+    running("free", process.ppid);
+    const [theirs, free] = [process.pid, process.ppid].map(fakeTerminal);
+    const { adapter } = adapterFor([theirs, free]);
+    expect(await adapter.startSkill(tdd, undefined, undefined, ["theirs"])).toBe("session");
+    expect([theirs.typed, free.typed]).toEqual([[], typedCommand("/team:tdd")]);
+  });
+
+  test.each(["startSkill", "launch"] as const)("%s opens a new terminal when the only session is to be avoided", async (call) => {
+    running("theirs");
+    const [theirs, opened] = [process.pid, undefined].map(fakeTerminal);
+    const { adapter } = adapterFor([theirs], () => opened);
+    await (call === "launch" ? adapter.launch(tdd, undefined, ["theirs"]) : adapter.startSkill(tdd, "ended", undefined, ["theirs"]));
+    expect(theirs.typed).toEqual([]);
+    expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
+  });
 });
 
 describe("Starting a Skill with what the work is about", () => {

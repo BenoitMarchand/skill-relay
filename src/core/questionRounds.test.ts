@@ -22,7 +22,7 @@ const round = `Two things to settle first.
 ➡️ Yes.
 `;
 
-/** Opens VS Code on a repo with one Run, which the user opens. */
+/** Opens VS Code on a repo with one Run, which the user opens. Its session is `s1`, unless it is finished. */
 async function openRun({ sentTo = "session" as "session" | "clipboard", steps = { grill: "in progress" } as object } = {}) {
   const path = ".skill-relay/runs/run.yaml";
   const files: Record<string, string> = {
@@ -66,6 +66,8 @@ async function openRun({ sentTo = "session" as "session" | "clipboard", steps = 
   let state: ViewState | undefined;
   const view = core.attachView({ post: (message) => (state = message.state) });
   await view.receive({ type: "selectRun", runId: "run" });
+  emit({ type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session: "s1", args: "1" });
+  emit({ type: "agentMessage", text: "The Run's progress", endsTurn: true, session: "s1" });
 
   const shown = () => {
     if (state?.kind !== "workflows") throw new Error(`Expected a graph, got ${JSON.stringify(state)}`);
@@ -150,11 +152,11 @@ describe("Showing a Question Round", () => {
     expect(cards()).toBeUndefined();
   });
 
-  test("a later round replaces it, but a passing question from any session doesn't", async () => {
+  test("a later round replaces it, but a passing question doesn't", async () => {
     const { says, cards } = await openRun();
     says(round);
     says("The search is over. Could you answer the questions above?");
-    says("Shall I merge?", { session: "s2" });
+    says("Shall I merge?");
     expect(cards()).toHaveLength(2);
     says("❓ **Q3** - **Next**: Go on?");
     expect(cards()).toMatchObject([{ label: "Q3" }]);
@@ -169,7 +171,7 @@ describe("Showing a Question Round", () => {
     expect(cards()).toBeUndefined();
   });
 
-  test("it belongs to the active Run, and a finished Run gets none", async () => {
+  test("it shows in its Run only, and a finished Run gets none", async () => {
     const { says, shown, view, cards } = await openRun();
     says(round);
     await view.receive({ type: "selectWorkflow", workflowId: "bug-fix" });

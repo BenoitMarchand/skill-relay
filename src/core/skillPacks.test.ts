@@ -248,10 +248,12 @@ describe("Invalid Skill Packs", () => {
 
 describe("Workflow Runs of a user's Skill Pack", () => {
   const team = { [inRepo("team.yaml")]: teamPack };
-  const skill = (name: string, namespace?: string): AgentEvent => ({
+  /** The user starts this Skill. */
+  const skill = (name: string, namespace?: string, session = "s"): AgentEvent => ({
     type: "skillStarted",
     skill: { name, ...(namespace && { namespace }) },
-    startedBy: "agent",
+    startedBy: "user",
+    session,
   });
 
   test("a Run is saved with its pack's name, and opens again from its file", async () => {
@@ -313,6 +315,7 @@ describe("Workflow Runs of a user's Skill Pack", () => {
   test("without its own question pattern, a pack's rounds are read like the default ones", async () => {
     const { start, emit, shown } = await open({ repo: { ...team } });
     await start("team/feature");
+    await emit(skill("plan"));
     await emit(round);
     expect(shown().round?.cards).toEqual([{ label: "Q1", title: "Name", question: "Which one?", recommendation: "Blue" }]);
   });
@@ -321,10 +324,12 @@ describe("Workflow Runs of a user's Skill Pack", () => {
     const own = `${teamPack}\nquestionRound: { question: '^#(?<number>\\d+) (?<title>.+?):', recommendation: '^Pick' }`;
     const { start, emit, shown } = await open({ repo: { [inRepo("team.yaml")]: own } });
     await start("team/feature");
+    await emit(skill("plan"));
     await emit({ ...round, text: "#1 Name: Which one?\nPick Blue" });
     expect(shown().round?.cards).toMatchObject([{ label: "Q1", title: "Name", recommendation: "Blue" }]);
     await start("feature");
-    await emit(round);
+    await emit(skill("tdd", "plugin", "s2"));
+    await emit({ ...round, session: "s2" });
     expect(shown().round?.cards).toMatchObject([{ label: "Q1", title: "Name" }]);
   });
 });

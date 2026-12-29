@@ -8,6 +8,10 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 - Describe the work in your own words when you start a Workflow Run. The description is saved in the Run's file. A Run started from a recommendation takes your request as its description, unless you typed one in the start form (#52)
 
+### Changed
+
+- Several Workflow Runs can go on side by side, each in its own Claude Code session. A session moves only its own Run, and its questions show only there. A Run without a session takes the one where you start one of its Skills, and `/skill-relay 2` gives Run number 2 the session you type it in (#62)
+
 ### Fixed
 
 - "Start in Claude Code", and running a Skill Pack's setup, launch Claude Code in a new terminal when the session to use runs outside VS Code, instead of leaving the command on the clipboard (#51)
