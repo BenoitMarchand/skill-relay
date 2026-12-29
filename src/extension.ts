@@ -211,7 +211,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   // The Runs may follow Workflows of the user's Skill Packs.
-  void loadSkillPacks().then(loadRuns);
+  void loadSkillPacks().finally(loadRuns);
   notifyMissingSkills(core).catch((error) => console.error("Skill Relay could not list the installed Skills:", error));
 }
 

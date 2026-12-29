@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { parse } from "yaml";
+import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type CoreDeps, type FromView, type RepoFiles, type ViewState } from "./index";
 
 const pack = `
@@ -54,23 +55,12 @@ const savedFiles = (files: Record<string, string>) =>
 async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
   let emit: ((event: AgentEvent) => void) | undefined;
   const core = createCore({
-    adapter: {
-      name: "Fake Agent",
-      findVersion: async () => undefined,
-      listSkills: async () => [],
+    adapter: fakeAdapter({
       followSession: (listener) => {
         emit = listener;
         return () => (emit = undefined);
       },
-      sendAnswers: async () => "session",
-      startSkill: async () => ({ session: "s1" }),
-      launch: async () => ({ session: "s1" }),
-      continueSession: async (session) => ({ session }),
-      startNew: async () => ({ session: "new" }),
-      ask: async () => "session",
-      install: async () => {},
-      commandOf: ({ name }) => `/${name}`,
-    },
+    }),
     translate,
     defaultSkillPack: pack,
     allowLoops: false,

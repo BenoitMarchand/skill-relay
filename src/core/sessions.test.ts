@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
+import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type StartResult, type ViewState } from "./index";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
@@ -12,7 +13,7 @@ const pathOf = (id: string) => `.skill-relay/runs/${id}.yaml`;
 const ANOTHER_TICKET = { workflow: "build-ticket", steps: { implement: "in progress" } };
 
 /** Opens VS Code on a repo with two Runs: `ticket` is number 1 and `bug` number 2. The user opens `ticket`. */
-async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diagnose: "in progress" } }, saved: Record<string, string> = {}) {
+async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diagnose: "in progress" } }, saved: Record<string, string> = {}, early: AgentEvent[] = []) {
   const files: Record<string, string> = {
     [pathOf("ticket")]: JSON.stringify({ workflow: "build-ticket", startedAt: "2026-12-01T10:00:00Z", steps: { implement: "in progress" } }),
     [pathOf("bug")]: JSON.stringify({ startedAt: "2026-12-02T10:00:00Z", ...second }),
@@ -31,29 +32,24 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
   const continued: { name: string; session: string }[] = [];
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
-    adapter: {
-      name: "Fake Agent",
-      findVersion: async () => undefined,
+    adapter: fakeAdapter({
       listSkills: async () => ["implement", "pr", "retro", "diagnosing-bugs", "code-review"].map(skill),
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async (text, session) => (sent.push({ text, session }), "session"),
       startSkill: async ({ name }, session, _about, avoid) => (starts.push({ name, session, avoid }), agent.startSkill(session)),
       launch: async () => ({ session: "new" }),
       continueSession: async (session, { name }) => (continued.push({ name, session }), agent.startSkill(session)),
-      startNew: async () => ({ session: "new" }),
-      ask: async () => "session",
-      install: async () => {},
-      commandOf: ({ name }) => `/${name}`,
-    },
+    }),
     translate: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])),
     defaultSkillPack,
     allowLoops: false,
     repo,
     keepRunsOutOfGit: false,
   });
-  await core.loadRuns();
   const errors: unknown[] = [];
   core.followAgent((error) => errors.push(error));
+  for (const event of early) emit(event);
+  await core.loadRuns();
   let state: ViewState | undefined;
   const view = core.attachView({ post: (message) => (state = message.state) });
   const open = (runId: string) => view.receive({ type: "selectRun", runId });
@@ -309,7 +305,7 @@ describe("A session in which Skill Relay starts a Step", () => {
 describe("After VS Code was closed", () => {
   const LINKS = ".skill-relay/local/sessions.json";
   /** Opens VS Code again on what the files say now. */
-  const reopen = (files: Record<string, string>) => openTwoRuns(undefined, files);
+  const reopen = (files: Record<string, string>, early?: AgentEvent[]) => openTwoRuns(undefined, files, early);
 
   test("each Run still has its own session", async () => {
     const { files } = await openLinkedRuns();
@@ -319,6 +315,18 @@ describe("After VS Code was closed", () => {
     expect(steps("bug")).toEqual({ diagnose: "in progress" });
     await click(START);
     expect(continued).toEqual([{ name: "pr", session: "s1" }]);
+  });
+
+  test("what the Agent does before the Runs are read still counts", async () => {
+    const { files } = await openLinkedRuns();
+    const { steps, question } = await reopen(files, [
+      { type: "skillStarted", skill: skill("pr"), startedBy: "agent", session: "s1" },
+      { type: "agentMessage", text: "Which branch?", endsTurn: true, session: "s1" },
+    ]);
+    // Saved in the background.
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+    expect(question()).toBe("Which branch?");
   });
 
   test("the link is only in the local folder, which Git ignores", async () => {

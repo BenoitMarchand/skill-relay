@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
+import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type ViewState } from "./index";
 
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
@@ -65,20 +66,12 @@ async function open({
   const asked: string[] = [];
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
-    adapter: {
-      name: "Fake Agent",
-      findVersion: async () => undefined,
+    adapter: fakeAdapter({
       listSkills: async () => installed,
       followSession: (listener) => ((emit = listener), () => {}),
-      sendAnswers: async () => "session",
       startSkill: async (skill) => (started.push(skill), { session: "s1" }),
-      launch: async () => ({ session: "s1" }),
-      continueSession: async (session) => ({ session }),
-      startNew: async () => ({ session: "new" }),
       ask: async (instructions) => (asked.push(instructions.text), "session"),
-      install: async () => {},
-      commandOf: ({ name }) => `/${name}`,
-    },
+    }),
     translate: (message, ...args) => {
       const fromPack = [defaults, ...Object.values(repo), ...Object.values(home)].some((text) => text.includes(message));
       if (!fromPack) expect(l10nBundle).toHaveProperty([message]);

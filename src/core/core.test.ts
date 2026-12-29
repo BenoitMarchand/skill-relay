@@ -1,21 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import { createCore, type AgentAdapter, type CoreDeps, type ToView } from "./index";
+import { fakeAdapter } from "./fakeAdapter";
+import { createCore, type CoreDeps, type ToView } from "./index";
 
 /** Installed Skills are given as `name` or `namespace:name`. */
-const fakeAdapter = (installed: string[] = []): AgentAdapter => ({
-  name: "Fake Agent",
-  findVersion: async () => undefined,
-  followSession: () => () => {},
-  sendAnswers: async () => "session",
-  startSkill: async () => ({ session: "s1" }),
-  launch: async () => ({ session: "s1" }),
-  continueSession: async (session) => ({ session }),
-  startNew: async () => ({ session: "new" }),
-  ask: async () => "session",
-  install: async () => {},
-  commandOf: ({ name }) => `/${name}`,
+const adapterWith = (installed: string[] = []) => fakeAdapter({
   listSkills: async () =>
     installed.map((skill) => {
       const [name, namespace] = skill.split(":").reverse();
@@ -53,7 +43,7 @@ questionRound:
 `;
 
 function openView(manifest: string, translate: CoreDeps["translate"] = untranslated) {
-  const core = createCore({ adapter: fakeAdapter(), translate, defaultSkillPack: manifest, allowLoops: false, keepRunsOutOfGit: false });
+  const core = createCore({ adapter: adapterWith(), translate, defaultSkillPack: manifest, allowLoops: false, keepRunsOutOfGit: false });
   const posted: ToView[] = [];
   const view = core.attachView({ post: (message) => posted.push(message) });
   view.receive({ type: "ready" });
@@ -335,7 +325,7 @@ describe("Missing Skills", () => {
   const pack = `namespace: pack\ninstallUrl: https://example.com/install\n${packWithTwoWorkflows}`;
   const missing = (installed: string[], manifest = pack) =>
     createCore({
-      adapter: fakeAdapter(installed),
+      adapter: adapterWith(installed),
       translate: untranslated,
       defaultSkillPack: manifest,
       allowLoops: false,
@@ -400,7 +390,7 @@ describe("Default Skill Pack", () => {
   test("looks for its Skills in the mattpocock-skills plugin", async () => {
     const skills: string[] = parse(manifest).skills;
     const core = createCore({
-      adapter: fakeAdapter(skills.map((skill) => `mattpocock-skills:${skill}`)),
+      adapter: adapterWith(skills.map((skill) => `mattpocock-skills:${skill}`)),
       translate: untranslated,
       defaultSkillPack: manifest,
       allowLoops: false,

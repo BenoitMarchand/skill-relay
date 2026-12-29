@@ -17,7 +17,7 @@ Starting a Run's first **Step** opens a new terminal with a new Session, and the
 
 A Run ends where the conversation is no longer needed. That is why New feature and Refactor end once the tickets are written, and each **Ticket** is built in a Run of its own.
 
-A Session that the user opened themselves joins the active Run when they start a Skill in it, if that Run has none yet.
+A Session that the user opened themselves joins the active Run when they start a Skill in it, if that Run has none yet or its own has ended.
 
 ## Considered options
 

@@ -137,7 +137,7 @@
   "There is no active Workflow Run. Start or open one in Skill Relay, in VS Code": "There is no active Workflow Run. Start or open one in Skill Relay, in VS Code",
   "The Skill {0} could not be installed in {1}: {2}": "The Skill {0} could not be installed in {1}: {2}",
   "Skill Relay is not running in VS Code, so this may be out of date": "Skill Relay is not running in VS Code, so this may be out of date",
-  "This Workflow Run's session is open outside VS Code's terminals, where nothing can be typed for you. The command that starts {0} is on the clipboard: paste it there. Or start in a new session, which doesn't know what was said in this one": "This Workflow Run's session is open outside VS Code's terminals, where nothing can be typed for you. The command that starts {0} is on the clipboard: paste it there. Or start in a new session, which doesn't know what was said in this one",
+  "This Workflow Run's session is open where Skill Relay can't type. The command that starts {0} is on the clipboard: paste it there. Or start in a new session, which doesn't know what was said in this one": "This Workflow Run's session is open where Skill Relay can't type. The command that starts {0} is on the clipboard: paste it there. Or start in a new session, which doesn't know what was said in this one",
   "The conversation of this Workflow Run can't be resumed. You can start {0} in a new session, which doesn't know what was said before": "The conversation of this Workflow Run can't be resumed. You can start {0} in a new session, which doesn't know what was said before",
   "Start in a new session": "Start in a new session"
 }

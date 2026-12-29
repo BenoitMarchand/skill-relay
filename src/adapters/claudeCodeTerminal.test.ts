@@ -245,6 +245,7 @@ describe("Going on with a session", () => {
   test.each([
     ["its terminal was closed", () => {}],
     ["it ended without cleaning up", () => running(MINE, 999_999_999)],
+    ["another program has got its process id since", () => running(MINE, process.pid, projectDir(), Date.now() - 3_600_000)],
   ])("its conversation is resumed in a new terminal when %s, and never replaced by another session", async (_, prepare) => {
     prepare();
     running("other", process.ppid);
@@ -264,6 +265,34 @@ describe("Going on with a session", () => {
     rmSync(join(configDir, "sessions"), { recursive: true });
     const silent = await goOn(MINE, { about: "$(run)", starts: false });
     expect([silent.result, silent.opened[0].typed, silent.copied]).toEqual(["unconfirmed", [`claude --resume ${MINE}\r`], ["/team:tdd $(run)"]]);
+  });
+
+  test("it is lost when Claude Code refuses to resume it, which leaves only the shell in the terminal", async () => {
+    saveTranscript();
+    const shell = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
+    try {
+      const { adapter } = adapterFor([], () => fakeTerminal(shell.pid));
+      expect(await adapter.continueSession(MINE, tdd)).toBe("lost");
+    } finally {
+      shell.kill();
+    }
+  });
+
+  test("one that is still being resumed isn't resumed a second time", async () => {
+    saveTranscript();
+    // Something runs in it: this very process.
+    const slow = fakeTerminal(process.ppid);
+    const terminals: ReturnType<typeof fakeTerminal>[] = [];
+    const { adapter, copied } = adapterFor(terminals, () => (terminals.push(slow), slow));
+    expect(await adapter.continueSession(MINE, tdd)).toBe("unconfirmed");
+    expect(await adapter.continueSession(MINE, tdd, "#52")).toBe("unconfirmed");
+    expect(terminals).toHaveLength(1);
+    expect(slow.typed).toEqual([`claude --resume ${MINE} " /team:tdd"\r`]);
+    expect(copied).toEqual(["/team:tdd #52"]);
+    // Once the user has closed it, it is.
+    terminals.length = 0;
+    await adapter.continueSession(MINE, tdd);
+    expect(slow.typed).toHaveLength(2);
   });
 
   test.each([
@@ -469,9 +498,14 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
   });
 
   test("an older session, which may not know the Skill yet, gets the instructions along with the request", async () => {
-    running("mine", process.pid, projectDir(), Date.now() - 60_000);
+    running("mine");
     const terminal = fakeTerminal(process.ppid);
-    await adapterFor([terminal]).adapter.ask(instructions, REQUEST, "mine");
+    const { adapter } = adapterFor([terminal]);
+    await adapter.ask(instructions, REQUEST, "mine");
+    terminal.typed.length = 0;
+    const later = Date.now() / 1000 + 120;
+    utimesSync(skillFile(), later, later);
+    await adapter.ask(instructions, REQUEST, "mine");
     expect(terminal.typed).toEqual(["Follow these instructions:", pasted(` ${COMPLETE}`), "\r"]);
   });
 

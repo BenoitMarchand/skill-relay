@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type ContinueResult, type InstalledSkill, type RepoFiles, type StartResult, type ViewState } from "./index";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
@@ -32,20 +33,14 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
   };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
-    adapter: {
-      name: "Fake Agent",
-      findVersion: async () => undefined,
+    adapter: fakeAdapter({
       listSkills: async () => installed,
       followSession: (listener) => ((emit = listener), () => {}),
-      sendAnswers: async () => "session",
       startSkill: (skill, session, about) => (started.push({ skill, session }), told.push(about), agent.startSkill()),
       launch: (skill, about) => (launched.push(skill), told.push(about), agent.launch()),
       continueSession: (session, skill, about) => (started.push({ skill, session }), told.push(about), agent.continueSession()),
       startNew: (skill, about) => (anew.push(skill), told.push(about), agent.startNew()),
-      ask: async () => "session",
-      install: async () => {},
-      commandOf: ({ name }) => `/${name}`,
-    },
+    }),
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);
       return message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
@@ -96,7 +91,7 @@ describe("When a Run's own session can't simply go on", () => {
   };
 
   test.each([
-    ["elsewhere", "This Workflow Run's session is open outside VS Code's terminals, where nothing can be typed for you. The command that starts grill-with-docs is on the clipboard: paste it there. Or start in a new session, which doesn't know what was said in this one"],
+    ["elsewhere", "This Workflow Run's session is open where Skill Relay can't type. The command that starts grill-with-docs is on the clipboard: paste it there. Or start in a new session, which doesn't know what was said in this one"],
     ["lost", "The conversation of this Workflow Run can't be resumed. You can start grill-with-docs in a new session, which doesn't know what was said before"],
     ["unconfirmed", "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed"],
     ["clipboard", "The command that starts grill-with-docs is on the clipboard: paste it into Fake Agent"],
@@ -138,6 +133,15 @@ describe("When a Run's own session can't simply go on", () => {
     emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "s3" });
     await click(START);
     expect(started.map(({ session }) => session)).toEqual(["s1", "s3"]);
+  });
+
+  test("the Run keeps the one it has when no new one was started", async () => {
+    const { click, act, agent, started } = await openWithSession("elsewhere");
+    agent.startNew = async () => "clipboard";
+    await click(START);
+    await act();
+    await click(START);
+    expect(started.map(({ session }) => session)).toEqual(["s1", "s1"]);
   });
 
   test("the usual button goes on with it, even when the Agent isn't running", async () => {

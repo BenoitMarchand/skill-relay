@@ -11,7 +11,7 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
 
 ## The user starts a Step
 
-1. The webview sends `startSkill`, or `launchAgent` when the Agent isn't running.
+1. The webview sends `startSkill`, or `launchAgent` when the Agent isn't running and the Run has no session to go on with.
 2. The Core checks that the Run is at that Step, finds the installed Skill, and picks the Run's own session (`continueSession`). A Run without one gets the session last heard from while it was the active Run, as long as that belongs to no other. Only the first Step's Skill is told what the work is about (`aboutWork` in `workflowRun.ts`).
 3. The Adapter turns the Skill into a command. `claudeCodeTerminal.ts` looks for the terminal that runs this session, and either types the command there, opens a new terminal, or puts the command on the clipboard. It never uses another unfinished Run's session. A Run's own session that has ended is resumed in a new terminal. One that is open outside VS Code's terminals isn't, since that would open the same conversation twice: the command goes to the clipboard.
 4. The result comes back as a `StartResult`. When a session was used, it names that one, which is the Run's from then on. The Core turns a problem into a notice on the Run, with the offer of a new session (`startNew`) when its own can't go on.
@@ -37,7 +37,7 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 ## What isn't obvious
 
 - **Text from the user never goes on a shell's command line**, since a shell could run parts of it. It is typed only once Claude Code runs in that terminal, or it goes to the clipboard.
-- **Claude Code's transcripts and notes are its own format** and may change without notice. Only the Adapter reads them, and it has to cope with anything missing. A session's note may outlive its process, so it only counts as open while that process does. `npm run check-resume` checks with real Claude Code that sessions can be resumed.
+- **Claude Code's transcripts and notes are its own format** and may change without notice. Only the Adapter reads them, and it has to cope with anything missing. A session's note may outlive its process, whose id another program may then get. So a session only counts as open while a process with that id runs that is no younger than the note. `npm run check-resume` checks with real Claude Code that sessions can be resumed.
 - **The Core posts the state often**, also while something is still being saved. A view can't take a new state to mean that its last action succeeded.
 
 ## Where to test

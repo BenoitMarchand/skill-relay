@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type AgentInstructions, type InstalledSkill, type RepoFiles, type ViewState } from "./index";
 
 const pack = `
@@ -46,20 +47,12 @@ async function open({
   const agent = { installs: [] as AgentInstructions[], install: async () => {}, listSkills: async () => installed };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
-    adapter: {
-      name: "Fake Agent",
-      findVersion: async () => undefined,
+    adapter: fakeAdapter({
       listSkills: () => agent.listSkills(),
       followSession: (listener) => ((emit = listener), () => {}),
-      sendAnswers: async () => "session",
-      startSkill: async () => ({ session: "s1" }),
-      launch: async () => ({ session: "s1" }),
-      continueSession: async (session) => ({ session }),
-      startNew: async () => ({ session: "new" }),
-      ask: async () => "session",
       install: (instructions) => (agent.installs.push(instructions), agent.install()),
       commandOf: ({ name, namespace }) => `/${namespace ? `${namespace}:` : ""}${name}`,
-    },
+    }),
     translate: (message, ...args) => {
       if (!pack.includes(message)) expect(l10nBundle).toHaveProperty([message]);
       return message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
