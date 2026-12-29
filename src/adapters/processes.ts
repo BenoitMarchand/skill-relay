@@ -19,6 +19,17 @@ export async function listProcesses(): Promise<Map<number, Process>> {
   );
 }
 
+/** Whether a process with this id runs. Quick, unlike `listProcesses`. */
+export function isAlive(pid: number): boolean {
+  try {
+    // Signal 0 only checks that the process exists.
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 const run = promisify(execFile);
 
 async function fromWindows(): Promise<string> {

@@ -1,2 +1,2 @@
-# Git Bash cannot run a hook with Windows line endings.
-.githooks/* text eol=lf
+# The same line endings everywhere. Git Bash cannot run a hook with Windows line endings.
+* text=auto eol=lf

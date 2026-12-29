@@ -1,28 +1,56 @@
-import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { AgentEvent, InstalledSkill } from "../core";
+import type { AgentAdapter, AgentEvent, InstalledSkill } from "../core";
 import { createClaudeCodeAdapter, type ClaudeCodeOptions } from "./claudeCode";
+import type { Process } from "./processes";
+
+/** What runs on this computer. The real lookup, which is slow on Windows, has its tests in `processes.test.ts`. */
+const computer = vi.hoisted(() => ({ processes: new Map<number, Process>(), lookupFails: false }));
+vi.mock("./processes", () => ({
+  listProcesses: async () => {
+    if (computer.lookupFails) throw new Error("No processes to be seen");
+    return new Map(computer.processes);
+  },
+  isAlive: (pid: number) => computer.processes.has(pid),
+}));
+/** Two shells in terminals, with Claude Code running in each, and one Claude Code elsewhere. */
+const [SHELL, CLAUDE, OTHER_SHELL, OTHER_CLAUDE, OUTSIDE] = [100, 101, 200, 201, 301];
+/** The id of no process. */
+const ENDED = 999;
 
 const ANSWERS = "Q1) One\nand more\nQ2) Two";
 
 let configDir: string;
 beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), "skill-relay-"));
+  computer.lookupFails = false;
+  computer.processes = new Map([[SHELL, 1], [CLAUDE, SHELL], [OTHER_SHELL, 1], [OTHER_CLAUDE, OTHER_SHELL], [OUTSIDE, 300]].map(([pid, parent]) => [pid, { parent, startedAt: Date.now() }]));
+  // Nobody has to wait for the pauses between what is typed, nor for a launch that fails.
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }).setTimerTickMode("nextTimerAsync");
 });
-afterEach(() => rmSync(configDir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(configDir, { recursive: true, force: true });
+});
 
 /** The folder open in VS Code. */
 const projectDir = () => join(configDir, "project");
-/** A session that Claude Code runs in this process. This test's own process stands in for it. */
-const running = (sessionId: string, pid = process.pid, cwd = projectDir(), startedAt = Date.now() + 60_000, kind = "interactive") => {
+/** Claude Code notes down that it runs this session in this process. */
+const running = (sessionId: string, pid = CLAUDE, cwd = projectDir(), startedAt = Date.now() + 60_000, kind = "interactive") => {
   mkdirSync(join(configDir, "sessions"), { recursive: true });
   writeFileSync(join(configDir, "sessions", `${pid}.json`), JSON.stringify({ pid, sessionId, cwd, startedAt, kind }));
 };
 /** A session that goes on without any terminal. */
 const runningInBackground = (sessionId: string, pid: number) => running(sessionId, pid, projectDir(), 0, "bg");
+const MINE = "3c5ae0ed-5e2b-49d4-afa3-fead2f836d03";
+/** The conversation was saved, as it is from its first message on. */
+const saveTranscript = (session = MINE) => {
+  const folder = join(configDir, "projects", projectDir().replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, `${session}.jsonl`), "{}\n");
+};
 /** Records everything typed, with Enter as `\r` like VS Code does. */
 const fakeTerminal = (processId: number | undefined) => {
   const typed: string[] = [];
@@ -56,7 +84,7 @@ const send = async (text: string, terminals: ReturnType<typeof fakeTerminal>[]) 
 describe("Sending Answers to Claude Code", () => {
   test("they are pasted as one message into the terminal running the session, then submitted", async () => {
     running("mine");
-    const [closed, other, shell] = [fakeTerminal(undefined), fakeTerminal(999_999_999), fakeTerminal(process.ppid)];
+    const [closed, other, shell] = [fakeTerminal(undefined), fakeTerminal(OTHER_SHELL), fakeTerminal(SHELL)];
     const { sentTo, copied } = await send(ANSWERS, [closed, other, shell]);
     expect(sentTo).toBe("session");
     expect(shell.typed).toEqual([`\x1b[200~${ANSWERS}\x1b[201~`, "\r"]);
@@ -65,31 +93,32 @@ describe("Sending Answers to Claude Code", () => {
 
   test("they reach a terminal that runs Claude Code without a shell", async () => {
     running("mine");
-    const terminal = fakeTerminal(process.pid);
+    const terminal = fakeTerminal(CLAUDE);
     expect(await send(ANSWERS, [terminal])).toEqual({ sentTo: "session", copied: [] });
     expect(terminal.typed).toHaveLength(2);
   });
 
   test("control characters can't end the paste early", async () => {
     running("mine");
-    const shell = fakeTerminal(process.ppid);
+    const shell = fakeTerminal(SHELL);
     await send("a\x1b[201~\rb\tc\x03", [shell]);
     expect(shell.typed[0]).toBe("\x1b[200~a[201~b\tc\x1b[201~");
   });
 
   test.each([
-    ["the session runs outside VS Code's terminals", () => running("mine"), 999_999_999],
-    ["only another session runs in a terminal", () => running("another"), process.ppid],
-    ["the session has ended without cleaning up", () => running("mine", 999_999_999), process.ppid],
-    ["Claude Code doesn't say what is running", () => {}, process.ppid],
+    ["the session runs outside VS Code's terminals", () => running("mine", OUTSIDE), SHELL],
+    ["the session goes on in the background, started from a terminal", () => runningInBackground("mine", CLAUDE), SHELL],
+    ["only another session runs in a terminal", () => running("another"), SHELL],
+    ["the session has ended without cleaning up", () => running("mine", ENDED), SHELL],
+    ["Claude Code doesn't say what is running", () => {}, SHELL],
     [
       "what Claude Code says can't be read",
       () => {
         running("mine");
         writeFileSync(join(configDir, "sessions", "1.json"), "{ broken");
-        rmSync(join(configDir, "sessions", `${process.pid}.json`));
+        rmSync(join(configDir, "sessions", `${CLAUDE}.json`));
       },
-      process.ppid,
+      SHELL,
     ],
   ])("they go to the clipboard when %s", async (_, prepare, terminalPid) => {
     prepare();
@@ -97,6 +126,114 @@ describe("Sending Answers to Claude Code", () => {
     expect(await send(ANSWERS, [terminal])).toEqual({ sentTo: "clipboard", copied: [ANSWERS] });
     expect(terminal.typed).toEqual([]);
   });
+});
+
+describe("Which session is used", () => {
+  const skill = { name: "tdd", namespace: "team" };
+  const instructions = { name: "relay-ask", description: "", text: "Do it." };
+  const inAnotherProject = () => join(configDir, "elsewhere");
+  const nothingNoted = () => {};
+  const noneRuns = () => mkdirSync(join(configDir, "sessions"));
+  const lookupFails = () => (computer.lookupFails = true);
+
+  interface World {
+    adapter: AgentAdapter;
+    /** What Claude Code does in a terminal that is opened to resume a session. */
+    whenResuming: "starts" | "hangs" | "refuses";
+  }
+  type Situation = [
+    situation: string,
+    /** The session that the call names. */
+    known: string | undefined,
+    prepare: (world: World) => unknown,
+    /** What each call does, with its result where that says more. */
+    expected: { startSkill: string; ask: string; continueSession?: string },
+  ];
+
+  // Two terminals are open, SHELL and OTHER_SHELL. A session runs in the first unless it says otherwise.
+  const situations: Situation[] = [
+    ["no session runs", undefined, noneRuns, { startSkill: "launched", ask: "launched" }],
+    ["one runs only in the background", undefined, () => runningInBackground("background", CLAUDE), { startSkill: "launched", ask: "launched" }],
+    ["one runs in a terminal", undefined, () => running("only"), { startSkill: "typed into only", ask: "typed into only" }],
+    ["one runs in a terminal, one outside", undefined, () => (running("only"), running("outside", OUTSIDE)), { startSkill: "typed into only", ask: "typed into only" }],
+    ["one runs in a terminal, and one of another project in the other", undefined, () => (running("only"), running("elsewhere", OTHER_CLAUDE, inAnotherProject())), { startSkill: "typed into only", ask: "typed into only" }],
+    ["several run in terminals", undefined, () => (running("one"), running("two", OTHER_CLAUDE)), { startSkill: "clipboard", ask: "clipboard" }],
+    ["one runs only outside", undefined, () => running("outside", OUTSIDE), { startSkill: "launched", ask: "launched" }],
+    ["one runs only in another project", undefined, () => running("elsewhere", CLAUDE, inAnotherProject()), { startSkill: "launched", ask: "launched" }],
+    ["Claude Code doesn't note down its sessions", undefined, nothingNoted, { startSkill: "clipboard", ask: "clipboard" }],
+    ["the processes can't be looked up", undefined, () => (running("only"), lookupFails()), { startSkill: "clipboard", ask: "clipboard" }],
+
+    ["the known one runs in a terminal, with others around", MINE, () => (running(MINE), running("other", OTHER_CLAUDE), running("outside", OUTSIDE)), { startSkill: `typed into ${MINE}`, ask: `typed into ${MINE}`, continueSession: `typed into ${MINE}` }],
+    ["the known one has moved to another folder, and one runs outside", MINE, () => (running(MINE, CLAUDE, join(projectDir(), "packages")), running("outside", OUTSIDE)), { startSkill: `typed into ${MINE}`, ask: `typed into ${MINE}`, continueSession: `typed into ${MINE}` }],
+    ["the known one runs outside", MINE, () => running(MINE, OUTSIDE), { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
+    ["the known one runs outside, another in a terminal", MINE, () => (running(MINE, OUTSIDE), running("other")), { startSkill: "launched", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
+    ["the known one runs in the background, started from a terminal", MINE, () => (runningInBackground(MINE, CLAUDE), running("outside", OUTSIDE)), { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
+    ["the known one runs in the background, another in a terminal", MINE, () => (runningInBackground(MINE, OUTSIDE), running("other")), { startSkill: "launched", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
+    ["the known one has ended", MINE, noneRuns, { startSkill: "launched", ask: "launched", continueSession: "resumed" }],
+    ["the known one has ended, another runs in a terminal", MINE, () => running("other"), { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
+    ["the known one has ended, several run in terminals", MINE, () => (running("one"), running("two", OTHER_CLAUDE)), { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
+    ["the known one has ended without cleaning up", MINE, () => (running(MINE, ENDED), running("other", OTHER_CLAUDE)), { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
+    ["another program has got the known one's process id", MINE, () => (running(MINE, CLAUDE, projectDir(), Date.now() - 3_600_000), running("other", OTHER_CLAUDE)), { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
+    ["the known one is still being resumed", MINE, async (world) => {
+      noneRuns();
+      world.whenResuming = "hangs";
+      await world.adapter.continueSession(MINE, skill);
+    }, { startSkill: "launched", ask: "launched", continueSession: "nothing (unconfirmed)" }],
+    ["Claude Code refuses to resume the known one", MINE, (world) => (noneRuns(), (world.whenResuming = "refuses")), { startSkill: "launched", ask: "launched", continueSession: "resumed (lost)" }],
+    ["Claude Code doesn't note down the known one", MINE, nothingNoted, { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
+    ["the known one runs, but the processes can't be looked up", MINE, () => (running(MINE), lookupFails()), { startSkill: "clipboard", ask: "clipboard", continueSession: "clipboard" }],
+  ];
+
+  describe.each(situations)("when %s", (_, known, prepare, expected) => {
+    test.each(Object.entries(expected))("%s: %s", async (call, outcome) => {
+      const terminals = [SHELL, OTHER_SHELL].map(fakeTerminal);
+      const opened: { cwd: string; typed: string[] }[] = [];
+      const { adapter, copied } = adapterFor(terminals, ({ cwd }) => {
+        const [shell, claude] = [400 + 10 * opened.length, 401 + 10 * opened.length];
+        const terminal = fakeTerminal(shell);
+        opened.push({ cwd, typed: terminal.typed });
+        const sendText = (text: string, execute?: boolean): undefined => {
+          terminal.sendText(text, execute);
+          if (terminal.typed.length > 1) return;
+          const resumes = text.includes("--resume");
+          computer.processes.set(shell, { parent: 1 });
+          if (!resumes || world.whenResuming !== "refuses") computer.processes.set(claude, { parent: shell });
+          if (!resumes || world.whenResuming === "starts") running(resumes ? MINE : "new", claude);
+        };
+        const shown = { ...terminal, sendText };
+        terminals.push(shown);
+        return shown;
+      });
+      const world: World = { adapter, whenResuming: "starts" };
+      saveTranscript();
+      await prepare(world);
+      const before = opened.length;
+
+      const result = await {
+        startSkill: () => adapter.startSkill(skill, known),
+        ask: () => adapter.ask(instructions, "Fix it", known),
+        continueSession: () => adapter.continueSession(known!, skill),
+      }[call]!();
+
+      const launched = opened.slice(before);
+      const typedInto = [SHELL, OTHER_SHELL].filter((_, index) => terminals[index].typed.length > 0).map(sessionIn);
+      const did = [
+        ...typedInto.map((session) => `typed into ${session}`),
+        ...launched.map(({ typed }) => (typed[0].includes("--resume") ? "resumed" : "launched")),
+        ...copied.map(() => "clipboard"),
+      ].join(" and ") || "nothing";
+      const saysMore = typeof result === "string" && !["session", "clipboard"].includes(result);
+      expect(did + (saysMore ? ` (${result})` : "")).toBe(outcome);
+
+      if (typeof result === "object") expect(result.session).toBe(typedInto[0] ?? (outcome === "resumed" ? MINE : "new"));
+      if (call === "ask") expect(result).toBe(copied.length > 0 ? "clipboard" : "session");
+      expect(launched.map(({ cwd }) => cwd)).toEqual(launched.map(projectDir));
+      expect(copied).toEqual(copied.map(() => (call === "ask" ? "Do it.\n\n## The request\n\nFix it" : "/team:tdd")));
+    });
+  });
+
+  /** The session noted down for the Claude Code in this terminal. */
+  const sessionIn = (shell: number): string => JSON.parse(readFileSync(join(configDir, "sessions", `${shell + 1}.json`), "utf8")).sessionId;
 });
 
 describe("Starting a Skill in Claude Code", () => {
@@ -109,50 +246,22 @@ describe("Starting a Skill in Claude Code", () => {
 
   test("its command is typed into the terminal running the session", async () => {
     running("mine");
-    const terminal = fakeTerminal(process.ppid);
+    const terminal = fakeTerminal(SHELL);
     expect(await start("mine", [terminal])).toEqual({ sentTo: { session: "mine" }, copied: [] });
     expect(terminal.typed).toEqual(typedCommand("/team:tdd"));
   });
 
   test("a Skill without a namespace goes by its name alone", async () => {
     running("mine");
-    const terminal = fakeTerminal(process.ppid);
+    const terminal = fakeTerminal(SHELL);
     await start("mine", [terminal], { name: "tdd" });
     expect(terminal.typed).toEqual(typedCommand("/tdd"));
   });
 
-  test.each([["no session is known", undefined], ["the known one has ended", "ended"]])(
-    "the only session running in the workspace's terminals is used when %s",
-    async (_, session) => {
-      running("only");
-      running("elsewhere", process.ppid, join(configDir, "elsewhere"));
-      const terminal = fakeTerminal(process.pid);
-      expect(await start(session, [terminal])).toMatchObject({ sentTo: { session: "only" } });
-      expect(terminal.typed).toEqual(typedCommand("/team:tdd"));
-    },
-  );
-
-  test("the known session is used even when it has moved to another folder, and one runs outside the terminals", async () => {
-    running("mine", process.pid, join(projectDir(), "packages"));
-    running("outside", process.ppid);
-    const terminal = fakeTerminal(process.pid);
-    expect(await start("mine", [terminal])).toEqual({ sentTo: { session: "mine" }, copied: [] });
-    expect(terminal.typed).toEqual(typedCommand("/team:tdd"));
-  });
-
-  test.each([
-    ["several sessions could be meant", undefined, () => (running("one"), running("two", process.ppid)), () => [process.pid, process.ppid]],
-  ])("its command goes to the clipboard when %s", async (_, session, prepare, pids) => {
-    prepare();
-    const terminals = pids().map(fakeTerminal);
-    expect(await start(session, terminals)).toEqual({ sentTo: "clipboard", copied: ["/team:tdd"] });
-    expect(terminals.flatMap(({ typed }) => typed)).toEqual([]);
-  });
-
   test("with one of two sessions to avoid, the other is used", async () => {
     running("theirs");
-    running("free", process.ppid);
-    const [theirs, free] = [process.pid, process.ppid].map(fakeTerminal);
+    running("free", OTHER_CLAUDE);
+    const [theirs, free] = [SHELL, OTHER_SHELL].map(fakeTerminal);
     const { adapter } = adapterFor([theirs, free]);
     expect(await adapter.startSkill(tdd, undefined, undefined, ["theirs"])).toEqual({ session: "free" });
     expect([theirs.typed, free.typed]).toEqual([[], typedCommand("/team:tdd")]);
@@ -160,7 +269,7 @@ describe("Starting a Skill in Claude Code", () => {
 
   test.each(["startSkill", "launch"] as const)("%s opens a new terminal when the only session is to be avoided", async (call) => {
     running("theirs");
-    const [theirs, opened] = [process.pid, undefined].map(fakeTerminal);
+    const [theirs, opened] = [SHELL, undefined].map(fakeTerminal);
     const { adapter } = adapterFor([theirs], () => opened);
     await (call === "launch" ? adapter.launch(tdd, undefined, ["theirs"]) : adapter.startSkill(tdd, "ended", undefined, ["theirs"]));
     expect(theirs.typed).toEqual([]);
@@ -175,7 +284,7 @@ describe("Starting a Skill with what the work is about", () => {
 
   test("it is pasted after the command into the running session", async () => {
     running("mine");
-    const terminal = fakeTerminal(process.ppid);
+    const terminal = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([terminal]);
     expect(await adapter.startSkill(tdd, "mine", ABOUT)).toEqual({ session: "mine" });
     expect([terminal.typed, copied]).toEqual([typed, []]);
@@ -183,15 +292,15 @@ describe("Starting a Skill with what the work is about", () => {
 
   test("it goes to the clipboard along with the command", async () => {
     running("one");
-    running("two", process.ppid);
-    const { adapter, copied } = adapterFor([process.pid, process.ppid].map(fakeTerminal));
+    running("two", OTHER_CLAUDE);
+    const { adapter, copied } = adapterFor([SHELL, OTHER_SHELL].map(fakeTerminal));
     expect(await adapter.startSkill(tdd, undefined, ABOUT)).toBe("clipboard");
     expect(copied).toEqual([`/team:tdd ${ABOUT}`]);
   });
 
   test("it never reaches the shell that launches Claude Code, but waits for the session", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(process.pid);
+    const opened = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
     expect(await adapter.launch(tdd, ABOUT)).toEqual({ session: "new" });
     expect([opened.typed, copied]).toEqual([["claude\r", ...typed], []]);
@@ -199,7 +308,7 @@ describe("Starting a Skill with what the work is about", () => {
 
   test("nothing is typed into the new terminal when Claude Code only gets going in another one", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(999_999_999);
+    const opened = fakeTerminal(OTHER_SHELL);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("elsewhere")) }));
     expect(await adapter.launch(tdd, ABOUT)).toBe("unconfirmed");
     expect([opened.typed, copied]).toEqual([["claude\r"], [`/team:tdd ${ABOUT}`]]);
@@ -216,48 +325,16 @@ describe("Starting a Skill with what the work is about", () => {
 
 describe("Going on with a session", () => {
   const tdd = { name: "tdd", namespace: "team" };
-  const MINE = "3c5ae0ed-5e2b-49d4-afa3-fead2f836d03";
-  /** The conversation was saved, as it is from its first message on. */
-  const saveTranscript = (session = MINE) => {
-    const folder = join(configDir, "projects", projectDir().replace(/[^a-zA-Z0-9]/g, "-"));
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, `${session}.jsonl`), "{}\n");
-  };
   /** Claude Code gets going in the terminal it opens, unless `starts` is false. */
-  const goOn = async (session: string, { terminals = [] as ReturnType<typeof fakeTerminal>[], about = undefined as string | undefined, starts = true } = {}) => {
+  const goOn = async (session: string, { about = undefined as string | undefined, starts = true } = {}) => {
     const opened: { cwd: string; typed: string[] }[] = [];
-    const { adapter, copied } = adapterFor(terminals, ({ cwd }) => {
-      const terminal = fakeTerminal(process.pid);
+    const { adapter, copied } = adapterFor([], ({ cwd }) => {
+      const terminal = fakeTerminal(SHELL);
       opened.push({ cwd, typed: terminal.typed });
       return { ...terminal, sendText: (text, execute) => (terminal.sendText(text, execute), starts && running(session)) };
     });
     return { result: await adapter.continueSession(session, tdd, about), opened, copied };
   };
-
-  test("the command is typed where it runs, even with others open", async () => {
-    running(MINE);
-    running("other", process.ppid);
-    const [mine, other] = [process.pid, process.ppid].map(fakeTerminal);
-    expect(await goOn(MINE, { terminals: [other, mine] })).toEqual({ result: { session: MINE }, opened: [], copied: [] });
-    expect([mine.typed, other.typed]).toEqual([["\x1b[200~/team:tdd\x1b[201~", "\r"], []]);
-  });
-
-  test.each([
-    ["its terminal was closed", () => {}],
-    ["it ended without cleaning up", () => running(MINE, 999_999_999)],
-    ["another program has got its process id since", () => running(MINE, process.pid, projectDir(), Date.now() - 3_600_000)],
-  ])("its conversation is resumed in a new terminal when %s, and never replaced by another session", async (_, prepare) => {
-    prepare();
-    running("other", process.ppid);
-    saveTranscript();
-    const other = fakeTerminal(process.ppid);
-    expect(await goOn(MINE, { terminals: [other] })).toEqual({
-      result: { session: MINE },
-      opened: [{ cwd: projectDir(), typed: [`claude --resume ${MINE} " /team:tdd"\r`] }],
-      copied: [],
-    });
-    expect(other.typed).toEqual([]);
-  });
 
   test("what the work is about is typed only once the resumed session runs", async () => {
     saveTranscript();
@@ -267,36 +344,27 @@ describe("Going on with a session", () => {
     expect([silent.result, silent.opened[0].typed, silent.copied]).toEqual(["unconfirmed", [`claude --resume ${MINE}\r`], ["/team:tdd $(run)"]]);
   });
 
-  test("it is lost when Claude Code refuses to resume it, which leaves only the shell in the terminal", async () => {
-    saveTranscript();
-    const shell = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
-    try {
-      const { adapter } = adapterFor([], () => fakeTerminal(shell.pid));
-      expect(await adapter.continueSession(MINE, tdd)).toBe("lost");
-    } finally {
-      shell.kill();
-    }
-  });
-
   test("nothing is typed when Claude Code notes the session down for a moment, and then refuses to resume it", async () => {
     saveTranscript();
-    const shell = fakeTerminal(process.pid);
+    const shell = fakeTerminal(SHELL);
     const { adapter } = adapterFor([], () => ({
       ...shell,
       sendText: (text, execute) => {
         shell.sendText(text, execute);
         running(MINE);
-        setTimeout(() => rmSync(join(configDir, "sessions", `${process.pid}.json`)), 200);
+        setTimeout(() => {
+          rmSync(join(configDir, "sessions", `${CLAUDE}.json`));
+          computer.processes.delete(CLAUDE);
+        }, 200);
       },
     }));
-    expect(await adapter.continueSession(MINE, tdd, "$(run)")).toBe("unconfirmed");
+    expect(await adapter.continueSession(MINE, tdd, "$(run)")).toBe("lost");
     expect(shell.typed).toEqual([`claude --resume ${MINE}\r`]);
   });
 
-  test("one that is still being resumed isn't resumed a second time", async () => {
+  test("one that is still being resumed is only resumed again once the user has closed that terminal", async () => {
     saveTranscript();
-    // Something runs in it: this very process.
-    const slow = fakeTerminal(process.ppid);
+    const slow = fakeTerminal(SHELL);
     const terminals: ReturnType<typeof fakeTerminal>[] = [];
     const { adapter, copied } = adapterFor(terminals, () => (terminals.push(slow), slow));
     expect(await adapter.continueSession(MINE, tdd)).toBe("unconfirmed");
@@ -304,7 +372,6 @@ describe("Going on with a session", () => {
     expect(terminals).toHaveLength(1);
     expect(slow.typed).toEqual([`claude --resume ${MINE} " /team:tdd"\r`]);
     expect(copied).toEqual(["/team:tdd #52"]);
-    // Once the user has closed it, it is.
     terminals.length = 0;
     await adapter.continueSession(MINE, tdd);
     expect(slow.typed).toHaveLength(2);
@@ -318,21 +385,10 @@ describe("Going on with a session", () => {
     expect(await goOn(session)).toEqual({ result: "lost", opened: [], copied: [] });
   });
 
-  test.each([
-    ["outside VS Code's terminals", () => running(MINE)],
-    ["in the background", () => runningInBackground(MINE, process.pid)],
-  ])("the command goes to the clipboard when it is open %s, since resuming would open it twice", async (_, prepare) => {
-    prepare();
-    saveTranscript();
-    const terminal = fakeTerminal(999_999_999);
-    expect(await goOn(MINE, { terminals: [terminal] })).toEqual({ result: "elsewhere", opened: [], copied: ["/team:tdd"] });
-    expect(terminal.typed).toEqual([]);
-  });
-
   test("a new session is started on request, even though another one could be used", async () => {
-    running("other", process.ppid);
-    const other = fakeTerminal(process.ppid);
-    const opened = fakeTerminal(process.pid);
+    running("other", OTHER_CLAUDE);
+    const other = fakeTerminal(OTHER_SHELL);
+    const opened = fakeTerminal(SHELL);
     const { adapter } = adapterFor([other], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new")) }));
     expect(await adapter.startNew(tdd)).toEqual({ session: "new" });
     expect([opened.typed, other.typed]).toEqual([['claude " /team:tdd"\r'], []]);
@@ -340,14 +396,17 @@ describe("Going on with a session", () => {
 });
 
 describe("Telling which sessions are open", () => {
+  // They poll without end.
+  beforeEach(() => void vi.useRealTimers());
+
   test("all of them are, wherever they run, until their process ends", async () => {
     running("mine");
-    running("elsewhere", process.ppid, configDir);
-    running("ended", 999_999_999);
+    running("elsewhere", OUTSIDE, configDir);
+    running("ended", ENDED);
     const told: string[][] = [];
     const stop = adapterFor([]).adapter.followSession((event) => event.type === "openSessions" && told.push(event.sessions));
     await vi.waitFor(() => expect(told).toEqual([["elsewhere", "mine"]]));
-    rmSync(join(configDir, "sessions", `${process.pid}.json`));
+    rmSync(join(configDir, "sessions", `${CLAUDE}.json`));
     await vi.waitFor(() => expect(told).toEqual([["elsewhere", "mine"], ["elsewhere"]]));
     stop();
   });
@@ -357,7 +416,7 @@ describe("Launching Claude Code", () => {
   const launch = async (skill: InstalledSkill, whenTyped = () => {}, terminals: ReturnType<typeof fakeTerminal>[] = [], remoteControl = false) => {
     const opened: { cwd: string; typed: string[] }[] = [];
     const { adapter, copied } = adapterFor(terminals, ({ cwd }) => {
-      const terminal = fakeTerminal(process.pid);
+      const terminal = fakeTerminal(SHELL);
       opened.push({ cwd, typed: terminal.typed });
       return { ...terminal, sendText: (text) => (terminal.sendText(text), whenTyped()) };
     }, remoteControl);
@@ -382,7 +441,7 @@ describe("Launching Claude Code", () => {
   });
 
   test("a session in the background doesn't keep it from starting, nor count as the one that has started", async () => {
-    runningInBackground("background", process.ppid);
+    runningInBackground("background", OTHER_CLAUDE);
     expect(await launch(tdd)).toMatchObject({ result: "unconfirmed", opened: [{}] });
     expect(await launch(tdd, () => running("new"))).toMatchObject({ result: { session: "new" }, opened: [{}] });
   });
@@ -393,41 +452,21 @@ describe("Launching Claude Code", () => {
 
   test("a session that has started in the meantime is used instead", async () => {
     running("only");
-    const terminal = fakeTerminal(process.pid);
+    const terminal = fakeTerminal(SHELL);
     expect(await launch(tdd, undefined, [terminal])).toMatchObject({ result: { session: "only" }, opened: [] });
     expect(terminal.typed).toHaveLength(2);
   });
 
-  test.each([
-    ["it only runs outside VS Code's terminals", "outside", () => running("outside", process.ppid)],
-    ["the only session runs in another project", undefined, () => running("elsewhere", process.pid, configDir)],
-    ["the known session runs outside VS Code's terminals, even with another one in them", "outside", () => (running("outside", process.ppid), running("other"))],
-  ])("starting a Skill launches it when %s", async (_, session, prepare) => {
-    prepare();
-    const terminal = fakeTerminal(process.pid);
-    // The new session needs a living process of its own, which the others don't use.
-    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
-    const opened = fakeTerminal(child.pid);
-    try {
-      const { adapter, copied } = adapterFor([terminal], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new", child.pid)) }));
-      expect(await adapter.startSkill(tdd, session)).toEqual({ session: "new" });
-      expect(opened.typed).toEqual(['claude " /team:tdd"\r']);
-      expect([...copied, ...terminal.typed]).toEqual([]);
-    } finally {
-      child.kill();
-    }
-  });
-
   test("when another session starts at the same moment, the one in the new terminal is named", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(process.pid);
-    const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => (running("theirs", process.ppid), running("new")) }));
+    const opened = fakeTerminal(SHELL);
+    const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => (running("theirs", OUTSIDE), running("new")) }));
     expect(await adapter.launch(tdd)).toEqual({ session: "new" });
   });
 
   test("a session that the user starts elsewhere meanwhile isn't taken for the launched one", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(999_999_999);
+    const opened = fakeTerminal(OTHER_SHELL);
     const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => running("theirs") }));
     expect(await adapter.launch(tdd)).toBe("unconfirmed");
   });
@@ -439,6 +478,9 @@ describe("Launching Claude Code", () => {
 });
 
 describe("Telling whether Claude Code runs in the workspace", () => {
+  // They poll without end.
+  beforeEach(() => void vi.useRealTimers());
+
   const follow = () => {
     const events: AgentEvent[] = [];
     const stop = adapterFor([]).adapter.followSession((event) => event.type === "running" && events.push(event));
@@ -452,21 +494,21 @@ describe("Telling whether Claude Code runs in the workspace", () => {
     await vi.waitFor(() => expect(events).toEqual(said(false)));
     running("mine");
     await vi.waitFor(() => expect(events).toEqual(said(false, true)));
-    rmSync(join(configDir, "sessions", `${process.pid}.json`));
+    rmSync(join(configDir, "sessions", `${CLAUDE}.json`));
     await vi.waitFor(() => expect(events).toEqual(said(false, true, false)));
     stop();
   });
 
   test("a session in the background doesn't count", async () => {
-    runningInBackground("background", process.pid);
+    runningInBackground("background", CLAUDE);
     const { events, stop } = follow();
     await vi.waitFor(() => expect(events).toEqual(said(false)));
     stop();
   });
 
   test("sessions that have ended or run in another project don't count", async () => {
-    running("ended", 999_999_999);
-    running("elsewhere", process.pid, configDir);
+    running("ended", ENDED);
+    running("elsewhere", CLAUDE, configDir);
     const { events, stop } = follow();
     await vi.waitFor(() => expect(events).toEqual(said(false)));
     stop();
@@ -489,7 +531,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
 
   test("they are installed as a Skill, and only written again when they change", async () => {
     running("mine");
-    const { adapter } = adapterFor([fakeTerminal(process.ppid)]);
+    const { adapter } = adapterFor([fakeTerminal(SHELL)]);
     await adapter.ask(instructions, REQUEST, "mine");
     expect(readFileSync(skillFile(), "utf8")).toMatch(
       /^---\nname: relay-ask\ndescription: "Says \\"hi\\": always"\ndisable-model-invocation: true\n---\n[^]*\nDo it\.\n$/,
@@ -504,7 +546,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
 
   test("a session started since then gets the Skill's command, with the request pasted after it", async () => {
     running("mine");
-    const terminal = fakeTerminal(process.ppid);
+    const terminal = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([terminal]);
     expect(await adapter.ask(instructions, REQUEST, "mine")).toBe("session");
     // The command has to be typed: a long paste isn't taken as one. Typed right after a launch, the space gets lost.
@@ -514,7 +556,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
 
   test("an older session, which may not know the Skill yet, gets the instructions along with the request", async () => {
     running("mine");
-    const terminal = fakeTerminal(process.ppid);
+    const terminal = fakeTerminal(SHELL);
     const { adapter } = adapterFor([terminal]);
     await adapter.ask(instructions, REQUEST, "mine");
     terminal.typed.length = 0;
@@ -524,51 +566,9 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
     expect(terminal.typed).toEqual(["Follow these instructions:", pasted(` ${COMPLETE}`), "\r"]);
   });
 
-  test("without a clear terminal the whole request goes to the clipboard", async () => {
-    running("one");
-    running("two", process.ppid);
-    const terminals = [process.pid, process.ppid].map(fakeTerminal);
-    const { adapter, copied } = adapterFor(terminals);
-    expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("clipboard");
-    expect(copied).toEqual([COMPLETE]);
-    expect(terminals.flatMap(({ typed }) => typed)).toEqual([]);
-  });
-
-  test("the only session in VS Code's terminals is used when the known one can't be reached", async () => {
-    runningInBackground("mine", process.ppid);
-    running("other");
-    const terminal = fakeTerminal(process.pid);
-    expect(await adapterFor([terminal]).adapter.ask(instructions, REQUEST, "mine")).toBe("session");
-    expect(terminal.typed).toEqual(["/relay-ask", pasted(` ${REQUEST}`), "\r"]);
-  });
-
-  test("nothing is typed into the terminal that a session in the background was started from", async () => {
-    runningInBackground("background", process.pid);
-    running("elsewhere", process.ppid);
-    const terminal = fakeTerminal(process.pid);
-    const { adapter } = adapterFor([terminal], () => fakeTerminal(undefined));
-    expect(await adapter.ask(instructions, REQUEST, "background")).toBe("unconfirmed");
-    expect(await adapter.sendAnswers("1. Yes", "background")).toBe("clipboard");
-    expect(terminal.typed).toEqual([]);
-  });
-
-  test("Claude Code is launched when it only runs outside VS Code's terminals, and the request waits for the new session", async () => {
-    running("mine", process.ppid);
-    const unrelated = fakeTerminal(999_999_999);
-    const silent = adapterFor([unrelated], () => fakeTerminal(undefined));
-    expect(await silent.adapter.ask(instructions, REQUEST, "mine")).toBe("unconfirmed");
-    expect(silent.copied).toEqual([COMPLETE]);
-
-    const opened = fakeTerminal(process.pid);
-    const { adapter, copied } = adapterFor([unrelated], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
-    expect(await adapter.ask(instructions, REQUEST, "mine")).toBe("session");
-    expect(opened.typed).toEqual(["claude\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
-    expect([...copied, ...unrelated.typed]).toEqual([]);
-  });
-
   test("Claude Code is launched first when it isn't running", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(process.pid);
+    const opened = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
     expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("session");
     expect(opened.typed).toEqual(["claude\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
@@ -577,7 +577,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
 
   test("it is launched with Remote Control when that is on", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(process.pid);
+    const opened = fakeTerminal(SHELL);
     const openTerminal = () => ({ ...opened, sendText: (text: string, execute?: boolean) => (opened.sendText(text, execute), running("new")) });
     expect(await adapterFor([], openTerminal, true).adapter.ask(instructions, REQUEST, undefined)).toBe("session");
     expect(opened.typed).toEqual(["claude --remote-control\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);

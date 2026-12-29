@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { AgentEvent } from "../core";
-import { listProcesses } from "./processes";
+import { isAlive, listProcesses } from "./processes";
 import { ifExists, readJson, withRealPaths } from "./files";
 
 /** What Claude Code notes down about each of its running processes. */
@@ -104,14 +104,4 @@ export function followRunning(
     stopped = true;
     clearTimeout(timer);
   };
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    // Signal 0 only checks that the process exists.
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
