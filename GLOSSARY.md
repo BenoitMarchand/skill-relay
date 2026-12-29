@@ -46,7 +46,7 @@ The product starts and runs the **Agent** itself, and the whole conversation hap
 
 ## Workflow Run
 
-One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, which were added or skipped on the Agent's suggestion and why, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, it takes the one in which the user starts a Skill.
+One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, which were added or skipped on the Agent's suggestion and why, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, or one that has ended, it takes the one in which the user starts a Skill.
 
 ## Issue Tracker
 

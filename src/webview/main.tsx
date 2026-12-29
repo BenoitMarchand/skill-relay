@@ -65,7 +65,7 @@ function App() {
     );
   }
 
-  const { packs, problems, graph, run, start, request, hint, round, notice } = state;
+  const { packs, problems, graph, run, start, request, hint, round, notice, noticeAction } = state;
   const key = run?.id ?? graph.workflowId;
   return (
     <div className="app">
@@ -82,6 +82,7 @@ function App() {
         {start && <StartRun key={key} form={start} workflowId={graph.workflowId} ticket={ticket} setTicket={setTicket} />}
         <span role="status">{hint}</span>
         <span className="notice" role="status">{notice}</span>
+        {noticeAction && <button onClick={() => vscode.postMessage(noticeAction.message)}>{noticeAction.label}</button>}
       </header>
       {round && <Round key={round.id} round={round} />}
       <div className="graph">

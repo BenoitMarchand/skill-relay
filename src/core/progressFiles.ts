@@ -1,7 +1,7 @@
+import { LOCAL_FOLDER as FOLDER, writeLocal } from "./localFiles";
 import type { RepoFiles } from "./runStore";
 import type { Translate } from "./translate";
 
-const FOLDER = ".skill-relay/local";
 const EXTENSION = ".md";
 /** The active Run's progress. */
 export const PROGRESS_FILE = `${FOLDER}/progress${EXTENSION}`;
@@ -59,10 +59,9 @@ export class ProgressFiles {
 
   private async write(path: string, text: string): Promise<void> {
     this.written.delete(path);
-    await this.repo.write(`${FOLDER}/.gitignore`, "*\n");
     // Swedish dates read the same everywhere: 2026-12-28 14:05.
     const time = new Date().toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
-    await this.repo.write(path, `${text}\n\n${this.translate("Last updated: {0}", time)}\n`);
+    await writeLocal(this.repo, path, `${text}\n\n${this.translate("Last updated: {0}", time)}\n`);
     this.written.set(path, text);
   }
 

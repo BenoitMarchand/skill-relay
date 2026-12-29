@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
+import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type AgentInstructions, type LaunchResult, type RepoFiles, type ViewState } from "./index";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
@@ -21,18 +22,10 @@ async function open({ folder = true, files = {} as Record<string, string> } = {}
   const agent = { ask: async (): Promise<LaunchResult> => "session" };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
-    adapter: {
-      name: "Fake Agent",
-      findVersion: async () => undefined,
-      listSkills: async () => [],
+    adapter: fakeAdapter({
       followSession: (listener) => ((emit = listener), () => {}),
-      sendAnswers: async () => "session",
-      startSkill: async () => ({ session: "s1" }),
-      launch: async () => ({ session: "s1" }),
       ask: (instructions, request, session) => (asked.push({ instructions, request, session }), agent.ask()),
-      install: async () => {},
-      commandOf: ({ name }) => `/${name}`,
-    },
+    }),
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);
       return message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
