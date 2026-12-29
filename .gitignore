@@ -8,3 +8,4 @@ dist/
 coverage/
 .vitest/
 .scratch/
+.skill-relay/runs/20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.yaml
