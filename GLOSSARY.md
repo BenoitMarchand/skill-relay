@@ -10,7 +10,7 @@ An ordered, possibly branching, chain of **Skills** serving one goal, where the 
 
 ## Step
 
-One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for. The same Skill may appear as several Steps in different Workflows.
+One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is.
 
 ## Skill Pack
 
@@ -46,7 +46,7 @@ The product starts and runs the **Agent** itself, and the whole conversation hap
 
 ## Workflow Run
 
-One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, it takes the one in which the user starts a Skill.
+One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, which were added or skipped on the Agent's suggestion and why, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, it takes the one in which the user starts a Skill.
 
 ## Issue Tracker
 
@@ -67,6 +67,10 @@ A test, declared by a **Skill Pack**, of whether **Project Setup** has been done
 ## Workflow Recommendation
 
 The suggestion of which **Workflow** best fits the user's request. Produced by the Agent itself, never by a separate paid call.
+
+## Next Step Suggestion
+
+What the **Agent** says at the end of a **Step**: that it is finished, and which Step it would go on with and why. That may be one the **Workflow** plans, one to add to this **Workflow Run**, or a later one, skipping those before it. The Step then counts as finished until the user writes in the **Session** again. The user decides whether to follow the suggestion.
 
 ## Question Round
 
