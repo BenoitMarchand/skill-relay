@@ -63,8 +63,8 @@ async function open(repo: RepoFiles | undefined, deps: Partial<CoreDeps> = {}) {
         return () => (emit = undefined);
       },
       sendAnswers: async () => "session",
-      startSkill: async () => "session",
-      launch: async () => "session",
+      startSkill: async () => ({ session: "s1" }),
+      launch: async () => ({ session: "s1" }),
       ask: async () => "session",
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,

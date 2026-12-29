@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { createCore, type AgentEvent, type InstalledSkill, type LaunchResult } from "./index";
+import { createCore, type AgentEvent, type InstalledSkill, type StartResult } from "./index";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
@@ -27,8 +27,8 @@ async function open({
   const agent = {
     installed,
     listSkills: async (): Promise<InstalledSkill[]> => agent.installed,
-    startSkill: async (): Promise<"session" | "clipboard"> => "session",
-    launch: async (): Promise<LaunchResult> => "session",
+    startSkill: async (): Promise<StartResult> => ({ session: "s1" }),
+    launch: async (): Promise<StartResult> => ({ session: "s1" }),
   };
   const repo = {
     list: async () => [],

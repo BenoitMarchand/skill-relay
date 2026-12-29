@@ -25,7 +25,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
   };
   const starts: { name: string; session?: string; avoid?: string[] }[] = [];
   const sent: { text: string; session: string }[] = [];
-  const agent = { startSkill: async (): Promise<StartResult> => "session" };
+  const agent = { startSkill: async (session?: string): Promise<StartResult> => ({ session: session ?? "new" }) };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: {
@@ -34,8 +34,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
       listSkills: async () => ["implement", "pr", "retro", "diagnosing-bugs", "code-review"].map(skill),
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async (text, session) => (sent.push({ text, session }), "session"),
-      startSkill: async ({ name }, session, _about, avoid) => (starts.push({ name, session, avoid }), agent.startSkill()),
-      launch: async () => "session",
+      startSkill: async ({ name }, session, _about, avoid) => (starts.push({ name, session, avoid }), agent.startSkill(session)),
+      launch: async () => ({ session: "new" }),
       ask: async () => "session",
       install: async () => {},
       commandOf: ({ name }) => `/${name}`,
@@ -175,7 +175,9 @@ describe("A session that belongs to no Workflow Run", () => {
   });
 
   test("a Step may start there, unless it has come to belong to another Run", async () => {
-    const { writes, click, starts, open, types } = await openTwoRuns();
+    const { agent, writes, click, starts, open, types } = await openTwoRuns();
+    // Links nothing.
+    agent.startSkill = async () => "clipboard";
     await writes("s1");
     await click(START);
     await open("bug");
@@ -197,7 +199,9 @@ describe("A session that belongs to no Workflow Run", () => {
   });
 
   test("a finished Run's session is free again", async () => {
-    const { types, finish, open, steps, click, starts } = await openTwoRuns();
+    const { agent, types, finish, open, steps, click, starts } = await openTwoRuns();
+    // Links nothing.
+    agent.startSkill = async () => "clipboard";
     await types("s1", "implement");
     await finish("ticket", "implement", "pr", "retro");
     await open("bug");

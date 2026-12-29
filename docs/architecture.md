@@ -14,7 +14,7 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
 1. The webview sends `startSkill`, or `launchAgent` when the Agent isn't running.
 2. The Core checks that the Run is at that Step, finds the installed Skill, and picks the Run's own session. A Run without one gets the session last heard from while it was the active Run, as long as that belongs to no other. Only the first Step's Skill is told what the work is about (`aboutWork` in `workflowRun.ts`).
 3. The Adapter turns the Skill into a command. `claudeCodeTerminal.ts` looks for the terminal that runs this session, and either types the command there, opens a new terminal, or puts the command on the clipboard. It never uses another unfinished Run's session.
-4. The result comes back as a `StartResult`. It names the session that was used, which is the Run's from then on. The Core turns a problem into a notice on the Run.
+4. The result comes back as a `StartResult`. When a session was used, it names that one, which is the Run's from then on. The Core turns a problem into a notice on the Run.
 
 The Run hasn't moved yet: it moves only when the Agent reports that the Skill started, as below. That is why a Skill typed by hand moves it just as well.
 

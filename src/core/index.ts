@@ -53,8 +53,8 @@ export type AgentEvent =
 /** Unconfirmed when the Agent was launched but no session has shown up. */
 export type LaunchResult = SentTo | "unconfirmed";
 
-/** Names the session where the Skill was started. "session" when it was, but there is no telling in which one. */
-export type StartResult = LaunchResult | { session: string };
+/** Like `LaunchResult`, but names the session where the Skill was started. */
+export type StartResult = Exclude<LaunchResult, "session"> | { session: string };
 
 /** Skill Relay's own instructions for the Agent, in Markdown. Each Adapter installs them the way its Agent expects. */
 export interface AgentInstructions {

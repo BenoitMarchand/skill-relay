@@ -218,7 +218,7 @@ describe("Launching Claude Code", () => {
   const launch = async (skill: InstalledSkill, whenTyped = () => {}, terminals: ReturnType<typeof fakeTerminal>[] = [], remoteControl = false) => {
     const opened: { cwd: string; typed: string[] }[] = [];
     const { adapter, copied } = adapterFor(terminals, ({ cwd }) => {
-      const terminal = fakeTerminal(undefined);
+      const terminal = fakeTerminal(process.pid);
       opened.push({ cwd, typed: terminal.typed });
       return { ...terminal, sendText: (text) => (terminal.sendText(text), whenTyped()) };
     }, remoteControl);
@@ -266,9 +266,9 @@ describe("Launching Claude Code", () => {
   ])("starting a Skill launches it when %s", async (_, session, prepare) => {
     prepare();
     const terminal = fakeTerminal(process.pid);
-    const opened = fakeTerminal(undefined);
     // The new session needs a living process of its own, which the others don't use.
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"]);
+    const opened = fakeTerminal(child.pid);
     try {
       const { adapter, copied } = adapterFor([terminal], () => ({ ...opened, sendText: (text) => (opened.sendText(text), running("new", child.pid)) }));
       expect(await adapter.startSkill(tdd, session)).toEqual({ session: "new" });
@@ -279,14 +279,18 @@ describe("Launching Claude Code", () => {
     }
   });
 
-  test.each([
-    ["the one in the new terminal is named", process.pid, { session: "new" }],
-    ["none is named without certainty", undefined, "session"],
-  ])("when another session starts at the same moment, %s", async (_, pid, expected) => {
+  test("when another session starts at the same moment, the one in the new terminal is named", async () => {
     mkdirSync(join(configDir, "sessions"));
-    const opened = fakeTerminal(pid);
+    const opened = fakeTerminal(process.pid);
     const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => (running("theirs", process.ppid), running("new")) }));
-    expect(await adapter.launch(tdd)).toEqual(expected);
+    expect(await adapter.launch(tdd)).toEqual({ session: "new" });
+  });
+
+  test("a session that the user starts elsewhere meanwhile isn't taken for the launched one", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const opened = fakeTerminal(999_999_999);
+    const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => running("theirs") }));
+    expect(await adapter.launch(tdd)).toBe("unconfirmed");
   });
 
   test("a Skill's name can't run anything else in the shell", async () => {

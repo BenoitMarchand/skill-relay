@@ -76,11 +76,12 @@ export function createTerminalSender({
       return undefined;
     }
   };
+  const copy = async (text: string): Promise<"clipboard"> => {
+    await clipboard.writeText(text);
+    return "clipboard";
+  };
   const send = async (text: string, terminal: Terminal | undefined): Promise<SentTo> => {
-    if (!terminal) {
-      await clipboard.writeText(text);
-      return "clipboard";
-    }
+    if (!terminal) return copy(text);
     await paste(text, terminal);
     return "session";
   };
@@ -114,10 +115,10 @@ export function createTerminalSender({
   };
 
   /**
-   * Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells which session shows up,
-   * or "unconfirmed" when none does in time. Without a prompt there is something to type, so then it has to run in this very terminal.
+   * Opens a terminal in the project and starts Claude Code there, with this first prompt if any. Tells which session shows up
+   * in this very terminal, or "unconfirmed" when none does in time. The user may start others elsewhere meanwhile.
    */
-  const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; result: "session" | "unconfirmed" | { session: string } }> => {
+  const launchWith = async (prompt?: string): Promise<{ terminal: Terminal; result: "unconfirmed" | { session: string } }> => {
     const before = ((await runningIn(configDir, projectDirs)) ?? []).map(({ pid }) => pid);
     const terminal = openTerminal({ name: "Claude Code", cwd: projectDirs[0] });
     terminal.show(true);
@@ -128,13 +129,8 @@ export function createTerminalSender({
       await new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
       const fresh = ((await runningIn(configDir, projectDirs)) ?? []).filter(({ pid }) => !before.includes(pid));
       if (fresh.length === 0) continue;
-      // The search takes a while, and there is normally only one.
-      const here =
-        prompt !== undefined && fresh.length === 1
-          ? fresh[0]
-          : await search((located) => inTerminal(located).find(({ pid }) => fresh.some((session) => session.pid === pid)), [terminal]);
+      const here = await search((located) => inTerminal(located).find(({ pid }) => fresh.some((session) => session.pid === pid)), [terminal]);
       if (here) return { terminal, result: { session: here.sessionId } };
-      if (prompt !== undefined) return { terminal, result: "session" };
     }
     return { terminal, result: "unconfirmed" };
   };
@@ -148,7 +144,7 @@ export function createTerminalSender({
   };
   /** Starts Claude Code in a new terminal, with the command as its first prompt unless it says what the work is about. */
   const launchCommand = async (command: string, about?: string): Promise<StartResult> => {
-    if (!SHELL_SAFE.test(command)) return send(withAbout(command, about), undefined);
+    if (!SHELL_SAFE.test(command)) return copy(withAbout(command, about));
     if (about) return launchAndType(command, about, withAbout(command, about));
     // Git Bash would take a first `/` for a path and change it.
     return (await launchWith(` ${command}`)).result;
@@ -157,7 +153,7 @@ export function createTerminalSender({
   const sendCommand = async (command: string, session: string | undefined, about?: string, avoid?: string[]): Promise<StartResult> => {
     const found = await findSession(session, { avoid });
     if (found === "none") return launchCommand(command, about);
-    if (!found) return send(withAbout(command, about), undefined);
+    if (!found) return copy(withAbout(command, about));
     if (about) await typeRequest(command, about, found.terminal);
     else await paste(command, found.terminal);
     return { session: found.sessionId };
@@ -170,7 +166,7 @@ export function createTerminalSender({
       return send(text, (await search((located) => inTerminal(located).find(({ sessionId }) => sessionId === session)))?.terminal);
     },
 
-    /** Launches Claude Code with the command, unless it runs in VS Code's terminals already. */
+    /** Launches Claude Code with the command, unless a session that may be used runs in VS Code's terminals already. */
     async launch(command: string, about?: string, avoid?: string[]): Promise<StartResult> {
       return (await isRunning(configDir, projectDirs)) ? sendCommand(command, undefined, about, avoid) : launchCommand(command, about);
     },
