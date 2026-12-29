@@ -5,7 +5,6 @@ import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type StartResult, type ViewState } from "./index";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
-const START = "Start in Fake Agent";
 const skill = (name: string): InstalledSkill => ({ name, namespace: "mattpocock-skills" });
 const pathOf = (id: string) => `.skill-relay/runs/${id}.yaml`;
 
@@ -25,9 +24,10 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     write: async (file, text) => void (files[file] = text),
     delete: async (file) => void delete files[file],
   };
-  const starts: { name: string; session?: string; avoid?: string[] }[] = [];
+  /** What was started in a new session. */
+  const starts: string[] = [];
   const sent: { text: string; session: string }[] = [];
-  const agent = { startSkill: async (session?: string): Promise<StartResult> => ({ session: session ?? "new" }) };
+  const agent = { start: async (session?: string): Promise<StartResult> => ({ session: session ?? "new" }) };
   /** What was started in a Run's own session. */
   const continued: { name: string; session: string }[] = [];
   let emit!: (event: AgentEvent) => void;
@@ -36,9 +36,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
       listSkills: async () => ["implement", "pr", "retro", "diagnosing-bugs", "code-review"].map(skill),
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async (text, session) => (sent.push({ text, session }), "session"),
-      startSkill: async ({ name }, session, _about, avoid) => (starts.push({ name, session, avoid }), agent.startSkill(session)),
-      launch: async () => ({ session: "new" }),
-      continueSession: async (session, { name }) => (continued.push({ name, session }), agent.startSkill(session)),
+      startNew: async ({ name }) => (starts.push(name), agent.start()),
+      continueSession: async (session, { name }) => (continued.push({ name, session }), agent.start(session)),
     }),
     translate: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])),
     defaultSkillPack,
@@ -87,7 +86,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     asks: (session: string, text: string) => send({ type: "agentMessage", text, endsTurn: true, session }),
     submit: (...answers: string[]) => view.receive({ type: "sendAnswers", roundId: shown().round!.id, answers }),
     question: () => shown().round?.cards[0].question,
-    click: (label: string) => view.receive(shown().graph.nodes.flatMap(({ actions }) => actions ?? []).find((a) => a.label === label)!.message),
+    /** Clicks the first button of the current Step, which starts its Skill. */
+    startStep: () => view.receive(shown().graph.nodes.flatMap(({ actions }) => actions ?? [])[0].message),
     finish: async (id: string, ...steps: string[]) => {
       for (const stepId of steps) await view.receive({ type: "finishStep", runId: id, stepId, state: "done" });
     },
@@ -133,11 +133,11 @@ describe("Two Workflow Runs, each with its own session", () => {
   });
 
   test("a Step starts in its own Run's session, and never in the other's", async () => {
-    const { click, open, starts, continued, writes } = await openLinkedRuns();
+    const { startStep, open, starts, continued, writes } = await openLinkedRuns();
     await writes("s1");
-    await click(START);
+    await startStep();
     await open("ticket");
-    await click(START);
+    await startStep();
     expect(continued).toEqual([
       { name: "diagnosing-bugs", session: "s2" },
       { name: "implement", session: "s1" },
@@ -188,20 +188,16 @@ describe("A session that belongs to no Workflow Run", () => {
     expect(question()).toBeUndefined();
   });
 
-  test("a Step may start there, unless it has come to belong to another Run", async () => {
-    const { agent, writes, click, starts, open, types } = await openTwoRuns();
-    // Links nothing.
-    agent.startSkill = async () => "clipboard";
+  test("isn't where a Step starts, even when it is the only one open", async () => {
+    const { sessionsOpen, writes, asks, startStep, starts, question } = await openTwoRuns();
+    await sessionsOpen("s1");
     await writes("s1");
-    await click(START);
-    await open("bug");
-    await types("s1", "diagnosing-bugs");
-    await open("ticket");
-    await click(START);
-    expect(starts).toEqual([
-      { name: "implement", session: "s1", avoid: [] },
-      { name: "implement", session: undefined, avoid: ["s1"] },
-    ]);
+    await startStep();
+    expect(starts).toEqual(["implement"]);
+    await asks("s1", "Which database?");
+    expect(question()).toBeUndefined();
+    await asks("new", "Which browser?");
+    expect(question()).toBe("Which browser?");
   });
 
   test("is left alone when the active Run can't be opened", async () => {
@@ -213,14 +209,10 @@ describe("A session that belongs to no Workflow Run", () => {
   });
 
   test("a finished Run's session is free again", async () => {
-    const { agent, types, finish, open, steps, click, starts } = await openTwoRuns();
-    // Links nothing.
-    agent.startSkill = async () => "clipboard";
+    const { types, finish, open, steps } = await openTwoRuns();
     await types("s1", "implement");
     await finish("ticket", "implement", "pr", "retro");
     await open("bug");
-    await click(START);
-    expect(starts).toMatchObject([{ avoid: [] }]);
     await types("s1", "diagnosing-bugs");
     await types("s1", "code-review");
     expect(steps("bug")).not.toEqual({ diagnose: "in progress" });
@@ -231,9 +223,9 @@ describe("A session in which Skill Relay starts a Step", () => {
   const build = { implement: "in progress" };
 
   test("belongs to that Run at once, even if the user opens another one before the Skill shows up", async () => {
-    const { agent, click, open, types, asks, question } = await openTwoRuns();
-    agent.startSkill = async () => ({ session: "s1" });
-    await click(START);
+    const { agent, startStep, open, types, asks, question } = await openTwoRuns();
+    agent.start = async () => ({ session: "s1" });
+    await startStep();
     await open("bug");
     await types("s1", "implement");
     await asks("s1", "Which database?");
@@ -243,11 +235,11 @@ describe("A session in which Skill Relay starts a Step", () => {
   });
 
   test("replaces the Run's earlier one, such as one whose terminal was closed", async () => {
-    const { agent, types, asks, question, click, steps } = await openTwoRuns();
+    const { agent, types, asks, question, startStep, steps } = await openTwoRuns();
     await types("s1", "implement");
     await asks("s1", "Which database?");
-    agent.startSkill = async () => ({ session: "s2" });
-    await click(START);
+    agent.start = async () => ({ session: "s2" });
+    await startStep();
     expect(question()).toBeUndefined();
     await types("s2", "pr");
     await types("s1", "retro");
@@ -255,13 +247,13 @@ describe("A session in which Skill Relay starts a Step", () => {
   });
 
   test("isn't used for another Run started before the Skill shows up, even with the same Skill", async () => {
-    const { agent, click, open, types, starts, steps } = await openTwoRuns(ANOTHER_TICKET);
-    agent.startSkill = async () => ({ session: "s1" });
-    await click(START);
+    const { agent, startStep, open, types, starts, steps } = await openTwoRuns(ANOTHER_TICKET);
+    agent.start = async () => ({ session: "s1" });
+    await startStep();
     await open("bug");
-    agent.startSkill = async () => ({ session: "s2" });
-    await click(START);
-    expect(starts[1].avoid).toEqual(["s1"]);
+    agent.start = async () => ({ session: "s2" });
+    await startStep();
+    expect(starts).toEqual(["implement", "implement"]);
     await types("s1", "implement");
     await types("s1", "pr");
     expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
@@ -269,9 +261,9 @@ describe("A session in which Skill Relay starts a Step", () => {
   });
 
   test.each(["clipboard", "unconfirmed"] as const)("is nobody's when the command may never have got there (%s)", async (result) => {
-    const { agent, click, open, types, steps } = await openTwoRuns(ANOTHER_TICKET);
-    agent.startSkill = async () => result;
-    await click(START);
+    const { agent, startStep, open, types, steps } = await openTwoRuns(ANOTHER_TICKET);
+    agent.start = async () => result;
+    await startStep();
     await open("bug");
     await types("s2", "implement");
     await types("s2", "pr");
@@ -280,9 +272,9 @@ describe("A session in which Skill Relay starts a Step", () => {
   });
 
   test("a Skill that never shows up there doesn't let another session take its place", async () => {
-    const { agent, click, open, types, finish, steps } = await openTwoRuns(ANOTHER_TICKET);
-    agent.startSkill = async () => ({ session: "s1" });
-    await click(START);
+    const { agent, startStep, open, types, finish, steps } = await openTwoRuns(ANOTHER_TICKET);
+    agent.start = async () => ({ session: "s1" });
+    await startStep();
     await finish("ticket", "implement");
     await open("bug");
     await types("s2", "implement");
@@ -292,11 +284,11 @@ describe("A session in which Skill Relay starts a Step", () => {
   });
 
   test("a start that failed leaves the Run with the one it has", async () => {
-    const { types, click, agent, steps } = await openTwoRuns();
+    const { types, startStep, agent, steps } = await openTwoRuns();
     await types("s1", "implement");
     await types("s1", "pr");
-    agent.startSkill = () => Promise.reject(new Error("no clipboard"));
-    await click(START);
+    agent.start = () => Promise.reject(new Error("no clipboard"));
+    await startStep();
     await types("s2", "retro");
     expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
   });
@@ -309,11 +301,11 @@ describe("After VS Code was closed", () => {
 
   test("each Run still has its own session", async () => {
     const { files } = await openLinkedRuns();
-    const { agentStarts, steps, click, continued } = await reopen(files);
+    const { agentStarts, steps, startStep, continued } = await reopen(files);
     await agentStarts("s1", "pr");
     expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
     expect(steps("bug")).toEqual({ diagnose: "in progress" });
-    await click(START);
+    await startStep();
     expect(continued).toEqual([{ name: "pr", session: "s1" }]);
   });
 
@@ -336,9 +328,9 @@ describe("After VS Code was closed", () => {
   });
 
   test.each(["{ broken", "[]", "null", '{ "ticket": 1 }'])("a link that can't be read counts as missing (%s)", async (text) => {
-    const { types, steps, files, click, starts } = await reopen({ [LINKS]: text });
-    await click(START);
-    expect(starts).toMatchObject([{ name: "implement", session: undefined }]);
+    const { types, steps, files, startStep, starts } = await reopen({ [LINKS]: text });
+    await startStep();
+    expect(starts).toEqual(["implement"]);
     await types("new", "pr");
     expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
     expect(JSON.parse(files[LINKS])).toEqual({ ticket: "new" });
@@ -346,9 +338,9 @@ describe("After VS Code was closed", () => {
 
   test("a teammate, who has no link, starts the next Step in a session of their own", async () => {
     const { files } = await openLinkedRuns();
-    const { click, starts, continued } = await reopen(Object.fromEntries(Object.entries(files).filter(([path]) => !path.includes("/local/"))));
-    await click(START);
-    expect([starts, continued]).toMatchObject([[{ name: "implement", session: undefined }], []]);
+    const { startStep, starts, continued } = await reopen(Object.fromEntries(Object.entries(files).filter(([path]) => !path.includes("/local/"))));
+    await startStep();
+    expect([starts, continued]).toEqual([["implement"], []]);
   });
 
   test("a deleted Run leaves no link behind", async () => {

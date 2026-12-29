@@ -9,6 +9,8 @@ import { createClaudeCodeAdapter } from "../../src/adapters/claudeCode";
 import { createCore, type AgentEvent, type ViewState } from "../../src/core";
 import { createRepoFiles } from "../../src/repoFiles";
 
+const TICKET = "#52";
+const DESCRIPTION = "The form has no text field.\n\nAdd one, with \"quotes\" & $(echo a command).";
 const STEP_TIMEOUT_MS = 40_000;
 const UNKNOWN_SESSION = "11111111-2222-4333-8444-555555555555";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,7 +83,7 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
   };
 
   /** Starts the Step whose Skill has the same name, and marks it as done. Yields its session. */
-  const doStep = async (name: string, situation: string, expected: { newTerminals: number; session?: string }): Promise<string> => {
+  const doStep = async (name: string, situation: string, expected: { newTerminals: number; session?: string; about?: string }): Promise<string> => {
     events.length = 0;
     opened = 0;
     const start = shown().graph.nodes.find(({ id }) => id === name)?.actions?.[0];
@@ -95,6 +97,12 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
     const session = "session" in reply ? reply.session : "";
     expect(`${situation}: new terminals`, opened, expected.newTerminals);
     if (expected.session) expect(`${situation}: session`, session, expected.session);
+    const started = events.find(isStart);
+    const args = started?.type === "skillStarted" ? started.args : undefined;
+    expect(`${situation}: what the Skill was told`, args?.replace(/\r\n?/g, "\n").trim() || undefined, expected.about);
+    if (opened > 0 && !vscode.window.terminals.some((terminal) => terminal.name === `Check ${TICKET}`)) {
+      throw new Error(`${situation}: no terminal is named after the Run, only ${vscode.window.terminals.map((terminal) => terminal.name).join(", ")}`);
+    }
     await view.receive({ type: "finishStep", runId: shown().run!.id, stepId: name, state: "done" });
     report(`ok  ${situation}: ${opened > 0 ? "opened a new terminal" : "used the open terminal"}, session ${session}`);
     return session;
@@ -116,8 +124,12 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
   switch (phase) {
     case 1: {
       const workflow = shown().packs.flatMap(({ workflows }) => workflows).find(({ title }) => title === "Check");
-      await view.receive({ type: "startRun", workflowId: workflow!.id, ticket: "" });
-      const session = await doStep("alpha", "First Step", { newTerminals: 1 });
+      await view.receive({ type: "startRun", workflowId: workflow!.id, ticket: TICKET, description: DESCRIPTION });
+      // The user's own, which the Run has to leave alone.
+      const other = vscode.window.createTerminal({ name: "Other", cwd: folder.fsPath });
+      other.sendText("claude");
+      await until("another session", () => events.some((event) => event.type === "running" && event.running));
+      const session = await doStep("alpha", "First Step, another session open", { newTerminals: 1, about: `${TICKET}\n\n${DESCRIPTION}` });
       await closeTerminals(session);
       await doStep("beta", "Terminal closed", { newTerminals: 1, session });
       return session;
@@ -134,7 +146,7 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
       // Empty, so that Claude Code refuses it.
       writeFileSync(transcript, "{}\n");
       try {
-        expect("a conversation that can't be resumed", await adapter.continueSession(UNKNOWN_SESSION, { name: "alpha" }), "lost");
+        expect("a conversation that can't be resumed", await adapter.continueSession(UNKNOWN_SESSION, { name: "alpha" }, "Check"), "lost");
       } finally {
         rmSync(transcript);
       }

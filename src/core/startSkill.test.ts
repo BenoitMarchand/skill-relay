@@ -6,7 +6,8 @@ import { createCore, type AgentEvent, type ContinueResult, type InstalledSkill, 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
 const START = "Start in Fake Agent";
-const LAUNCH = "Launch Fake Agent and start";
+/** Without a session of its own, the Run gets a new one. */
+const NEW = "Start in a new terminal";
 const fromPlugin = (name: string): InstalledSkill => ({ name, namespace: "mattpocock-skills" });
 
 /** Opens VS Code on a repo with one Run, which the user opens. */
@@ -23,6 +24,8 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
   const started: { skill: InstalledSkill; session?: string }[] = [];
   const launched: InstalledSkill[] = [];
   const anew: InstalledSkill[] = [];
+  /** What the terminal of each start in the Run's own or a new session is called. */
+  const names: string[] = [];
   /** What the Agent was told about the work, at each start or launch. */
   const told: (string | undefined)[] = [];
   const agent = {
@@ -36,10 +39,10 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
     adapter: fakeAdapter({
       listSkills: async () => installed,
       followSession: (listener) => ((emit = listener), () => {}),
-      startSkill: (skill, session, about) => (started.push({ skill, session }), told.push(about), agent.startSkill()),
-      launch: (skill, about) => (launched.push(skill), told.push(about), agent.launch()),
-      continueSession: (session, skill, about) => (started.push({ skill, session }), told.push(about), agent.continueSession()),
-      startNew: (skill, about) => (anew.push(skill), told.push(about), agent.startNew()),
+      startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
+      launch: (skill) => (launched.push(skill), agent.launch()),
+      continueSession: (session, skill, name, about) => (started.push({ skill, session }), names.push(name), told.push(about), agent.continueSession()),
+      startNew: (skill, name, about) => (anew.push(skill), names.push(name), told.push(about), agent.startNew()),
     }),
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);
@@ -69,6 +72,7 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
     started,
     launched,
     anew,
+    names,
     told,
     shown,
     action,
@@ -93,7 +97,7 @@ describe("When a Run's own session can't simply go on", () => {
   test.each([
     ["elsewhere", "This Workflow Run's session is open where Skill Relay can't type. The command that starts grill-with-docs is on the clipboard: paste it there. Or start in a new session, which doesn't know what was said in this one"],
     ["lost", "The conversation of this Workflow Run can't be resumed. You can start grill-with-docs in a new session, which doesn't know what was said before"],
-    ["unconfirmed", "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed"],
+    ["unconfirmed", "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. If it then starts without grill-with-docs, paste the command: it is on the clipboard"],
     ["clipboard", "The command that starts grill-with-docs is on the clipboard: paste it into Fake Agent"],
   ] as const)("the user is told and can start the Step in a new one (%s)", async (result, notice) => {
     const { click, shown, started, anew, act, agent } = await openWithSession(result);
@@ -145,92 +149,124 @@ describe("When a Run's own session can't simply go on", () => {
   });
 
   test("the usual button goes on with it, even when the Agent isn't running", async () => {
-    const { click, action, emit, started, launched } = await openWithSession({ session: "s1" });
+    const { click, action, emit, started, anew } = await openWithSession({ session: "s1" });
     emit({ type: "running", running: false });
-    expect(action(LAUNCH)).toBeUndefined();
+    expect(action(NEW)).toBeUndefined();
     await click(START);
-    expect([started.map(({ session }) => session), launched]).toEqual([["s1"], []]);
+    expect([started.map(({ session }) => session), anew]).toEqual([["s1"], []]);
   });
 });
 
 describe("Starting the current Step's Skill", () => {
-  test("starts it as installed, in the session last heard from", async () => {
-    const { click, started, emit, shown } = await openRun();
+  test("a Run without a session gets a new one, whatever other sessions there are, and goes on there", async () => {
+    const { click, action, started, launched, anew, emit, shown } = await openRun();
+    emit({ type: "running", running: true });
+    emit({ type: "openSessions", sessions: ["s1"] });
     emit({ type: "agentMessage", text: "Hi.", endsTurn: true, session: "s1" });
-    emit({ type: "userMessage", session: "s2" });
+    expect(action(START)).toBeUndefined();
+    await click(NEW);
+    expect([anew, started, launched]).toEqual([[fromPlugin("grill-with-docs")], [], []]);
+    expect(shown().notice).toBeUndefined();
+    expect(action(NEW)).toBeUndefined();
     await click(START);
     expect(started).toEqual([{ skill: fromPlugin("grill-with-docs"), session: "s2" }]);
-    expect(shown().notice).toBeUndefined();
+    expect(anew).toHaveLength(1);
+  });
+
+  test("the same goes for one whose first Step was skipped, and when the Agent isn't running", async () => {
+    const { click, anew, emit } = await openRun({ steps: { grill: "skipped", prototype: "in progress" } });
+    emit({ type: "running", running: false });
+    await click(NEW);
+    expect(anew).toEqual([fromPlugin("prototype")]);
   });
 
   test("a copy the user installed directly will do, but not another plugin's Skill of the same name", async () => {
     const other = { name: "grill-with-docs", namespace: "someone-else" };
-    const { click, started } = await openRun({ installed: [other, { name: "grill-with-docs" }] });
-    await click(START);
-    expect(started).toEqual([{ skill: { name: "grill-with-docs" }, session: undefined }]);
+    const { click, anew } = await openRun({ installed: [other, { name: "grill-with-docs" }] });
+    await click(NEW);
+    expect(anew).toEqual([{ name: "grill-with-docs" }]);
   });
 
   test("only a Step in progress offers it, and choosing a path starts nothing", async () => {
-    const { click, action, started, shown } = await openRun();
+    const { click, action, anew, shown } = await openRun();
     await click("Mark Done");
-    expect(action(START)).toBeUndefined();
+    expect(action(NEW)).toBeUndefined();
     await click("Needs a prototype");
-    expect(started).toEqual([]);
+    expect(anew).toEqual([]);
     expect(shown().graph.nodes.filter(({ actions }) => actions).map(({ id }) => id)).toEqual(["prototype"]);
-    await click(START);
-    expect(started).toMatchObject([{ skill: fromPlugin("prototype") }]);
+    await click(NEW);
+    expect(anew).toEqual([fromPlugin("prototype")]);
   });
 
   test("the Run stays on the Step once the Agent reports the Skill", async () => {
     const { click, emit, steps, core } = await openRun();
-    await click(START);
-    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "s1" });
+    await click(NEW);
+    emit({ type: "skillStarted", skill: fromPlugin("grill-with-docs"), startedBy: "user", session: "s2" });
     await core.loadRuns();
     expect(steps()).toEqual({ grill: "in progress" });
   });
 
   test("a notice tells when the command is on the clipboard, until the user writes to the Agent", async () => {
     const { click, agent, shown, emit } = await openRun();
-    agent.startSkill = async () => "clipboard";
-    await click(START);
+    agent.startNew = async () => "clipboard";
+    await click(NEW);
+    emit({ type: "running", running: true });
     expect(shown().notice).toBe("The command that starts grill-with-docs is on the clipboard: paste it into Fake Agent");
     emit({ type: "userMessage", session: "new" });
     expect(shown().notice).toBeUndefined();
   });
 
-  test("a notice points to the new terminal when the Agent only ran elsewhere and doesn't get going", async () => {
+  const NOT_YET = "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. ";
+
+  test.each([true, false])("a notice points to the new terminal and the clipboard when the session doesn't show up in time (others run: %s)", async (running) => {
     const { click, agent, shown, emit } = await openRun();
-    emit({ type: "running", running: true });
-    agent.startSkill = async () => "unconfirmed";
-    await click(START);
-    expect(shown().notice).toBe(
-      "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
-    );
-    emit({ type: "userMessage", session: "new" });
+    emit({ type: "running", running });
+    agent.startNew = async () => "unconfirmed";
+    await click(NEW);
+    // Claude Code was given the command already, so that pasting it at once would start the Skill twice.
+    expect(shown().notice).toBe(`${NOT_YET}If it then starts without grill-with-docs, paste the command: it is on the clipboard`);
+    emit(running ? { type: "userMessage", session: "new" } : { type: "running", running: true });
     expect(shown().notice).toBeUndefined();
   });
 
   test("a Skill that isn't installed is reported, not started", async () => {
-    const { click, started, shown } = await openRun({ installed: [] });
-    await click(START);
-    expect(started).toEqual([]);
+    const { click, anew, shown } = await openRun({ installed: [] });
+    await click(NEW);
+    expect(anew).toEqual([]);
     expect(shown().notice).toBe("The Skill grill-with-docs is not installed in Fake Agent");
   });
 
   test("a failure is reported, and it can be tried again", async () => {
     const { click, agent, shown } = await openRun();
-    agent.startSkill = () => Promise.reject(new Error("no clipboard"));
-    await click(START);
+    agent.startNew = () => Promise.reject(new Error("no clipboard"));
+    await click(NEW);
     expect(shown().notice).toBe("grill-with-docs could not be started: no clipboard");
-    agent.startSkill = async () => ({ session: "s1" });
-    await click(START);
+    agent.startNew = async () => ({ session: "s2" });
+    await click(NEW);
     expect(shown().notice).toBeUndefined();
   });
 
   test("a double click starts it once", async () => {
-    const { click, started } = await openRun();
-    await Promise.all([click(START), click(START)]);
-    expect(started).toHaveLength(1);
+    const { click, anew } = await openRun();
+    await Promise.all([click(NEW), click(NEW)]);
+    expect(anew).toHaveLength(1);
+  });
+});
+
+describe("Naming the Run's terminal", () => {
+  test.each([
+    ["its Ticket", { ticket: "#52", description: "Add a field" }, "New feature #52"],
+    ["the number of a Ticket given by its web address", { ticket: "https://github.com/a/b/issues/52?x=1#top" }, "New feature #52"],
+    ["the end of another web address", { ticket: "https://tracker.example/browse/ABC-7/" }, "New feature ABC-7"],
+    ["the site, when the address has nothing else", { ticket: "https://tracker.example" }, "New feature tracker.example"],
+    ["the first line of its description", { description: "\n Add\ta \u001b[31mfield\nto the form" }, "New feature: Add a [31mfield"],
+    ["the start of a long one", { description: "x".repeat(60) }, `New feature: ${"x".repeat(39)}…`],
+    ["when it was started, without either", {}, `New feature: ${new Date("2026-12-22T14:30:05Z").toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" })}`],
+  ])("it shows the Workflow with %s, also when the session is resumed", async (_, about, name) => {
+    const { click, names } = await openRun({ about });
+    await click(NEW);
+    await click(START);
+    expect(names).toEqual([name, name]);
   });
 });
 
@@ -242,29 +278,25 @@ describe("Telling the Agent what the Run is about", () => {
     ["its description", { description: about.description }, about.description],
     ["both", about, `#52\n\n${about.description}`],
     ["nothing, when the Run says nothing", {}, undefined],
-  ])("the first Step's Skill gets %s, whether the Agent runs, is launched or goes on with the Run's session", async (_, given, expected) => {
-    const { click, emit, told, agent } = await openRun({ about: given });
-    // Gives the Run no session.
-    agent.startSkill = async () => "clipboard";
+  ])("the first Step's Skill gets %s, in a new session and in the Run's own", async (_, given, expected) => {
+    const { click, told } = await openRun({ about: given });
+    await click(NEW);
     await click(START);
-    emit({ type: "running", running: false });
-    await click(LAUNCH);
-    await click(START);
-    expect(told).toEqual([expected, expected, expected]);
+    expect(told).toEqual([expected, expected]);
   });
 
   test("later Steps don't get it, since their Skills may take it for something else", async () => {
     const { click, told } = await openRun({ about, steps: { grill: "done", prototype: "in progress" } });
-    await click(START);
+    await click(NEW);
     expect(told).toEqual([undefined]);
   });
 
-  test("a launch that doesn't get going says that it is on the clipboard", async () => {
+  test("a new session that doesn't show up in time says that it is on the clipboard", async () => {
     const { click, agent, emit, shown } = await openRun({ about });
     emit({ type: "running", running: false });
     // It may get going just too late.
-    agent.launch = async () => (emit({ type: "running", running: true }), "unconfirmed");
-    await click(LAUNCH);
+    agent.startNew = async () => (emit({ type: "running", running: true }), "unconfirmed");
+    await click(NEW);
     expect(shown().notice).toContain("The command that starts grill-with-docs is on the clipboard: paste it once Fake Agent runs");
   });
 });
@@ -272,75 +304,13 @@ describe("Telling the Agent what the Run is about", () => {
 describe("Starting Skills from two places at once", () => {
   test.each([true, false])("the Agent isn't launched twice (running elsewhere: %s)", async (running) => {
     const setup = "setup-matt-pocock-skills";
-    const { core, click, emit, started, launched } = await openRun({ installed: ["grill-with-docs", setup].map(fromPlugin) });
+    const { core, click, emit, started, launched, anew } = await openRun({ installed: ["grill-with-docs", setup].map(fromPlugin) });
     await core.refreshSetup();
     emit({ type: "running", running });
-    await Promise.all([click(running ? START : LAUNCH), core.runSetup("default")]);
-    expect([...started, ...launched]).toHaveLength(1);
+    await Promise.all([click(NEW), core.runSetup("default")]);
+    expect([...started, ...launched, ...anew]).toHaveLength(1);
     // It is only held back meanwhile.
     await core.runSetup("default");
-    expect([...started, ...launched]).toHaveLength(2);
-  });
-});
-
-describe("Launching the Agent when it isn't running", () => {
-  const openWithoutAgent = async (options?: Parameters<typeof openRun>[0]) => {
-    const run = await openRun(options);
-    run.emit({ type: "running", running: false });
-    return run;
-  };
-
-  test("the Step in progress offers it only while the Agent isn't running", async () => {
-    const { action, emit } = await openWithoutAgent();
-    expect(action(LAUNCH)).toBeDefined();
-    expect(action(START)).toBeUndefined();
-    emit({ type: "running", running: true });
-    expect(action(LAUNCH)).toBeUndefined();
-    expect(action(START)).toBeDefined();
-  });
-
-  test("the Agent is launched with the Step's Skill as installed", async () => {
-    const { click, launched, started, shown } = await openWithoutAgent();
-    await click(LAUNCH);
-    expect(launched).toEqual([fromPlugin("grill-with-docs")]);
-    expect(started).toEqual([]);
-    expect(shown().notice).toBeUndefined();
-  });
-
-  test("a Skill that isn't installed is reported, and nothing is launched", async () => {
-    const { click, launched, shown } = await openWithoutAgent({ installed: [] });
-    await click(LAUNCH);
-    expect(launched).toEqual([]);
-    expect(shown().notice).toBe("The Skill grill-with-docs is not installed in Fake Agent");
-  });
-
-  test("a notice points to the terminal when the Agent doesn't get going, until it does", async () => {
-    const { click, agent, shown, emit } = await openWithoutAgent();
-    agent.launch = async () => "unconfirmed";
-    await click(LAUNCH);
-    expect(shown().notice).toBe(
-      "Fake Agent has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
-    );
-    emit({ type: "running", running: true });
-    expect(shown().notice).toBeUndefined();
-  });
-
-  test("the Agent getting going leaves other notices alone", async () => {
-    const { click, agent, shown, emit } = await openWithoutAgent();
-    agent.launch = async () => "clipboard";
-    await click(LAUNCH);
-    emit({ type: "running", running: true });
-    expect(shown().notice).toBe("The command that starts grill-with-docs is on the clipboard: paste it into Fake Agent");
-  });
-
-  test("clicking again while it is being launched does nothing", async () => {
-    const { click, agent, launched } = await openWithoutAgent();
-    let finish!: () => void;
-    agent.launch = () => new Promise((resolve) => (finish = () => resolve({ session: "s1" })));
-    const first = click(LAUNCH);
-    await click(LAUNCH);
-    finish();
-    await first;
-    expect(launched).toHaveLength(1);
+    expect([...started, ...launched, ...anew]).toHaveLength(2);
   });
 });

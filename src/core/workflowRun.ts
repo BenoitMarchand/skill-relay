@@ -1,4 +1,5 @@
 import type { Step, Workflow } from "./skillPack";
+import { ticketName } from "./ticket";
 import type { Translate } from "./translate";
 import { isMapping, messageOf, parseYaml } from "./yamlText";
 
@@ -57,6 +58,22 @@ export function startRun(workflow: Workflow, ticket: string | undefined, descrip
 export function aboutWork({ ticket, description }: WorkflowRun, { steps }: Workflow, step: Step): string | undefined {
   if (step.id !== steps[0].id) return undefined;
   return [ticket, description].filter(Boolean).join("\n\n") || undefined;
+}
+
+const NAME_LENGTH = 40;
+
+/** What the terminal of this Run is called: its Workflow, with what tells it apart from other Runs. */
+export function nameRun({ ticket, description, startedAt }: WorkflowRun, { title }: Workflow, translate: Translate): string {
+  if (ticket) return `${translate(title)} ${shorten(ticketName(ticket))}`;
+  const [firstLine] = description?.trim().split(/[\r\n]/) ?? [];
+  const detail = firstLine ? shorten(firstLine) : new Date(startedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" });
+  return `${translate(title)}: ${detail}`;
+}
+
+/** To one line without control characters, since anyone may have written the Run's file. */
+function shorten(text: string): string {
+  const characters = [...text.replace(/[\p{Cc}\s]+/gu, " ").trim()];
+  return characters.length > NAME_LENGTH ? `${characters.slice(0, NAME_LENGTH - 1).join("")}…` : characters.join("");
 }
 
 export function positionOf(run: WorkflowRun, { steps }: Workflow): RunPosition {

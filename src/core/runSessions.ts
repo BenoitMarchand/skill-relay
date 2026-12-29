@@ -2,8 +2,6 @@
 export class RunSessions {
   /** By Run id. */
   private readonly own = new Map<string, string>();
-  /** By Run id: the session last heard from while the Run was active and the session belonged to none. */
-  private readonly heard = new Map<string, string>();
   /** Undefined as long as there is no telling. */
   private open: Set<string> | undefined;
 
@@ -68,19 +66,5 @@ export class RunSessions {
     if (!this.own.delete(runId)) return;
     this.onLost(runId);
     this.onChange();
-  }
-
-  /** Something happened in this session, which belongs to no Run, while this Run was the active one. */
-  heardFrom(session: string, activeRunId: string): void {
-    this.heard.set(activeRunId, session);
-  }
-
-  /** Where to start a Skill for a Run without a session, if known, and the sessions that are not to be used for it. */
-  placeFor(runId: string): { session?: string; avoid: string[] } {
-    const heard = this.heard.get(runId);
-    return {
-      session: heard !== undefined && this.runOf(heard) === undefined ? heard : undefined,
-      avoid: [...this.own].flatMap(([other, own]) => (other !== runId && this.isUnderWay(other) ? [own] : [])),
-    };
   }
 }
