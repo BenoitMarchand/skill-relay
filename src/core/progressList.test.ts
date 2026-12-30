@@ -445,7 +445,7 @@ describe("Finishing or skipping a Step from the session", () => {
   const reply = (session = "s1"): AgentEvent => ({ type: "agentMessage", text: "the answer", endsTurn: true, session });
   /** What the Agent shows in this session, or nothing. */
   const answerTo = (files: Record<string, string>, session = "s1") =>
-    files[ANSWER].split(/^## /m).find((part) => part.startsWith(`${session}\n\n`))?.slice(session.length + 2) ?? "";
+    (files[ANSWER] ?? "").split(/^## /m).find((part) => part.startsWith(`${session}\n\n`))?.slice(session.length + 2) ?? "";
   const stepsIn = (file: string | undefined) => parse(file!).steps as Record<string, string>;
   const building = { steps: { grill: "done", build: "in progress" }, paths: { grill: "build" } };
   /** Run number 2, at its first Step. */
@@ -611,12 +611,13 @@ describe("Finishing or skipping a Step from the session", () => {
       expect(files[RUN]).toBe(before);
     });
 
-    test("an interrupted reply starts nothing", async () => {
+    test.each(["replyStopped", "userMessage"] as const)("an interrupted reply starts nothing (%s)", async (type) => {
       const { linkTo, emit, started, files } = await open({ run: building });
       await linkTo("s1");
       await emit(start);
       expect(answerTo(files)).toMatch(/^Skill Relay starts/);
-      await emit({ type: "userMessage", session: "s1" });
+      await emit({ type, session: "s1" });
+      expect(answerTo(files)).toBe("");
       await emit(reply());
       expect(started).toEqual([]);
     });
@@ -644,10 +645,13 @@ describe("Finishing or skipping a Step from the session", () => {
       ["at a branch", { steps: { grill: "done" } }, "Choose the path to take after Clarify the idea"],
       ["in a finished Run", { steps: { grill: "done", build: "done", review: "done" }, paths: { grill: "build" } }, "This Workflow Run is finished"],
     ])("%s, there is nothing to start", async (_, run, said) => {
-      const { files, openRun, view, emit, started } = await open({ run: building });
+      const { core, files, openRun, emit, started } = await open({ run: building });
       await openRun();
       files[RUN] = JSON.stringify({ workflow: "feature", startedAt: "2026-12-22T14:30:05Z", ...run });
-      await view.receive({ type: "ready" });
+      await core.loadRuns();
+      await settle();
+      expect(files[FILE]).toContain(said);
+      expect(answerTo(files)).toBe("");
       await emit(start);
       expect(answerTo(files)).toMatch(/^Nothing has changed\n/);
       expect(answerTo(files)).toContain(said);

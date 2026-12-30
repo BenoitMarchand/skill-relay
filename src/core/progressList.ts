@@ -45,11 +45,13 @@ Only show. Don't look at other files, don't change any, don't start any Skill, n
 \`done\`, \`skip\` and \`start\` act on the Workflow Run of the session you type them in, or else on the active one. They and switching work while Skill Relay runs in VS Code.`,
 });
 
-/** What the user can type to have the current Step started, or to have it end in this state. */
-const STEP_COMMANDS = new Map<string, "start" | EndState>([["start", "start"], ["done", "done"], ["skip", "skipped"]]);
+/** What to do with the current Step: start it, or end it in this state. */
+type StepCommand = "start" | EndState;
+/** By what the user types. */
+const STEP_COMMANDS = new Map<string, StepCommand>([["start", "start"], ["done", "done"], ["skip", "skipped"]]);
 
 /** What to do with the current Step, if that is what the user typed. A phone's keyboard may start with a capital. */
-export const readStepCommand = (args: string): "start" | EndState | undefined => STEP_COMMANDS.get(args.trim().toLowerCase());
+export const readStepCommand = (args: string): StepCommand | undefined => STEP_COMMANDS.get(args.trim().toLowerCase());
 
 /** Tells in the Agent's session that the Step has ended. */
 export const tellEnded = (step: Step, state: EndState, translate: Translate): string =>

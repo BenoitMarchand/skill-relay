@@ -15,7 +15,7 @@ import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
 import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
-import { stepName, type QuestionRoundPattern, type SkillPack, type Workflow } from "./skillPack";
+import { stepName, type QuestionRoundPattern, type SkillPack, type Step, type Workflow } from "./skillPack";
 import { findInstalled, isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
 import { SkillStarts } from "./skillStarts";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
@@ -48,6 +48,8 @@ export type AgentEvent =
   | { type: "agentMessage"; text: string; endsTurn: boolean; session: string }
   /** The user wrote to the Agent, whether by hand or through `sendAnswers`. */
   | { type: "userMessage"; session: string }
+  /** The reply under way won't go on: the user interrupted it, or the Agent now replies to something the user didn't write. */
+  | { type: "replyStopped"; session: string }
   /** Whether the user runs the Agent in this workspace, told at first and at each change. Not told when there is no telling. */
   | { type: "running"; running: boolean }
   /** All the sessions that are open now, wherever that is, told at first and at each change. Not told when there is no telling. */
@@ -291,7 +293,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const runViewers = new Set<(runId: string) => void>();
   /** The Agent's sessions that are about to reply with what Skill Relay has to say, which is no part of their work. */
   const replying = new Set<string>();
-  /** By session: what became of its command that was to end a Step, until the Agent has replied with it. */
+  /** By session: what became of its command about the current Step, until the Agent has replied with it. */
   const answers = new Map<string, string>();
   /** By session: the Step to start once the Agent has replied there. */
   const startsToCome = new Map<string, { runId: string; stepId: string }>();
@@ -440,24 +442,28 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     return outcome;
   };
 
-  /** Has the current Step started once the Agent has replied: what is typed there before could get in the way of the reply. */
-  const planStart = async (runId: string, session: string): Promise<string | undefined> => {
-    let outcome: string | undefined;
-    // Changes nothing, but goes by what the Run's file says now.
+  /** As the Run's file says now. */
+  const stepInProgress = async (runId: string): Promise<Step | undefined> => {
+    let step = undefined as Step | undefined;
     await updateRun(runId, (run, workflow) => {
       const position = positionOf(run, workflow);
-      // The Agent may have replied already, without an answer.
-      if (position.at !== "step" || !replying.has(session)) return run;
-      starts.offerSession(runId, session);
-      startsToCome.set(session, { runId, stepId: position.step.id });
-      const text =
-        starts.sessionOf(runId) === session
-          ? "Skill Relay starts {0} once this reply is over. If nothing happens, look at Skill Relay in VS Code"
-          : "Skill Relay starts {0} in the Workflow Run's own session once this reply is over. If nothing happens, look at Skill Relay in VS Code";
-      outcome = translate(text, stepName(position.step, translate));
+      if (position.at === "step") step = position.step;
       return run;
     });
-    return outcome;
+    return step;
+  };
+
+  /** Has the current Step started once the Agent has replied: what is typed there before could get in the way of the reply. */
+  const planStart = async (runId: string, session: string): Promise<string | undefined> => {
+    const step = await stepInProgress(runId);
+    if (!step) return undefined;
+    starts.offerSession(runId, session);
+    startsToCome.set(session, { runId, stepId: step.id });
+    const text =
+      starts.sessionOf(runId) === session
+        ? "Skill Relay starts {0} once this reply is over. If nothing happens, look at Skill Relay in VS Code"
+        : "Skill Relay starts {0} in the Workflow Run's own session once this reply is over. If nothing happens, look at Skill Relay in VS Code";
+    return translate(text, stepName(step, translate));
   };
 
   /** The Agent's reply with what Skill Relay has to say is over. */
@@ -532,6 +538,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         return followCommand(session, (runId) => (command === "start" ? planStart(runId, session) : endStep(runId, command)));
       }
     }
+    if (event.type === "replyStopped") return replyIsOver(session);
     if (event.type === "userMessage") replyIsOver(session);
     if (event.type === "agentMessage" && replying.has(session)) {
       if (!event.endsTurn) return;

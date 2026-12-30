@@ -4,6 +4,9 @@ import type { AgentEvent, InstalledSkill } from "../core";
 import type { ClaudeCodeOptions } from "./claudeCode";
 import { ifExists, withRealPaths } from "./files";
 
+/** What Claude Code writes in the user's place when they press Esc, with nothing that says whom it comes from. */
+const INTERRUPTED = "[Request interrupted by user";
+
 /** How far before a scan the entries of a session that is new to it may have been written. */
 const SLACK_MS = 10_000;
 
@@ -151,7 +154,10 @@ function eventsIn({ type, isSidechain, message, origin, toolUseResult }: Entry, 
     const [, name, args] = /^<command-message>[^<]*<\/command-message>\s*<command-name>\/([^<]+)<\/command-name>(?:\s*<command-args>([^]*)<\/command-args>)?/.exec(text) ?? [];
     return name ? [{ skill: readSkill(name), ...(args && { args }) }] : [];
   });
+  // Subagents and background tasks only write such an entry to have Claude reply to it.
+  const stopsReply = (origin?.kind !== undefined && origin.kind !== "human") || texts.some((text) => text.startsWith(INTERRUPTED));
   return [
+    ...(stopsReply ? [{ type: "replyStopped" as const, session }] : []),
     ...(origin?.kind === "human" ? [{ type: "userMessage" as const, session }] : []),
     ...typed.map((started): AgentEvent => ({ type: "skillStarted", ...started, startedBy: "user", session })),
   ];

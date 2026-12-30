@@ -104,8 +104,12 @@ export class SkillStarts {
     // With its Run finished, the session belongs to none. Changing the active Run instead would take the user by surprise.
     const last = this.sessions.lastRunOf(session);
     if (last !== undefined && runs.matched(last)) return last;
-    const openedFor = await adapter.openedFor(session);
-    return openedFor !== undefined && runs.isUnderWay(openedFor) ? openedFor : runs.active();
+    return this.awaitedRun(await adapter.openedFor(session)) ?? runs.active();
+  }
+
+  /** The Run that a session's terminal was opened for, as long as there is work to do in it. */
+  private awaitedRun(openedFor: string | undefined): string | undefined {
+    return openedFor !== undefined && this.deps.runs.isUnderWay(openedFor) ? openedFor : undefined;
   }
 
   /** The Run's own session, even one that has ended. */
@@ -191,11 +195,11 @@ export class SkillStarts {
    */
   private joinedRun(skill: InstalledSkill, openedFor: string | undefined): string | undefined {
     const { runs } = this.deps;
-    const isAwaited = openedFor !== undefined && runs.isUnderWay(openedFor);
-    const runId = isAwaited ? openedFor : runs.active();
+    const awaited = this.awaitedRun(openedFor);
+    const runId = awaited ?? runs.active();
     if (runId === undefined || !runs.isUnderWay(runId)) return undefined;
     // While its new session is being started, the Run may still have the one that this replaces.
-    if (!this.sessions.needsOne(runId) && !(isAwaited && this.starting.has(runId))) return undefined;
+    if (!this.sessions.needsOne(runId) && !(awaited !== undefined && this.starting.has(runId))) return undefined;
     const found = this.findRun(runId);
     if (!found) return undefined;
     const name = listedName(skill, found.pack);
