@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
-import { createCore, type AgentEvent, type AgentInstructions, type InstalledSkill, type RepoFiles, type ViewState } from "./index";
+import { createCore, type AgentEvent, type AgentInstructions, type InstalledSkill, type ViewState } from "./index";
+import { memoryFiles } from "./memoryFiles";
 
 const pack = `
 namespace: pack
@@ -44,12 +45,7 @@ async function open({
   },
 } = {}) {
   files[RUN] ??= JSON.stringify({ workflow: "feature", startedAt: "2026-12-22T14:30:05Z", ...run });
-  const repo: RepoFiles = {
-    list: async (folder) => Object.keys(files).flatMap((path) => (path.startsWith(`${folder}/`) ? [path.slice(folder.length + 1)] : [])),
-    read: async (path) => files[path],
-    write: async (path, text) => void (files[path] = text),
-    delete: async (path) => void delete files[path],
-  };
+  const repo = memoryFiles(files);
   const agent = { installs: [] as AgentInstructions[], install: async () => {}, listSkills: async () => installed };
   /** The Skills started, each with its session. */
   const started: string[] = [];
