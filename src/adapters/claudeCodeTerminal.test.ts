@@ -565,6 +565,12 @@ describe("Which terminal of a Run can be closed", () => {
       running("fresh");
       saveTranscript("fresh", MINE);
     }, `fresh cleared from ${MINE} in a terminal`, ["run"], MINE, []],
+    ["the session was cleared there, and came itself from another Run's by /clear", async ({ startRun }) => {
+      await startRun(MINE);
+      running("fresh");
+      saveTranscript("fresh", MINE);
+      saveTranscript(MINE, "theirs");
+    }, `fresh cleared from ${MINE} cleared from theirs in a terminal`, ["run"], MINE, ["theirs"]],
     ["it was opened for no Run", ({ startForNoRun }) => startForNoRun(MINE), `${MINE} in a terminal`, [undefined], MINE, []],
     ["it was opened for another Run, whose session this Run has taken", ({ startRun }) => startRun(MINE, "ticket"), `${MINE} in a terminal`, ["ticket"], MINE, []],
   ])("it is one that Skill Relay opened, when %s", async (_, prepare, reached, openedFor, own, others) => {
@@ -585,6 +591,11 @@ describe("Which terminal of a Run can be closed", () => {
       running("fresh");
       saveTranscript("fresh", MINE);
     }, `fresh cleared from ${MINE} in a terminal`, ["run"], MINE, ["fresh"]],
+    ["another Run has taken the session there, which was cleared since", async ({ startRun }) => {
+      await startRun("other");
+      running("fresh");
+      saveTranscript("fresh", "other");
+    }, "fresh cleared from other in a terminal", ["run"], undefined, ["other"]],
     ["another Run has had the session in between two /clear", async ({ startRun }) => {
       await startRun(MINE);
       running("fresh");
@@ -623,6 +634,7 @@ describe("Which terminal of a Run can be closed", () => {
     endClaude();
     await vscode.startRun("second");
     endClaude(TICKET_SHELL);
+    expect([sessionsNow(), keptFor()]).toEqual(["none", ["run", "run"]]);
     expect(await close(vscode, "second")).toEqual([TICKET_SHELL]);
   });
 

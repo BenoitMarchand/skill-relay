@@ -267,12 +267,12 @@ export function createTerminalSender({
         if (own) return own.terminal;
         const runsElsewhere = located.some(({ sessionId }) => sessionId === session);
         const isTheRuns = async (found: string) => {
-          // One that is nobody's may be the late session of a Run without any.
-          if (session === undefined) return !isAnotherRuns(found);
           if (runsElsewhere) return false;
           // The user may have typed /clear a moment ago, or while VS Code was being reloaded.
-          const earlier = await clearedSessions(found, configDir, projectDirs);
-          return earlier.includes(session) && ![found, ...earlier].some(isAnotherRuns);
+          const chain = [found, ...(await clearedSessions(found, configDir, projectDirs))];
+          // One that is nobody's may be the late session of a Run without any.
+          if (session === undefined) return !chain.some(isAnotherRuns);
+          return chain.includes(session) && !chain.slice(0, chain.indexOf(session)).some(isAnotherRuns);
         };
         const taken = await Promise.all(inOpened.map(async (found) => ((await isTheRuns(found.sessionId)) ? undefined : found.terminal)));
         return opened.filter((one) => one.runId === runId && !taken.includes(one.terminal)).at(-1)?.terminal;
