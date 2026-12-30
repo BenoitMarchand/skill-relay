@@ -133,7 +133,7 @@ export const EXAMPLES: Example[] = [
     turns: [
       { says: "/review", due: { finished: "check", goOn: [{ extra: "build" }] } },
       // An extra Step ends with the one that was next before, or another look at what has changed since the last one.
-      { says: "/build", followsAdvice: true, due: { finished: "build", goOn: [{ step: "manual" }, { extra: "review" }] }, reached: { files: { "price.js": "toFixed" } } },
+      { says: "/build", followsAdvice: true, due: { finished: "build", goOn: [{ step: "manual" }, { extra: "review" }] }, reached: { files: { "price.js": "€" } } },
     ],
   },
   {

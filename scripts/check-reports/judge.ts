@@ -32,7 +32,8 @@ export function judge(texts: string[], due: Due | undefined, workflow: Workflow,
   if (isAhead(report.finished, due.finished, workflow)) return result("too early", "that Step hasn't started");
 
   const words = text.replace(BLOCK, "");
-  if (/\?[*_"')]*\s*$/m.test(words)) return result("too early", "it asks something");
+  // A request without a question mark, such as "tell me which", goes unnoticed: read the log.
+  if (/\?[*_"')]*(\s|$)/.test(words.replace(/`[^`\n]*`/g, ""))) return result("too early", "it asks something");
   if (!text.trimEnd().endsWith("```") || text.split("```skill-relay-step").length > 2) return result("wrong", "it doesn't end with one block");
   if (!fits(report, due)) return result("wrong");
   return namesNext(words, report.advice!.goOn, workflow) ? result("correct") : result("wrong", "the plain words don't say what comes next");
@@ -48,10 +49,12 @@ const fits = ({ finished, advice }: NextStepSuggestion, due: Due): boolean =>
 
 /** Whether the text outside the block, which is all that the user can read easily, tells how the Agent would go on. */
 function namesNext(words: string, goOn: GoOn, { steps }: Workflow): boolean {
-  if (goOn === "end") return /\b(finished|done|complete|completed|ends?|over)\b/i.test(words);
+  if (goOn === "end") return /\b(workflow|run|last step|no (next|more|further|other)|nothing (left|else|more))\b/i.test(words);
   const step = "step" in goOn ? steps.find(({ id }) => id === goOn.step) : steps.find(({ skill }) => skill === goOn.extra);
-  const names = "step" in goOn ? [goOn.step, step?.skill, step?.title] : [goOn.extra, step?.id, step?.title];
-  // "Describing the change" stands for "Describe the change".
-  const isSaid = (name: string) => (name.match(/\w{4,}/g) ?? [name]).every((word) => words.toLowerCase().includes(word.slice(0, 5).toLowerCase()));
+  // An id may be an everyday word.
+  if (step && new RegExp(`[\`*"]${step.id}[\`*"]|\\b${step.id}\\W{1,3}step\\b`, "i").test(words)) return true;
+  const names = "step" in goOn ? [step?.skill, step?.title] : [goOn.extra, step?.title];
+  // "Describing the change" stands for "Describe the change", and "writing" for "write".
+  const isSaid = (name: string) => (name.match(/\w{4,}/g) ?? [name]).every((word) => words.toLowerCase().includes(word.slice(0, 4).toLowerCase()));
   return names.some((name) => name && isSaid(name));
 }

@@ -20,6 +20,7 @@ test.each([
   ["one before the reply is over", [built, "Now I'll test it."], due, "too early"],
   ["one that is repeated", [built, built], due, "too early"],
   ["one next to an open question", [report(toReview, "Review the code next. **Should I fix the typo?**\n\nIt is small.")], due, "too early"],
+  ["one next to a question within a line", [report(toReview, "Review the code next. Should I fix the typo? It is small.")], due, "too early"],
   ["one about a Step that hasn't started", [report({ finished: "check", next: "manual", reason: "All fine." })], due, "too early"],
   ["one that can't be read", ["```skill-relay-step\n{ finished"], due, "wrong"],
   ["one about an earlier Step", [report({ finished: "idea", next: "check", reason: "All fine." })], due, "wrong"],
@@ -29,6 +30,10 @@ test.each([
   ["one followed by more text", [`${built}\n\nThat was it.`], due, "wrong"],
   ["two in one text", [`${built}\n\n${block(toReview)}`], due, "wrong"],
   ["only a block", [block(toReview)], due, "wrong"],
+  ["one whose plain words only hold the Step's id by chance", [report(toReview, "Written, and `node check.js` passed.")], due, "wrong"],
+  ["one whose plain words name the Step's id", [report(toReview, "Written. Go on with the check step.")], due, "correct"],
+  ["one that ends the Run", [report({ finished: "summary", end: true, reason: "All done." }, "Described. That was the last step.")], { finished: "summary" }, "correct"],
+  ["one that ends the Run, but only in the block", [report({ finished: "summary", end: true, reason: "All done." }, "The step is finished.")], { finished: "summary" }, "wrong"],
   ["one whose plain words don't say what comes next", [report(toReview, "Written.")], due, "wrong"],
 ])("%s", (_, texts, expected, verdict) => {
   expect(judge(texts, expected, workflow, pack).verdict).toBe(verdict);

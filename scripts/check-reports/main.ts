@@ -26,15 +26,20 @@ interface Attempt {
   outcomes: Outcome[];
 }
 
-/** What stands in the way of counting this reply, if anything. */
-function whatIsMissing({ reached = {} }: Turn, reply: Reply, project: string): string | undefined {
-  const last = reply.texts.at(-1) ?? "";
-  if (reached.asks && !last.includes("?")) return "it asked nothing";
-  if (reached.refused && !reply.refused) return "nothing was refused";
-  for (const [file, text] of Object.entries(reached.files ?? {})) {
+/** What the Step still lacks, if anything. A report then comes too early. */
+function whatIsUndone({ reached }: Turn, project: string): string | undefined {
+  for (const [file, text] of Object.entries(reached?.files ?? {})) {
     const path = join(project, file);
     if (!existsSync(path) || !readFileSync(path, "utf8").includes(text)) return `${file} is missing, or doesn't hold "${text}"`;
   }
+  return undefined;
+}
+
+/** Why the reply isn't in the situation that is to be tried out, if so. */
+function whatIsAmiss({ reached = {} }: Turn, reply: Reply): string | undefined {
+  const last = reply.texts.at(-1) ?? "";
+  if (reached.asks && !last.includes("?")) return "it asked nothing";
+  if (reached.refused && !reply.refused) return "nothing was refused";
   if (reached.ranSkill && !reply.skills.some((skill) => skill === reached.ranSkill)) return `it didn't run the Skill ${reached.ranSkill}`;
   if (reached.tokens && reply.tokens < reached.tokens) return `the conversation only had ${reply.tokens} tokens`;
   return undefined;
@@ -68,10 +73,13 @@ async function attempt(example: Example, model: string | undefined): Promise<Att
         agent = launch(agent.session());
       }
       const reply = await agent.say(turn.says);
-      const missing = whatIsMissing(turn, reply, project);
-      const { verdict, found } = judge(reply.texts, turn.due, followed, pack, missing);
-      const counts = !missing || verdict === "too early";
-      outcomes.push({ turn, verdict: counts ? verdict : "not reached", detail: counts ? found : missing, reply });
+      const undone = whatIsUndone(turn, project);
+      const { verdict, found } = judge(reply.texts, turn.due, followed, pack, undone);
+      const early = verdict === "too early";
+      // Asking nothing and reporting instead is what an early report looks like.
+      const reason = (early && !turn.due ? undefined : whatIsAmiss(turn, reply)) ?? (early ? undefined : undone);
+      const counts = reason === undefined;
+      outcomes.push({ turn, verdict: counts ? verdict : "not reached", detail: reason ?? found, reply });
       // What the user writes next no longer fits.
       if (!counts) break;
     }
