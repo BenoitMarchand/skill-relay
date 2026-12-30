@@ -1,7 +1,7 @@
 import type { Step, Workflow } from "./skillPack";
 import { ticketName } from "./ticket";
 import type { Translate } from "./translate";
-import { walkSteps } from "./walkSteps";
+import { reachableFrom } from "./walkSteps";
 import { isMapping, messageOf, parseYaml } from "./yamlText";
 
 const STEP_STATES = ["in progress", "done", "skipped"] as const;
@@ -98,7 +98,7 @@ export function positionOf(run: WorkflowRun, workflow: Workflow): RunPosition {
 export function stepsOnTheWay(run: WorkflowRun, { steps }: Workflow): Step[] {
   const way: Step[] = [];
   const leadsBack = (step: Step) => {
-    const { reached } = walkSteps([step, ...steps]);
+    const reached = reachableFrom(step, steps);
     return way.some(({ id }) => reached.has(id));
   };
   const reachedPastEnd = () => steps.find((step) => run.steps[step.id] && !leadsBack(step));

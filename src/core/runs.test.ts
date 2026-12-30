@@ -467,6 +467,34 @@ paths: { grill: prototype }
       await vi.waitFor(() => expect(list()).toMatch(new RegExp(`${next}$`)));
     });
 
+    describe("when a Skill is started at them", () => {
+      const atTickets = () => openSaved("new-feature", { grill: "done", spec: "done", tickets: "in progress" }, { grill: "spec" });
+
+      test("the user going on to the code finishes the Run, which keeps its progress", async () => {
+        const { startSkill, core, saved, shown } = await atTickets();
+        await startSkill("mattpocock-skills:implement", "user");
+        expect(saved()).toMatchObject({ steps: { grill: "done", spec: "done", tickets: "done" }, paths: { grill: "spec" } });
+        expect(saved().steps).not.toHaveProperty("implement");
+        expect(core.listRuns()).toMatchObject([{ state: "finished" }]);
+        expect(shown().hint).toBe(next);
+      });
+
+      test("the Agent going on to the code changes nothing", async () => {
+        const { startSkill, saved } = await atTickets();
+        await startSkill("mattpocock-skills:implement", "agent");
+        expect(saved().steps).toEqual({ grill: "done", spec: "done", tickets: "in progress" });
+      });
+
+      test.each([
+        ["prototype", { grill: "done", prototype: "in progress" }],
+        ["to-spec", { grill: "done", spec: "in progress" }],
+      ])("the user can still go back with %s", async (skill, steps) => {
+        const { startSkill, saved } = await atTickets();
+        await startSkill(`mattpocock-skills:${skill}`, "user");
+        expect(saved().steps).toEqual(steps);
+      });
+    });
+
     test("one that went straight to the code only says that it is finished", async () => {
       const { click, shown } = await openSaved("new-feature", { grill: "done", implement: "done", pr: "done", retro: "in progress" }, { grill: "implement" });
       await click("Mark Done");
