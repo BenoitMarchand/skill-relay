@@ -66,7 +66,7 @@ export class SkillStarts {
   /** Until the Agent is known not to run, it is taken to. */
   private agentRunning = true;
   private launching = false;
-  /** The session to be replaced by the new one that is being started, if any. */
+  /** The session that the Run being started anew had before, if any. Only means something while `startNew` is under way. */
   private earlier: string | undefined;
 
   constructor(private readonly deps: Deps) {
