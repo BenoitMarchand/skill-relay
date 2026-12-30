@@ -545,7 +545,7 @@ describe("Which terminal of a Run can be closed", () => {
 
   type VsCode = ReturnType<typeof openVsCode>;
   /** Closes the terminal of `run`, which has the session `own`. Those in `others` belong to another Run. */
-  const close = async ({ adapter, closed }: VsCode, own: string | undefined, others: string[] = []) => {
+  const close = async ({ adapter, closed }: Pick<VsCode, "adapter" | "closed">, own: string | undefined, others: string[] = []) => {
     const found = await adapter.findTerminal("run", own, (session) => others.includes(session));
     expect(closed).toEqual([]);
     found?.close();
@@ -557,6 +557,11 @@ describe("Which terminal of a Run can be closed", () => {
     ["the session has ended there", async ({ startRun }) => (await startRun(MINE), endClaude()), "none", MINE, [], [SHELL]],
     ["no session has shown up there", ({ startRun }) => startRun(), "none", undefined, [], [SHELL]],
     ["a session has shown up there too late to be anyone's", async ({ startRun }) => (await startRun(), running("late")), "late in a terminal", undefined, [], [SHELL]],
+    ["the session was cleared there, which nobody was told", async ({ startRun }) => {
+      await startRun(MINE);
+      running("fresh");
+      saveTranscript("fresh", MINE);
+    }, `fresh cleared from ${MINE} in a terminal`, MINE, [], [SHELL]],
     ["it was opened for no Run", ({ startForNoRun }) => startForNoRun(MINE), `${MINE} in a terminal`, MINE, [], [SHELL]],
     ["it was opened for another Run, whose session this Run has taken", ({ startRun }) => startRun(MINE, "ticket"), `${MINE} in a terminal`, MINE, [], [SHELL]],
   ])("it is one that Skill Relay opened, when %s", async (_, prepare, reached, own, others, expected) => {
@@ -566,29 +571,37 @@ describe("Which terminal of a Run can be closed", () => {
     expect(await close(vscode, own, others)).toEqual(expected);
   });
 
-  test.each<[string, (vscode: VsCode) => Promise<unknown> | void, string, own: string | undefined, others: string[]]>([
-    ["the user opened the one with the Run's session", () => running(MINE, OTHER_CLAUDE), `${MINE} in a terminal`, MINE, []],
-    ["the Run's session runs outside", () => running(MINE, OUTSIDE), `${MINE} outside`, MINE, []],
-    ["the Run never had any", () => {}, "none", undefined, []],
-    ["it was opened for another Run", ({ startRun }) => startRun("other", "ticket"), "other in a terminal", undefined, ["other"]],
-    ["another Run has taken the session there", ({ startRun }) => startRun("other"), "other in a terminal", undefined, ["other"]],
+  /** The Runs of the terminals that are remembered as opened by Skill Relay. */
+  const keptFor = () => kept.map(({ runId }) => runId);
+
+  test.each<[string, (vscode: VsCode) => Promise<unknown> | void, string, openedFor: string[], own: string | undefined, others: string[]]>([
+    ["the user opened the one with the Run's session", () => running(MINE, OTHER_CLAUDE), `${MINE} in a terminal`, [], MINE, []],
+    ["the Run's session runs outside", () => running(MINE, OUTSIDE), `${MINE} outside`, [], MINE, []],
+    ["the Run never had any", () => {}, "none", [], undefined, []],
+    ["it was opened for another Run", ({ startRun }) => startRun("other", "ticket"), "other in a terminal", ["ticket"], undefined, ["other"]],
+    ["another Run has taken the session there", ({ startRun }) => startRun("other"), "other in a terminal", ["run"], undefined, ["other"]],
+    ["another Run has taken the session that came from the Run's own by /clear", async ({ startRun }) => {
+      await startRun(MINE);
+      running("fresh");
+      saveTranscript("fresh", MINE);
+    }, `fresh cleared from ${MINE} in a terminal`, ["run"], MINE, ["fresh"]],
     ["another session has taken its place there, and the Run has its own", async ({ startRun }) => {
       await startRun("free");
       running(MINE, OUTSIDE);
-    }, `free in a terminal, ${MINE} outside`, MINE, []],
+    }, `free in a terminal, ${MINE} outside`, ["run"], MINE, []],
     ["the user has closed it", async ({ startRun, terminals }) => {
       await startRun(MINE);
       terminals.pop();
       endClaude();
-    }, "none", MINE, []],
+    }, "none", ["run"], MINE, []],
     ["the processes can't be looked up", async ({ startRun }) => {
       await startRun(MINE);
       computer.lookupFails = true;
-    }, `${MINE} in a terminal, lookup fails`, MINE, []],
-  ])("there is none when %s", async (_, prepare, reached, own, others) => {
+    }, `${MINE} in a terminal, lookup fails`, ["run"], MINE, []],
+  ])("there is none when %s", async (_, prepare, reached, openedFor, own, others) => {
     const vscode = openVsCode();
     await prepare(vscode);
-    expect(sessionsNow()).toBe(reached);
+    expect([sessionsNow(), keptFor()]).toEqual([reached, openedFor]);
     expect(await close(vscode, own, others)).toEqual([]);
   });
 
@@ -606,7 +619,7 @@ describe("Which terminal of a Run can be closed", () => {
     const closed: number[] = [];
     const shells = [OTHER_SHELL, SHELL].map((shell) => ({ ...fakeTerminal(shell), dispose: () => void closed.push(shell) }));
     const { adapter } = adapterFor(shells);
-    expect(await close({ adapter, closed } as VsCode, MINE)).toEqual([SHELL]);
+    expect(await close({ adapter, closed }, MINE)).toEqual([SHELL]);
   });
 
   test("a terminal of the user's isn't taken for it when its shell has got the same process id later", async () => {
@@ -620,6 +633,7 @@ describe("Which terminal of a Run can be closed", () => {
   test("terminals that are gone are forgotten once another one is opened", async () => {
     const { startRun } = openVsCode();
     await startRun(MINE);
+    expect(kept.map(({ pid }) => pid)).toEqual([SHELL]);
     endClaude();
     computer.processes.delete(SHELL);
     await startRun("second");

@@ -130,38 +130,38 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   const closeTerminal = async (run: RunSummary) => {
     if (await core.closeTerminal(run.id)) return;
-    const text = vscode.l10n.t("No terminal of the Workflow Run {0} was closed: it is closed already, or used for something else by now", nameOf(run));
+    const text = vscode.l10n.t("No terminal of the Workflow Run {0} was closed: it is closed already, or another session runs there by now", nameOf(run));
     void vscode.window.showInformationMessage(text);
+  };
+  /** The buttons of both messages about a Run. */
+  const DELETE = vscode.l10n.t("Delete");
+  const CLOSE = vscode.l10n.t("Close Terminal");
+  const DELETE_AND_CLOSE = vscode.l10n.t("Delete and Close Terminal");
+  const tidyUp = async (run: RunSummary, choice: string | undefined) => {
+    // Closing goes first, since a deleted Run has no session any more by which to find its terminal.
+    if (choice === CLOSE || choice === DELETE_AND_CLOSE) await closeTerminal(run);
+    if (choice === DELETE || choice === DELETE_AND_CLOSE) await deleteRun(run);
   };
   const confirmDeleteRun = async (run: RunSummary) => {
     const hasTerminal = await core.hasTerminal(run.id);
-    const confirm = vscode.l10n.t("Delete");
-    const both = vscode.l10n.t("Delete and Close Terminal");
     const detail = [
       startOf(run),
       vscode.l10n.t("Its file will be deleted, with the Answers saved in it."),
       hasTerminal && vscode.l10n.t("The terminal that Skill Relay opened for it is still open."),
     ].filter(Boolean).join("\n");
     const question = vscode.l10n.t("Delete the Workflow Run {0}?", nameOf(run));
-    const choice = await vscode.window.showWarningMessage(question, { modal: true, detail }, confirm, ...(hasTerminal ? [both] : []));
-    // First, since a deleted Run has no terminal any more.
-    if (choice === both) await closeTerminal(run);
-    if (choice === confirm || choice === both) await deleteRun(run);
+    await tidyUp(run, await vscode.window.showWarningMessage(question, { modal: true, detail }, DELETE, ...(hasTerminal ? [DELETE_AND_CLOSE] : [])));
   };
   const offerToDeleteRun = async (run: RunSummary) => {
     const hasTerminal = await core.hasTerminal(run.id);
-    const confirm = vscode.l10n.t("Delete");
-    const close = vscode.l10n.t("Close Terminal");
-    const both = vscode.l10n.t("Delete and Close Terminal");
     const question = hasTerminal
       ? vscode.l10n.t(
           "The Workflow Run {0} is finished. Do you want to delete it, with the Answers saved in it, or close the terminal that Skill Relay opened for it?",
           nameOf(run),
         )
       : vscode.l10n.t("The Workflow Run {0} is finished. Do you want to delete it, with the Answers saved in it?", nameOf(run));
-    const choice = await vscode.window.showInformationMessage(question, ...(hasTerminal ? [both, close] : []), confirm, vscode.l10n.t("Keep"));
-    if (choice === close || choice === both) await closeTerminal(run);
-    if (choice === confirm || choice === both) await deleteRun(run);
+    const buttons = [...(hasTerminal ? [DELETE_AND_CLOSE, CLOSE] : []), DELETE, vscode.l10n.t("Keep")];
+    await tidyUp(run, await vscode.window.showInformationMessage(question, ...buttons));
   };
   const setupSection = vscode.window.createTreeView("skillRelay.setup", { treeDataProvider: setupTree });
   const sections = [

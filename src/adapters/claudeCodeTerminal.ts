@@ -259,15 +259,21 @@ export function createTerminalSender({
      * opened for the Run, unless another conversation has taken its place there.
      */
     async findTerminal(runId: string, session: string | undefined, isAnotherRuns: (session: string) => boolean): Promise<RunTerminal | undefined> {
+      /** The last one opened for the Run where no other conversation runs. */
+      const lastOpened = (opened: { terminal: Terminal; runId?: string }[], running: TerminalSession[]) => {
+        // One that is nobody's may still be the late session of a Run without any.
+        const taken = running.filter(({ sessionId }) => session !== undefined || isAnotherRuns(sessionId)).map((other) => other.terminal);
+        return opened.filter((one) => one.runId === runId && !taken.includes(one.terminal)).at(-1)?.terminal;
+      };
       const terminal = await search(async (located) => {
         const opened = await openedAmong(openedTerminals, terminals());
         const inOpened = inTerminal(located).filter((found) => opened.some(({ terminal }) => terminal === found.terminal));
         const own = inOpened.find(({ sessionId }) => sessionId === session);
-        if (own) return own.terminal;
-        const isLeft = (terminal: Terminal) =>
-          // One that nobody has may still be the late session of a Run without any.
-          inOpened.every((found) => found.terminal !== terminal || (session === undefined && !isAnotherRuns(found.sessionId)));
-        return opened.filter((one) => one.runId === runId && isLeft(one.terminal)).at(-1)?.terminal;
+        if (own || session === undefined) return own?.terminal ?? lastOpened(opened, inOpened);
+        // The user may have typed /clear a moment ago, or while VS Code was being reloaded.
+        const others = inOpened.filter(({ sessionId }) => !isAnotherRuns(sessionId));
+        const earlier = await Promise.all(others.map(({ sessionId }) => clearedSessions(sessionId, configDir, projectDirs)));
+        return others.find((_, i) => earlier[i].includes(session))?.terminal ?? lastOpened(opened, inOpened);
       });
       return terminal && { close: () => terminal.dispose() };
     },
