@@ -54,6 +54,6 @@ workflows:
 | `setupSkill` | The Skill that prepares a repo, offered when a Setup Check fails. |
 | `questionRound` | How the Skills write their questions, as two regular expressions. Those of the Default Skill Pack when missing. |
 
-Each Step has an `id` and a `skill`, and `next` unless it ends the Workflow. It can also have a `title`, which says what the Step is for, and a `description`, one sentence on what happens in it. The graph shows them along with the Skill's name; without a `title`, the Skill's name is used. A Step without `next` can have an `afterwards`: one sentence, without a full stop, on how to go on, shown once a Workflow Run has finished there. Steps may only lead back to earlier ones when the "Allow Loops" setting is on.
+Each Step has an `id` and a `skill`, and `next` unless it ends the Workflow. It can also have a `title`, which says what the Step is for, and a `description`, one sentence on what happens in it. The graph shows them along with the Skill's name; without a `title`, the Skill's name is used. A Step without `next` can have an `afterwards`: one sentence, without a full stop, on how to go on, shown once a Workflow Run has finished there. With it, starting a Skill yourself that is only on another path and doesn't lead back to this Step finishes the Run too, instead of switching to that path. Steps may only lead back to earlier ones when the "Allow Loops" setting is on.
 
 [`skill-packs/default.yaml`](../skill-packs/default.yaml), the Default Skill Pack, uses all of these keys but the pack's `title`.

@@ -468,7 +468,11 @@ paths: { grill: prototype }
     });
 
     describe("when a Skill is started at them", () => {
-      const atTickets = () => openSaved("new-feature", { grill: "done", spec: "done", tickets: "in progress" }, { grill: "spec" });
+      const atTickets = async () => {
+        const opened = await openSaved("new-feature", { grill: "done", spec: "done", tickets: "in progress" }, { grill: "spec" });
+        expect(opened.core.listRuns()).toMatchObject([{ status: "Split into tickets" }]);
+        return opened;
+      };
 
       test("the user going on to the code finishes the Run, which keeps its progress", async () => {
         const { startSkill, core, saved, shown } = await atTickets();
@@ -488,10 +492,36 @@ paths: { grill: prototype }
       test.each([
         ["prototype", { grill: "done", prototype: "in progress" }],
         ["to-spec", { grill: "done", spec: "in progress" }],
+        ["grill-with-docs", { grill: "in progress" }],
       ])("the user can still go back with %s", async (skill, steps) => {
         const { startSkill, saved } = await atTickets();
         await startSkill(`mattpocock-skills:${skill}`, "user");
         expect(saved().steps).toEqual(steps);
+      });
+
+      test("a Skill that several Steps run doesn't finish the Run when one of them leads back", async () => {
+        const manifest = `
+skills: [grill, tdd, review]
+workflows:
+  - id: feature
+    title: New feature
+    steps:
+      - id: grill
+        skill: grill
+        next: [{ step: quick, when: Small }, { step: deep, when: Large }, { step: split, when: Clear }]
+      - { id: quick, skill: tdd }
+      - { id: deep, skill: tdd, next: split }
+      - { id: split, skill: review, afterwards: Tell the team }
+`;
+        const { files, repo } = memoryRepo({
+          [file("a")]: JSON.stringify({ workflow: "feature", startedAt: "2026-12-01T00:00:00Z", steps: { grill: "done", split: "in progress" }, paths: { grill: "split" } }),
+        });
+        const { send, startSkill, linkSession, steps } = await open(repo, { defaultSkillPack: manifest, translate: (message) => message });
+        await send({ type: "selectRun", runId: "a" });
+        linkSession();
+        expect(steps()).toMatchObject({ split: "in progress" });
+        await startSkill("tdd", "user");
+        expect(parse(files[file("a")]).steps).toEqual({ grill: "done", quick: "in progress" });
       });
     });
 

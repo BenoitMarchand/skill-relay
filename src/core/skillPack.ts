@@ -16,7 +16,10 @@ export interface Step {
   title?: string;
   /** What happens in this Step. */
   description?: string;
-  /** How the user can go on once the Workflow has ended here. Only at a Step without `next`. */
+  /**
+   * How the user can go on once the Workflow has ended here. Only at a Step without `next`. The user also finishes the Run
+   * there by starting a Skill of another path (`moveToSkill`).
+   */
   afterwards?: string;
   next: NextStep[];
 }

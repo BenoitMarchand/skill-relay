@@ -10,8 +10,8 @@ export type SkillStarter = "user" | "agent";
  * count as skipped, and those after a Step gone back to as not reached.
  * Only the user chooses a path. So a Skill the Agent started moves the Run no further than the first branch on the way,
  * where it waits, and never undoes a choice.
- * When the Workflow ends here but tells how to go on, the user starting a Skill that only other paths lead to is going on
- * with the work: the Run is finished instead of taking such a path.
+ * When the Workflow ends here but tells how to go on, the user starting a Skill that is only on another path and never
+ * leads back here is going on with the work: the Run is finished instead of taking that path.
  */
 export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string, startedBy: SkillStarter): WorkflowRun {
   const position = positionOf(run, workflow);
@@ -25,14 +25,17 @@ export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string,
     if (i === trail.length - 1) return advanceAlong(run, route, startedBy);
     // Going back and then on again takes another path than the one chosen.
     if (route.length > 1 && startedBy === "agent") continue;
-    const target = route[route.length - 1];
-    if (route.length > 1 && position.step.afterwards && !reachableFrom(target, workflow.steps).has(position.step.id)) {
+    if (route.length > 1 && position.step.afterwards && !leadsTo(position.step, skill, workflow)) {
       return finishStep(run, workflow, position.step.id, "done");
     }
     return advanceAlong(forgetAllBut(run, trail.slice(0, i + 1)), route, startedBy);
   }
   return run;
 }
+
+/** Whether the Step can come after one that runs the Skill. */
+const leadsTo = ({ id }: Step, skill: string, { steps }: Workflow): boolean =>
+  steps.some((step) => step.skill === skill && reachableFrom(step, steps).has(id));
 
 /** The Steps the Run went through, from the first one to this one. */
 function trailTo(last: Step, run: WorkflowRun, workflow: Workflow): Step[] {
