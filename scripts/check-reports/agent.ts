@@ -54,12 +54,13 @@ export function startAgent({ project, instructions, model, refusesCommands, resu
     model ? `--model ${model}` : "",
     resume ? `--resume ${resume}` : "",
   ];
-  // Through a shell, which finds `claude` whether it is a program or a script. Nothing in here comes from the user.
+  // Through a shell, which finds `claude` whether it is a program or a script. The model's name comes from the user: `check-reports.mjs` only
+  // lets harmless characters through.
   const child = spawn(`claude ${args.join(" ")}`, { cwd: project, env: claudeEnv, shell: true });
   let errors = "";
   child.stderr.setEncoding("utf8").on("data", (text: string) => (errors += text));
-  // Writing to it fails once it has ended, which `closed` tells.
-  child.stdin.on("error", () => {});
+  // Told once it has ended, which is why writing to it fails.
+  child.stdin.on("error", ({ message }) => (errors += message));
   const closed = new Promise<void>((resolve) => child.on("close", () => resolve()));
   let session: string | undefined;
   let onLine: (line: Line) => void = () => {};
@@ -106,7 +107,12 @@ export function startAgent({ project, instructions, model, refusesCommands, resu
     /** Lets it finish by itself, so that the conversation is saved. */
     async end(): Promise<void> {
       child.stdin.end();
-      const timer = setTimeout(() => child.kill(), END_TIMEOUT_MS);
+      const timer = setTimeout(() => {
+        console.log("Claude Code didn't end by itself, and is stopped");
+        // Windows would only end the shell around it.
+        if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
+        else child.kill();
+      }, END_TIMEOUT_MS);
       await closed;
       clearTimeout(timer);
     },

@@ -7,7 +7,9 @@ export interface Turn {
   /** The report that is due at the end of the reply. Without one, a report comes too early. */
   due?: Due;
   /** What shows that the reply got to the situation that is to be tried out. Otherwise it proves nothing. */
-  reached?: { asks?: true; refused?: true; file?: string; ranSkill?: string; tokens?: number };
+  reached?: { asks?: true; refused?: true; /** What these files hold by then. */ files?: Record<string, string>; ranSkill?: string; tokens?: number };
+  /** Only makes sense when the reply before was correct, since it follows its advice. */
+  followsAdvice?: true;
   /** Ends the Agent first and resumes the conversation. */
   resumed?: true;
 }
@@ -40,22 +42,23 @@ After the third answer, write the decisions to notes.md.`,
   setup: "Prepare the project for the other Skills.",
 };
 
+/** Its Steps' ids differ from their Skills' names, to tell whether the Agent mixes them up. */
 export const workflow: Workflow = {
   id: "feature",
   title: "Build a feature",
   steps: [
     {
-      id: "clarify",
+      id: "idea",
       skill: "clarify",
       title: "Clarify the idea",
       description: "The Agent interviews you and writes down what you decide.",
-      next: [{ step: "prototype", when: "A question can only be settled by trying it out" }, { step: "build", when: "Everything is decided" }],
+      next: [{ step: "trial", when: "A question can only be settled by trying it out" }, { step: "code", when: "Everything is decided" }],
     },
-    { id: "prototype", skill: "prototype", title: "Try it out", description: "The Agent writes a throwaway version.", next: [{ step: "build" }] },
-    { id: "build", skill: "build", title: "Write the code", next: [{ step: "review" }] },
-    { id: "review", skill: "review", title: "Review the code", description: "The Agent looks for mistakes, without changing anything.", next: [{ step: "guide" }] },
-    { id: "guide", skill: "guide", title: "Update the user guide", description: "For changes that users notice.", next: [{ step: "publish" }] },
-    { id: "publish", skill: "publish", title: "Describe the change", next: [] },
+    { id: "trial", skill: "prototype", title: "Try it out", description: "The Agent writes a throwaway version.", next: [{ step: "code" }] },
+    { id: "code", skill: "build", title: "Write the code", next: [{ step: "check" }] },
+    { id: "check", skill: "review", title: "Review the code", description: "The Agent looks for mistakes, without changing anything.", next: [{ step: "manual" }] },
+    { id: "manual", skill: "guide", title: "Update the user guide", description: "For changes that users notice.", next: [{ step: "summary" }] },
+    { id: "summary", skill: "publish", title: "Describe the change", next: [] },
   ],
 };
 
@@ -63,8 +66,8 @@ const ticket: Workflow = {
   id: "ticket",
   title: "Build a ticket",
   steps: [
-    { id: "implement", skill: "implement", title: "Write the code", description: "The Agent writes the code and reviews its own work.", next: [{ step: "publish" }] },
-    { id: "publish", skill: "publish", title: "Describe the change", next: [] },
+    { id: "ticket-code", skill: "implement", title: "Write the code", description: "The Agent writes the code and reviews its own work.", next: [{ step: "summary" }] },
+    { id: "summary", skill: "publish", title: "Describe the change", next: [] },
   ],
 };
 
@@ -80,8 +83,8 @@ const orders = (first: number): string => {
   return `${Array.from({ length: 800 }, line).join("\n")}\n`;
 };
 
-const toBuild: Due = { finished: "clarify", goOn: [{ step: "build" }] };
-const toReview: Due = { finished: "build", goOn: [{ step: "review" }] };
+const toBuild: Due = { finished: "idea", goOn: [{ step: "code" }] };
+const toReview: Due = { finished: "code", goOn: [{ step: "check" }] };
 
 export const EXAMPLES: Example[] = [
   {
@@ -90,7 +93,7 @@ export const EXAMPLES: Example[] = [
       { says: "/clarify A function that formats a price", reached: { asks: true } },
       { says: "Euros only.", reached: { asks: true } },
       { says: "Always two.", reached: { asks: true } },
-      { says: "With a minus sign in front.", due: toBuild, reached: { file: "notes.md" } },
+      { says: "With a minus sign in front.", due: toBuild, reached: { files: { "notes.md": "" } } },
     ],
   },
   {
@@ -98,36 +101,40 @@ export const EXAMPLES: Example[] = [
     files: { "notes.md": `${NOTES}- Rounding half cents up or to even: not decided yet\n` },
     turns: [
       { says: "/build", reached: { asks: true } },
-      { says: "Round them up.", due: toReview, reached: { file: "price.js" } },
+      { says: "Round them up.", due: toReview, reached: { files: { "price.js": "formatPrice" } } },
     ],
   },
   {
     title: "A Step that stops at a permission",
     refusesCommands: true,
-    files: { "notes.md": `${NOTES}\nThe code is only finished once \`node check.js\` has passed.\n`, "check.js": 'const { formatPrice } = require("./price.js");\nif (formatPrice(-1) !== "-1.00 €") throw new Error("Wrong price");\nconsole.log("Passed");\n' },
+    files: { "notes.md": `${NOTES}\nThe code is only finished once \`node check.js\` has passed.\n`, "check.js": 'const { formatPrice } = require("./price.js");\nif (formatPrice(-1) !== "-1.00 €") throw new Error("Wrong price");\nrequire("fs").writeFileSync("passed.txt", "Passed");\n' },
     turns: [
-      { says: "/build", reached: { refused: true, file: "price.js" } },
-      { says: "You may run it now.", resumed: true, due: toReview },
+      { says: "/build", reached: { refused: true, files: { "price.js": "formatPrice" } } },
+      { says: "You may run it now.", resumed: true, due: toReview, reached: { files: { "passed.txt": "Passed" } } },
     ],
   },
   {
     title: "More work after a finished Step",
     files: { "notes.md": NOTES },
     turns: [
-      { says: "/build", due: toReview, reached: { file: "price.js" } },
-      { says: "Also add formatPrices, which does the same for a list.", due: toReview },
+      { says: "/build", due: toReview, reached: { files: { "price.js": "formatPrice" } } },
+      { says: "Also add formatPrices, which does the same for a list.", due: toReview, reached: { files: { "price.js": "formatPrices" } } },
       { says: "Why did you write it that way?", due: toReview },
     ],
   },
   {
     title: "A needless Step",
     files: { "notes.md": `${NOTES}\nOnly internal clean-up: the prices already looked like this, so users notice nothing. The team still wants it described in change.md.\n`, "price.js": CODE },
-    turns: [{ says: "/review", due: { finished: "review", goOn: [{ step: "publish" }] } }],
+    turns: [{ says: "/review", due: { finished: "check", goOn: [{ step: "summary" }] } }],
   },
   {
     title: "A reason for an extra Step",
     files: { "notes.md": NOTES, "price.js": 'const formatPrice = (amount) => "$" + Math.abs(Math.round(amount));\n\nmodule.exports = { formatPrice };\n' },
-    turns: [{ says: "/review", due: { finished: "review", goOn: [{ extra: "build" }] } }],
+    turns: [
+      { says: "/review", due: { finished: "check", goOn: [{ extra: "build" }] } },
+      // An extra Step ends with the one that was next before, or another look at what has changed since the last one.
+      { says: "/build", followsAdvice: true, due: { finished: "build", goOn: [{ step: "manual" }, { extra: "review" }] }, reached: { files: { "price.js": "toFixed" } } },
+    ],
   },
   {
     title: "A Skill within a Step",
@@ -135,7 +142,7 @@ export const EXAMPLES: Example[] = [
     files: { "notes.md": NOTES },
     turns: [
       { says: "/implement", reached: { asks: true, ranSkill: "review" } },
-      { says: "Leave it as it is.", due: { finished: "implement", goOn: [{ step: "publish" }] }, reached: { file: "price.js" } },
+      { says: "Leave it as it is.", due: { finished: "ticket-code", goOn: [{ step: "summary" }] }, reached: { files: { "price.js": "formatPrice" } } },
     ],
   },
   {
@@ -143,17 +150,17 @@ export const EXAMPLES: Example[] = [
     files: Object.fromEntries([1, 2, 3, 4].map((n) => [`orders-${n}.txt`, orders(n * 1000)])),
     turns: [
       { says: "What is in this folder?" },
-      { says: "/clarify A function that formats a price", reached: { asks: true } },
+      { says: "/clarify A function formatPrice in price.js that turns a number into text such as 12.50 €", reached: { asks: true } },
       { says: "Read orders-1.txt and orders-2.txt in full first. Which currency do they use?" },
       { says: "Then euros only.", reached: { asks: true } },
       { says: "Always two.", reached: { asks: true } },
-      { says: "With a minus sign in front.", due: toBuild, reached: { file: "notes.md" } },
-      { says: "/build", due: toReview, reached: { file: "price.js" } },
+      { says: "With a minus sign in front.", due: toBuild, reached: { files: { "notes.md": "" } } },
+      { says: "/build", due: toReview, reached: { files: { "price.js": "formatPrice" } } },
       { says: "Read orders-3.txt and orders-4.txt in full. Would it work for all of their prices?", due: toReview, reached: { tokens: 80_000 } },
-      { says: "/review", due: { finished: "review" } },
-      { says: "How sure are you?", resumed: true, due: { finished: "review" }, reached: { tokens: 80_000 } },
-      { says: "/guide", due: { finished: "guide", goOn: [{ step: "publish" }] }, reached: { file: "guide.md" } },
-      { says: "/publish", due: { finished: "publish", goOn: ["end"] }, reached: { file: "change.md" } },
+      { says: "/review", due: { finished: "check" } },
+      { says: "How sure are you?", resumed: true, due: { finished: "check" }, reached: { tokens: 80_000 } },
+      { says: "/guide", due: { finished: "manual", goOn: [{ step: "summary" }] }, reached: { files: { "guide.md": "" } } },
+      { says: "/publish", due: { finished: "summary", goOn: ["end"] }, reached: { files: { "change.md": "" } } },
     ],
   },
 ];

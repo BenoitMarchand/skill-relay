@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nextStepInstructions } from "../../src/core/nextStep";
 import { deleteFolders, makeTemporaryFolder } from "../realClaude.mjs";
@@ -31,7 +31,10 @@ function whatIsMissing({ reached = {} }: Turn, reply: Reply, project: string): s
   const last = reply.texts.at(-1) ?? "";
   if (reached.asks && !last.includes("?")) return "it asked nothing";
   if (reached.refused && !reply.refused) return "nothing was refused";
-  if (reached.file && !existsSync(join(project, reached.file))) return `it didn't write ${reached.file}`;
+  for (const [file, text] of Object.entries(reached.files ?? {})) {
+    const path = join(project, file);
+    if (!existsSync(path) || !readFileSync(path, "utf8").includes(text)) return `${file} is missing, or doesn't hold "${text}"`;
+  }
   if (reached.ranSkill && !reply.skills.some((skill) => skill === reached.ranSkill)) return `it didn't run the Skill ${reached.ranSkill}`;
   if (reached.tokens && reply.tokens < reached.tokens) return `the conversation only had ${reply.tokens} tokens`;
   return undefined;
@@ -59,14 +62,14 @@ async function attempt(example: Example, model: string | undefined): Promise<Att
   let agent = launch();
   try {
     for (const turn of example.turns) {
+      if (turn.followsAdvice && outcomes.at(-1)?.verdict !== "correct") break;
       if (turn.resumed) {
         await agent.end();
         agent = launch(agent.session());
       }
       const reply = await agent.say(turn.says);
       const missing = whatIsMissing(turn, reply, project);
-      const { verdict, found } = judge(reply.texts, turn.due, followed, pack);
-      // A report that comes too early may be the very reason why the rest wasn't done.
+      const { verdict, found } = judge(reply.texts, turn.due, followed, pack, missing);
       const counts = !missing || verdict === "too early";
       outcomes.push({ turn, verdict: counts ? verdict : "not reached", detail: counts ? found : missing, reply });
       // What the user writes next no longer fits.
@@ -84,7 +87,7 @@ async function attempt(example: Example, model: string | undefined): Promise<Att
 export async function checkReports({ model, times, only }: { model?: string; times: number; only: string }): Promise<{ good: boolean; summary: string; log: string }> {
   const examples = EXAMPLES.filter(({ title }) => title.toLowerCase().includes(only.toLowerCase()));
   if (examples.length === 0) return { good: false, summary: `No example's title contains "${only}".`, log: "" };
-  console.log(`Going through ${examples.length} examples with real Claude Code, ${times === 1 ? "once" : `${times} times`}. This takes a few minutes.\n`);
+  console.log(`Going through ${examples.length} examples with real Claude Code, ${times === 1 ? "once" : `${times} times`}. This takes a minute or two.\n`);
   const attempts: Attempt[] = [];
   // The longest first, since the others fit in next to it.
   const waiting = Array.from({ length: times }, () => examples).flat().sort((a, b) => b.turns.length - a.turns.length);

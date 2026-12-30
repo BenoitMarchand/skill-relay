@@ -7,11 +7,11 @@ import { isMapping } from "./yamlText";
 export type GoOn = { step: string } | { extra: string } | "end";
 
 /** What the Agent says at the end of a Step. */
-export interface StepReport {
+export interface NextStepSuggestion {
   /** As the Agent names it: the Step's id, or the Skill of an extra Step. */
   finished: string;
-  /** The Next Step Suggestion. Missing when it can't be used: the Step is finished all the same. */
-  suggestion?: { goOn: GoOn; reason: string };
+  /** Missing when it can't be used: the Step is finished all the same. */
+  advice?: { goOn: GoOn; reason: string };
 }
 
 const BLOCK = "skill-relay-step";
@@ -66,8 +66,8 @@ First say in plain words, in a sentence or two, that the Step is finished, what 
 - Only suggest. Don't start the next Step yourself: the user does.`;
 }
 
-/** Reads the report at the end of a reply. Undefined without one, null when it doesn't tell which Step is finished. */
-export function readStepReport(message: string, { steps }: Workflow, pack: SkillPack): StepReport | null | undefined {
+/** Reads the Next Step Suggestion at the end of a reply. Undefined without one, null when it doesn't tell which Step is finished. */
+export function readNextStep(message: string, { steps }: Workflow, pack: SkillPack): NextStepSuggestion | null | undefined {
   const content = findBlock(message, BLOCK);
   if (typeof content !== "string") return content;
   let root: unknown;
@@ -84,8 +84,9 @@ export function readStepReport(message: string, { steps }: Workflow, pack: Skill
   const skill = typeof extra === "string" ? readSkill(extra, pack) : undefined;
   if (skill) ways.push({ extra: skill });
   if (end === true) ways.push("end");
-  const usable = ways.length === 1 && typeof reason === "string" && reason.trim();
-  return { finished: root.finished.trim(), ...(usable && { suggestion: { goOn: ways[0], reason: usable } }) };
+  const given = [next, extra, end].filter(Boolean).length;
+  const usable = given === 1 && ways.length === 1 && typeof reason === "string" && reason.trim();
+  return { finished: root.finished.trim(), ...(usable && { advice: { goOn: ways[0], reason: usable } }) };
 }
 
 /** How the pack lists a Skill that the Agent names, perhaps by its full name or as a command. */

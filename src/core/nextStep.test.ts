@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { nextStepInstructions, readStepReport } from "./nextStep";
+import { nextStepInstructions, readNextStep } from "./nextStep";
 import { loadSkillPack } from "./skillPack";
 
 const loaded = loadSkillPack(readFileSync("skill-packs/default.yaml", "utf8"), (message) => message, false);
@@ -33,7 +33,7 @@ describe("The instruction to report the end of a Step", () => {
 
 describe("Reading the report of a finished Step", () => {
   const read = (content: unknown) =>
-    readStepReport(`All done.\n\n\`\`\`skill-relay-step\n${typeof content === "string" ? content : JSON.stringify(content, null, 2)}\n\`\`\`\n`, bugFix, pack);
+    readNextStep(`All done.\n\n\`\`\`skill-relay-step\n${typeof content === "string" ? content : JSON.stringify(content, null, 2)}\n\`\`\`\n`, bugFix, pack);
   const reason = "The bug is fixed.";
 
   test.each([
@@ -42,7 +42,7 @@ describe("Reading the report of a finished Step", () => {
     ["an extra Step, by the Skill's full name", { extra: "/mattpocock-skills:code-review" }, { extra: "code-review" }],
     ["the end of the Run", { end: true }, "end"],
   ])("suggests %s", (_, fields, goOn) => {
-    expect(read({ finished: "diagnose", ...fields, reason })).toEqual({ finished: "diagnose", suggestion: { goOn, reason } });
+    expect(read({ finished: "diagnose", ...fields, reason })).toEqual({ finished: "diagnose", advice: { goOn, reason } });
   });
 
   test.each([
@@ -52,6 +52,7 @@ describe("Reading the report of a finished Step", () => {
     ["no reason", { next: "code-review" }],
     ["nothing to go on with", { reason }],
     ["two things at once", { next: "code-review", end: true, reason }],
+    ["the end next to an unknown Step", { next: "deploy", end: true, reason }],
   ])("a report with %s still finishes the Step", (_, fields) => {
     expect(read({ finished: "diagnose", ...fields })).toEqual({ finished: "diagnose" });
   });
@@ -64,7 +65,7 @@ describe("Reading the report of a finished Step", () => {
   });
 
   test("a report that never ends can't be used, and a reply without one is no report", () => {
-    expect(readStepReport('```skill-relay-step\n{ "finished": "diagnose" }', bugFix, pack)).toBeNull();
-    expect(readStepReport("Done. Review the code next.", bugFix, pack)).toBeUndefined();
+    expect(readNextStep('```skill-relay-step\n{ "finished": "diagnose" }', bugFix, pack)).toBeNull();
+    expect(readNextStep("Done. Review the code next.", bugFix, pack)).toBeUndefined();
   });
 });
