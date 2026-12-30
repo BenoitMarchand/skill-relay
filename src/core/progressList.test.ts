@@ -51,6 +51,8 @@ async function open({
     delete: async (path) => void delete files[path],
   };
   const agent = { installs: [] as AgentInstructions[], install: async () => {}, listSkills: async () => installed };
+  /** The Skills started, each with its session. */
+  const started: string[] = [];
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: fakeAdapter({
@@ -58,6 +60,8 @@ async function open({
       followSession: (listener) => ((emit = listener), () => {}),
       install: (instructions) => (agent.installs.push(instructions), agent.install()),
       openedFor: async (session) => openedFor[session],
+      continueSession: async (session, { name }) => (started.push(`${name} in ${session}`), { session }),
+      startNew: async ({ name }) => (started.push(`${name} in a new one`), { session: "new" }),
       commandOf: ({ name, namespace }) => `/${namespace ? `${namespace}:` : ""}${name}`,
     }),
     translate: (message, ...args) => {
@@ -80,6 +84,7 @@ async function open({
     core,
     files,
     repo,
+    started,
     view,
     state: () => state as Extract<ViewState, { kind: "workflows" }>,
     openRun: async () => (await view.receive({ type: "selectRun", runId: "run" }), settle()),
@@ -588,10 +593,73 @@ describe("Finishing or skipping a Step from the session", () => {
     expect(files[ANSWER]).toMatch(/^⏳/);
   });
 
-  test("the Skill lists both commands in its help, and shows only what Skill Relay answered", async () => {
+  describe("Starting the current Step", () => {
+    const start = typed("start");
+
+    test("waits until the Agent has replied, then starts its Skill once in that session", async () => {
+      const { files, linkTo, emit, started } = await open({ run: building });
+      await linkTo("s1");
+      const before = files[RUN];
+      await emit(start);
+      expect(answerTo(files)).toMatch(/^Skill Relay starts Write the code once this reply is over\. If nothing happens, look at Skill Relay in VS Code\n\n\*\*New feature/);
+      await emit({ ...reply(), endsTurn: false } as AgentEvent);
+      await emit(reply("s2"));
+      expect(started).toEqual([]);
+      await emit(reply());
+      await emit(reply());
+      expect(started).toEqual(["tdd in s1"]);
+      expect(files[RUN]).toBe(before);
+    });
+
+    test("an interrupted reply starts nothing", async () => {
+      const { linkTo, emit, started, files } = await open({ run: building });
+      await linkTo("s1");
+      await emit(start);
+      expect(answerTo(files)).toMatch(/^Skill Relay starts/);
+      await emit({ type: "userMessage", session: "s1" });
+      await emit(reply());
+      expect(started).toEqual([]);
+    });
+
+    test("a session that belongs to no Run becomes that of the active one if it has none", async () => {
+      const { openRun, emit, started } = await open({ run: building });
+      await openRun();
+      await emit(start);
+      await emit(reply());
+      expect(started).toEqual(["tdd in s1"]);
+    });
+
+    test("an active Run with a session of its own goes on there, and the answer says so", async () => {
+      const { files, linkTo, emit, started, core } = await open({ run: building });
+      await linkTo("s1");
+      await emit({ type: "openSessions", sessions: ["s1", "s2"] });
+      await emit(typed("start", "s2"));
+      expect(answerTo(files, "s2")).toMatch(/^Skill Relay starts Write the code in the Workflow Run's own session once this reply is over/);
+      await emit(reply("s2"));
+      expect(started).toEqual(["tdd in s1"]);
+      await core.close();
+    });
+
+    test.each([
+      ["at a branch", { steps: { grill: "done" } }, "Choose the path to take after Clarify the idea"],
+      ["in a finished Run", { steps: { grill: "done", build: "done", review: "done" }, paths: { grill: "build" } }, "This Workflow Run is finished"],
+    ])("%s, there is nothing to start", async (_, run, said) => {
+      const { files, openRun, view, emit, started } = await open({ run: building });
+      await openRun();
+      files[RUN] = JSON.stringify({ workflow: "feature", startedAt: "2026-12-22T14:30:05Z", ...run });
+      await view.receive({ type: "ready" });
+      await emit(start);
+      expect(answerTo(files)).toMatch(/^Nothing has changed\n/);
+      expect(answerTo(files)).toContain(said);
+      await emit(reply());
+      expect(started).toEqual([]);
+    });
+  });
+
+  test("the Skill lists the commands in its help, and shows only what Skill Relay answered", async () => {
     const { agent } = await open();
     const [instructions, help] = agent.installs[0].text.split("## Help");
-    for (const command of ["done", "skip"]) expect(help).toContain(`\`/skill-relay ${command}\``);
+    for (const command of ["done", "skip", "start"]) expect(help).toContain(`\`/skill-relay ${command}\``);
     expect(instructions).toContain(ANSWER);
     // Each session looks for its own answer.
     expect(instructions).toContain("`## <session>`");

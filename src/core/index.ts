@@ -10,12 +10,12 @@ import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
 import { ANSWER_FILE, numberedFile, PROGRESS_FILE, ProgressFiles, RUNS_FILE } from "./progressFiles";
-import { listAnswers, listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions, readEndCommand, tellEnded } from "./progressList";
+import { listAnswers, listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions, readStepCommand, tellEnded } from "./progressList";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
 import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
-import type { QuestionRoundPattern, SkillPack, Step, Workflow } from "./skillPack";
+import { stepName, type QuestionRoundPattern, type SkillPack, type Workflow } from "./skillPack";
 import { findInstalled, isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
 import { SkillStarts } from "./skillStarts";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
@@ -293,6 +293,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const replying = new Set<string>();
   /** By session: what became of its command that was to end a Step, until the Agent has replied with it. */
   const answers = new Map<string, string>();
+  /** By session: the Step to start once the Agent has replied there. */
+  const startsToCome = new Map<string, { runId: string; stepId: string }>();
 
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
@@ -402,12 +404,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     if (finished) for (const listener of finishListeners) listener(finished);
   };
 
-  /** Ends the current Step of the session's Run, or else of the active one, as its buttons do, and has the Agent tell. */
-  const endStep = async (state: EndState, session: string): Promise<void> => {
+  /** Does what the user typed for the session's Run, or else for the active one, and has the Agent tell what `act` says of it. */
+  const followCommand = async (session: string, act: (runId: string) => Promise<string | undefined>): Promise<void> => {
     // What happens next, such as the next Step's start, comes after it.
     const release = events.hold();
     let runId: string | undefined;
-    let ended: Step | undefined;
     const tell = (outcome: string) => {
       // The Agent has replied without it.
       if (!replying.has(session)) return;
@@ -417,16 +418,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     };
     try {
       runId = await starts.runForCommand(session);
-      if (runId !== undefined) {
-        notices.needsNoSession(runId);
-        await updateRun(runId, (run, workflow) => {
-          const position = positionOf(run, workflow);
-          if (position.at !== "step") return run;
-          ended = position.step;
-          return finishStep(run, workflow, ended.id, state);
-        });
-      }
-      tell(ended ? tellEnded(ended, state, translate) : translate("Nothing has changed"));
+      tell((runId !== undefined && (await act(runId))) || translate("Nothing has changed"));
     } catch (error) {
       tell(translate("Nothing has changed: {0}", messageOf(error)));
       throw error;
@@ -435,9 +427,43 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     }
   };
 
+  /** Ends the current Step, as its buttons do. */
+  const endStep = async (runId: string, state: EndState): Promise<string | undefined> => {
+    let outcome: string | undefined;
+    notices.needsNoSession(runId);
+    await updateRun(runId, (run, workflow) => {
+      const position = positionOf(run, workflow);
+      if (position.at !== "step") return run;
+      outcome = tellEnded(position.step, state, translate);
+      return finishStep(run, workflow, position.step.id, state);
+    });
+    return outcome;
+  };
+
+  /** Has the current Step started once the Agent has replied: what is typed there before could get in the way of the reply. */
+  const planStart = async (runId: string, session: string): Promise<string | undefined> => {
+    let outcome: string | undefined;
+    // Changes nothing, but goes by what the Run's file says now.
+    await updateRun(runId, (run, workflow) => {
+      const position = positionOf(run, workflow);
+      // The Agent may have replied already, without an answer.
+      if (position.at !== "step" || !replying.has(session)) return run;
+      starts.offerSession(runId, session);
+      startsToCome.set(session, { runId, stepId: position.step.id });
+      const text =
+        starts.sessionOf(runId) === session
+          ? "Skill Relay starts {0} once this reply is over. If nothing happens, look at Skill Relay in VS Code"
+          : "Skill Relay starts {0} in the Workflow Run's own session once this reply is over. If nothing happens, look at Skill Relay in VS Code";
+      outcome = translate(text, stepName(position.step, translate));
+      return run;
+    });
+    return outcome;
+  };
+
   /** The Agent's reply with what Skill Relay has to say is over. */
   const replyIsOver = (session: string): void => {
     replying.delete(session);
+    startsToCome.delete(session);
     // The next command must not be answered with it.
     if (answers.delete(session)) publishProgress();
   };
@@ -501,14 +527,17 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       if (showsProgress) {
         replying.add(session);
         if (startedBy !== "user" || !args) return;
-        const state = readEndCommand(args);
-        return state ? endStep(state, session) : switchRun(args, session);
+        const command = readStepCommand(args);
+        if (!command) return switchRun(args, session);
+        return followCommand(session, (runId) => (command === "start" ? planStart(runId, session) : endStep(runId, command)));
       }
     }
     if (event.type === "userMessage") replyIsOver(session);
     if (event.type === "agentMessage" && replying.has(session)) {
-      if (event.endsTurn) replyIsOver(session);
-      return;
+      if (!event.endsTurn) return;
+      const start = startsToCome.get(session);
+      replyIsOver(session);
+      return start && starts.startSkill(start.runId, start.stepId, { anew: false });
     }
     if (event.type === "skillStarted") return starts.followStart(event);
     const runId = starts.runOf(session);

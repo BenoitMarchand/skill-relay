@@ -122,6 +122,11 @@ export class SkillStarts {
     this.sessions.unlink(runId);
   }
 
+  /** The user wants to go on with the Run in this session: it is the Run's if it has none, or one that has ended. */
+  offerSession(runId: string, session: string): void {
+    if (this.sessions.needsOne(runId)) this.sessions.link(runId, session);
+  }
+
   /** Starts the Skill of the Step in progress, in a new session if `anew`. What goes wrong is told in a notice. */
   async startSkill(runId: string, stepId: string, { anew }: { anew: boolean }): Promise<void> {
     const { translate, notices } = this.deps;
