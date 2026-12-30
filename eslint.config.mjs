@@ -17,4 +17,14 @@ export default tseslint.config(
       "no-restricted-imports": ["error", { paths: [{ name: "vscode", message: "The Core must not depend on VS Code." }] }],
     },
   },
+  {
+    // What the page decides about its start form can be tested without a browser.
+    files: ["src/webview/startForm.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { paths: ["react", "react-dom", "@xyflow/react", "vscode"].map((name) => ({ name, message: "Keep this in main.tsx: startForm.ts must not need a browser or VS Code." })) },
+      ],
+    },
+  },
 );

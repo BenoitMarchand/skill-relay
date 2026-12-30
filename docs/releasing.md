@@ -8,7 +8,7 @@
 
 ## Working on a ticket
 
-1. Branch from an up-to-date `develop`. Before the first test, list what the user can do at the point that changes, such as starting another Skill by hand. Ask about each outcome that the ticket leaves open and the change makes different.
+1. Branch from an up-to-date `develop`. Before the first test, list what the user can do at the point that changes, such as starting another Skill by hand. Ask about each outcome that the ticket leaves open and the change makes different. When the ticket names an earlier bug, read the commit that fixed it first, and check that the planned tests reach the code where the bug was.
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
 3. Run `npm run check` (lint, types and tests). Then open the PR as a draft: `gh pr create --draft --base develop`. Write its description with the `pr` skill, and put `Closes #<n>` above its template, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
 4. Review against `develop`, by `CODING_STANDARDS.md`. Review the commits that fix its findings too, against the commit reviewed before. For one that only renames or rewords, reading its diff is enough.
