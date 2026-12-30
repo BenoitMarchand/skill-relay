@@ -11,11 +11,13 @@
 1. Branch from an up-to-date `develop`.
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
 3. Run `npm run check` (lint, types and tests). Then open the PR as a draft: `gh pr create --draft --base develop`. Write its description with the `pr` skill, and put `Closes #<n>` above its template, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
-4. Review against `develop`. Review the commits that fix its findings too, against the commit reviewed before. For one that only renames or rewords, reading its diff is enough.
+4. Review against `develop`, by `CODING_STANDARDS.md`. Review the commits that fix its findings too, against the commit reviewed before. For one that only renames or rewords, reading its diff is enough.
 
    Once the fixes are in, run `npm run check-vscode` (see Releasing) when the diff against `develop` touches one of these, even if the code only moved. Their tests don't count.
    - `src/core`: `skillStarts.ts`, `sessionCommands.ts`, `runSessions.ts`, `savedSessions.ts`, `eventQueue.ts`, `workflowRun.ts`, and `handleAgentEvent` or `switchRun` in `index.ts`
    - `src/adapters`: `claudeCode*.ts`, `processes.ts`, `files.ts`
+
+   To retry only its last phase, such as after a mistake in the check itself, run `npm run check-vscode -- 4`. Only a full run counts.
 
    Mark the PR ready (`gh pr ready`) once the review, and `check-vscode` if needed, cover its last code change.
 5. Merging closes those tickets (`.github/workflows/close-tickets.yml`). Check that it did, since tickets blocked by an open one stay blocked. If not: `gh issue close <n> --comment "Merged into develop in #<pr>"`.

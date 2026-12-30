@@ -12,6 +12,14 @@ import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as esbuild from "esbuild";
 
+/** The phases that need nothing from an earlier one. */
+const FIRST_PHASES = ["1", "4"];
+const firstPhase = process.argv[2] ?? "1";
+if (!FIRST_PHASES.includes(firstPhase)) {
+  console.log(`It can only start at phase ${FIRST_PHASES.join(" or ")}: the others go on from the one before.`);
+  process.exit(1);
+}
+
 const TIMEOUT_MS = 240_000;
 const SKILLS = ["alpha", "beta", "gamma", "delta"];
 
@@ -32,7 +40,7 @@ write(join(project, ".claude", "settings.json"), JSON.stringify({ model: "haiku"
 const steps = SKILLS.map((name, i) => ({ id: name, skill: name, ...(SKILLS[i + 1] && { next: SKILLS[i + 1] }) }));
 // JSON is YAML too.
 write(join(project, ".skill-relay", "packs", "check.yaml"), JSON.stringify({ skills: SKILLS, workflows: [{ id: "check", title: "Check", steps }] }));
-write(join(project, "state.json"), JSON.stringify({ phase: 1 }));
+write(join(project, "state.json"), JSON.stringify({ phase: Number(firstPhase) }));
 write(
   join(extension, "package.json"),
   JSON.stringify({ name: "check", publisher: "skill-relay", version: "0.0.1", engines: { vscode: "^1.90.0" }, main: "./main.js", activationEvents: ["onStartupFinished"] }),
@@ -66,6 +74,7 @@ for (const deadline = Date.now() + TIMEOUT_MS; Date.now() < deadline && !problem
 const report = read();
 console.log(report.trim());
 const passed = /^PASSED$/m.test(report);
+if (passed && firstPhase !== "1") console.log(`The phases before ${firstPhase} were left out: only a full run counts.`);
 if (!passed) console.log(problem ?? (/^FAILED/m.test(report) ? "A Run does NOT go on in its own session as it should." : "It didn't finish in time. Close its window if it is still open."));
 
 // VS Code takes a moment to close and let go of its files.
