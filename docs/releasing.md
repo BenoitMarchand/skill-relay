@@ -10,8 +10,12 @@
 
 1. Branch from an up-to-date `develop`.
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
-3. Run `npm run check` (lint, types and tests), and open the PR as a draft: `gh pr create --draft --base develop`. Put `Closes #<n>` in its description, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
-4. Review against `develop`. Review the commits that fix its findings too, against the commit reviewed before. Mark the PR ready (`gh pr ready`) once a review covers its last code change.
+3. Run `npm run check` (lint, types and tests). Also run `npm run check-vscode` (see Releasing) when the diff touches one of these, even if the code only moved. Their tests don't count.
+   - `src/core`: `skillStarts.ts`, `runSessions.ts`, `savedSessions.ts`, `eventQueue.ts`, `workflowRun.ts`, and `handleAgentEvent` or `switchRun` in `index.ts`
+   - `src/adapters`: `claudeCode*.ts`, `processes.ts`, `files.ts`
+
+   Then open the PR as a draft: `gh pr create --draft --base develop`. Write its description with the `pr` skill, and put `Closes #<n>` above its template, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
+4. Review against `develop`. Review the commits that fix its findings too, against the commit reviewed before, and run `check-vscode` again if they touch the code listed in step 3. Mark the PR ready (`gh pr ready`) once a review covers its last code change.
 5. Merging closes those tickets (`.github/workflows/close-tickets.yml`). Check that it did, since tickets blocked by an open one stay blocked. If not: `gh issue close <n> --comment "Merged into develop in #<pr>"`.
 6. Pull into your local `develop`. The hook in `.githooks/post-merge` builds and installs the extension (see Packaging). Then reload the VS Code window.
 
@@ -36,7 +40,7 @@ Only the files listed in `.vscodeignore` are packaged: add there any new file th
 
 ## Releasing
 
-Before a release, and whenever Claude Code changes how it keeps its sessions, run `npm run check-resume` in a terminal. It starts real Claude Code in an empty temporary folder, ends it, resumes the conversation and says whether that works. Then run `npm run check-vscode`, which checks in a real VS Code window that a Run goes on in its session after its terminal was closed and VS Code was reloaded, and that a session that shows up late goes to its own Run. Run that one too for a ticket that changes how sessions are started, resumed or followed. Both use a little of your plan, so neither `npm test` nor CI runs them. If one fails, don't release: Workflow Runs would lose their sessions (`docs/adr/0002-one-session-per-run.md`).
+Before a release, and whenever Claude Code changes how it keeps its sessions, run `npm run check-resume` in a terminal. It starts real Claude Code in an empty temporary folder, ends it, resumes the conversation and says whether that works. Then run `npm run check-vscode`, which checks in a real VS Code window that a Run goes on in its session after its terminal was closed and VS Code was reloaded, and that a session that shows up late goes to its own Run. Both use a little of your plan, so neither `npm test` nor CI runs them. If one fails, don't release: Workflow Runs would lose their sessions (`docs/adr/0002-one-session-per-run.md`).
 
 1. On an up-to-date `develop` with passing CI and a clean working tree, run `npm version minor` (or `patch`). It updates `package.json` and `package-lock.json`, moves the Unreleased entries under the new version, commits, and creates the tag `v<version>` locally. If it stops with an error, undo the half-done bump with `git restore package.json package-lock.json`, fix the cause and retry.
 2. `git push origin develop`, then open a PR from `develop` into `main`.
