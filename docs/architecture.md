@@ -7,7 +7,7 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
 - **The Core** (`src/core`, entry point `index.ts`) makes every decision: which **Step** a **Workflow Run** is at, which session a **Skill** is started in, what the views show. It knows neither VS Code nor any particular **Agent**. Starting Skills, and which session belongs to which Run, is up to `SkillStarts` (`skillStarts.ts`). What the user types after `/skill-relay` is up to `SessionCommands` (`sessionCommands.ts`). `index.ts` only calls them.
 - **The Agent Adapter** (`src/adapters`) is the only part that knows Claude Code: its files, its commands and the terminals it runs in. The interface it implements, `AgentAdapter`, is in the Core.
 - **The shell** (`src/extension.ts`) connects the Core to VS Code: sidebar, messages, settings, file watchers. VS Code's own messages, such as the offer to delete a finished Run or close its terminal, are here.
-- **The webview** (`src/webview/main.tsx`) draws the `ViewState` that the Core posts, and sends the user's actions back as `FromView` messages. It runs in a page of its own and shares only types with the rest. What becomes of the texts in its start form is decided in `startForm.ts`, which needs no browser.
+- **The webview** (`src/webview/main.tsx`) draws the `ViewState` that the Core posts, and sends the user's actions back as `FromView` messages. It runs in a page of its own and shares only types with the rest. When the draft of the start form's description is cleared, and what a recommended Run gets from the form, is decided in `startForm.ts`, which needs no browser.
 
 ## The user starts a Run
 
