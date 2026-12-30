@@ -54,7 +54,7 @@ async function openPage() {
       sent.push(message);
       const answer = view.receive(message);
       answers.push(answer);
-      // It may fail before `answered` looks at it, which is where a test gets the error.
+      // It may fail before `answered` looks at it, which each test ends with, and which passes the error on.
       answer.catch(() => {});
     },
     getState: () => kept,
@@ -85,13 +85,19 @@ async function openPage() {
         Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")!.set!.call(target, text);
         target!.dispatchEvent(new Event("input", { bubbles: true }));
       }),
+    showWorkflow: async (title: string) => {
+      await click(button(title));
+      await answered();
+      expect(document.querySelector("header h2")?.textContent).toBe(title);
+    },
     submit: () => click(document.querySelector<HTMLElement>("header form button")!),
   };
 }
 
 describe("The start form", () => {
   test("is empty for the next Run, also when the state is posted while the Run is still being saved", async () => {
-    const { repo, posted, answered, click, emit, description, type, submit } = await openPage();
+    const { repo, posted, answered, description, emit, showWorkflow, submit, ticket, type } = await openPage();
+    await type(ticket(), "4");
     await type(description(), "Login fails");
     const { reached, save } = holdSaving(repo);
     await submit();
@@ -99,18 +105,17 @@ describe("The start form", () => {
     const before = posted.length;
     await emit({ type: "running", running: true });
     expect(posted.length).toBeGreaterThan(before);
-    expect(description()?.value).toBe("Login fails");
+    expect([ticket()?.value, description()?.value]).toEqual(["4", "Login fails"]);
 
     save();
     await answered();
     expect(description()).toBeNull();
-    await click(button("Refactor"));
-    await answered();
-    expect(description()?.value).toBe("");
+    await showWorkflow("Refactor");
+    expect([ticket()?.value, description()?.value]).toEqual(["", ""]);
   });
 
   test("still holds the Ticket and the description when the Ticket is rejected, also for another Workflow", async () => {
-    const { answered, click, description, submit, ticket, type } = await openPage();
+    const { answered, description, showWorkflow, submit, ticket, type } = await openPage();
     await type(ticket(), "four");
     await type(description(), "Login fails");
     await submit();
@@ -118,21 +123,18 @@ describe("The start form", () => {
     expect(document.querySelector("header [role=alert]")?.textContent).toBe("The Ticket must be a number or a web address");
     expect([ticket()?.value, description()?.value]).toEqual(["four", "Login fails"]);
 
-    await click(button("Refactor"));
-    await answered();
-    expect(document.querySelector("header h2")?.textContent).toBe("Refactor");
+    await showWorkflow("Refactor");
     expect([ticket()?.value, description()?.value]).toEqual(["four", "Login fails"]);
   });
 
   test("still holds the description when the Run can't be saved, also for another Workflow", async () => {
-    const { repo, answered, click, description, submit, type } = await openPage();
+    const { repo, answered, description, showWorkflow, submit, type } = await openPage();
     await type(description(), "Login fails");
     repo.write = () => Promise.reject(new Error("disk full"));
     await submit();
     await expect(answered()).rejects.toThrow("disk full");
     expect(description()?.value).toBe("Login fails");
-    await click(button("Refactor"));
-    await answered();
+    await showWorkflow("Refactor");
     expect(description()?.value).toBe("Login fails");
   });
 
@@ -147,6 +149,7 @@ describe("The start form", () => {
     await type(description(), "Login fails");
 
     await click(button("Start Workflow Run", document.querySelector(".options")!));
+    await answered();
     expect(sent.at(-1)).toEqual({ type: "startRun", workflowId: "refactor", ticket: "4", description: "Login fails" });
   });
 });
