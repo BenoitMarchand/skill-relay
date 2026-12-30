@@ -4,7 +4,7 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
 
 ## Parts
 
-- **The Core** (`src/core`, entry point `index.ts`) makes every decision: which **Step** a **Workflow Run** is at, which session a **Skill** is started in, what the views show. It knows neither VS Code nor any particular **Agent**.
+- **The Core** (`src/core`, entry point `index.ts`) makes every decision: which **Step** a **Workflow Run** is at, which session a **Skill** is started in, what the views show. It knows neither VS Code nor any particular **Agent**. Starting Skills, and which session belongs to which Run, is up to `SkillStarts` (`skillStarts.ts`): `index.ts` only calls it.
 - **The Agent Adapter** (`src/adapters`) is the only part that knows Claude Code: its files, its commands and the terminals it runs in. The interface it implements, `AgentAdapter`, is in the Core.
 - **The shell** (`src/extension.ts`) connects the Core to VS Code: sidebar, messages, settings, file watchers. VS Code's own messages, such as the offer to delete a finished Run, are here.
 - **The webview** (`src/webview/main.tsx`) draws the `ViewState` that the Core posts, and sends the user's actions back as `FromView` messages. It runs in a page of its own and shares only types with the rest.
@@ -12,7 +12,7 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
 ## The user starts a Step
 
 1. The webview sends `startSkill` when the Run has a session of its own, and `startInNewSession` when it has none.
-2. The Core checks that the Run is at that Step, finds the installed Skill, and goes on in the Run's own session (`continueSession`). A Run without one always gets a new session (`startNew`), whatever others are open. The terminal opened for either is named after the Run (`nameRun` in `workflowRun.ts`). Only the first Step's Skill is told what the work is about (`aboutWork` in `workflowRun.ts`).
+2. The Core (`SkillStarts`) checks that the Run is at that Step, finds the installed Skill, and goes on in the Run's own session (`continueSession`). A Run without one always gets a new session (`startNew`), whatever others are open. The terminal opened for either is named after the Run (`nameRun` in `workflowRun.ts`). Only the first Step's Skill is told what the work is about (`aboutWork` in `workflowRun.ts`).
 3. The Adapter turns the Skill into a command. For a Run's own session, `claudeCodeTerminal.ts` looks for the terminal that runs it, and types the command there. One that has ended is resumed in a new terminal. One that is open outside VS Code's terminals isn't, since that would open the same conversation twice: the command goes to the clipboard.
    A new session that doesn't show up in time counts as unconfirmed, with the command on the clipboard.
 4. The result comes back as a `StartResult`. When a session was used, it names that one, which is the Run's from then on. The Core turns a problem into a notice on the Run, with the offer of a new session when its own can't go on.
@@ -23,7 +23,7 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 
 1. Claude Code writes each session to a transcript. `claudeCodeSession.ts` polls these files and turns their entries into `AgentEvent`s. `claudeCodeRunning.ts` reads the notes that Claude Code keeps on its running processes, and tells whether it runs in this project.
 2. `handleAgentEvent` in the Core applies each event to the Run that its session belongs to: a started Skill moves it (`stepDetection.ts`), and a message may hold a **Question Round** (`openRounds.ts`) or a **Workflow Recommendation** (`recommendation.ts`).
-3. A session that belongs to no Run changes none, until the user starts one of the active Run's Skills there while that Run has no session, or one that has ended. The session is then that Run's. One that shows up late, in a terminal opened for another Run, is that Run's instead: the Adapter tells (`openedFor`), and later events wait for its answer in an `EventQueue`. `/skill-relay <number>` does the same on request. `RunSessions` decides this, `SavedSessions` keeps it for the next time VS Code runs, and a finished Run gives its session up.
+3. A session that belongs to no Run changes none, until the user starts one of the active Run's Skills there while that Run has no session, or one that has ended. The session is then that Run's. One that shows up late, in a terminal opened for another Run, is that Run's instead: the Adapter tells (`openedFor`), and later events wait for its answer in an `EventQueue`. `/skill-relay <number>` does the same on request. `SkillStarts` decides this, `RunSessions` holds the links, `SavedSessions` keeps them for the next time VS Code runs, and a finished Run gives its session up.
 4. `RunStore` saves the Run, and the Core posts the new state to every view.
 
 ## What is kept where
