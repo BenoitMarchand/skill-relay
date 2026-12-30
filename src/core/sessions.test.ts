@@ -644,6 +644,19 @@ describe("Reading a recommendation while Runs go on", () => {
     expect(shown().request).toMatchObject({ recommendation: { raw: "What is broken?" } });
   });
 
+  test("once the reply is there, no other session is taken for the one with the request", async () => {
+    const { forNoRun, types, writes, asks, leaveRun, shown } = await openTwoRuns();
+    await leaveRun();
+    await forNoRun["a recommendation"]();
+    await writes("s3");
+    await writes("s1");
+    await asks("s3", "What is broken?");
+    await types("s3", "implement");
+    await writes("s1");
+    await asks("s1", "Done.");
+    expect(shown().request).toMatchObject({ recommendation: { raw: "What is broken?" } });
+  });
+
   test("a session that has become a Run's after its reply isn't waited for any more", async () => {
     const { forNoRun, types, writes, asks, leaveRun, shown } = await openTwoRuns();
     await leaveRun();

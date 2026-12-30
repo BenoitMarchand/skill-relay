@@ -164,9 +164,9 @@ export class Recommendations {
   /** Call when a Run has got a session. That may only happen after its first message, which was then taken for the request. */
   runGotSession(): void {
     if (!this.waiting || this.session === undefined || !this.isOfRun(this.session)) return;
-    this.session = [...this.wrote].find((session) => !this.isOfRun(session));
     // With a reply there already, that message was a follow-up, not the request.
     this.waiting = this.reply === undefined;
+    this.session = this.waiting ? [...this.wrote].find((session) => !this.isOfRun(session)) : undefined;
   }
 
   /** Whether the message is a reply to the request. */
