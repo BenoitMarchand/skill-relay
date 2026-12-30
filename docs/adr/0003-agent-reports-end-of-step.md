@@ -26,5 +26,6 @@ The Step is then marked as finished without asking, since that is easy to undo. 
 
 - It needs a Session that Skill Relay launched (ADR 0002). In one that the user opened, they can ask for a suggestion with `/skill-relay next`.
 - The Agent may forget to report, or report too early. So the user can always do without: by marking the Step themselves, by asking for a suggestion, or by going on in the conversation, which puts the Step back in progress.
-- How reliably the Agent reports, also in long or resumed conversations, is still to be tried out. If it isn't good enough, this decision has to be looked at again.
+- How reliably the Agent reports was tried out with Claude Code 2.1.358 (#75), also in long and resumed conversations: well enough to go on. `npm run check-reports` tries it again. Should it get worse, this decision has to be looked at again.
+- Claude Code records the system prompt with the conversation. One that is resumed keeps the instruction it was launched with, until the conversation is compacted, even when it is given another.
 - Each supported Agent needs a way to receive an instruction at launch, or has to do without suggestions.
