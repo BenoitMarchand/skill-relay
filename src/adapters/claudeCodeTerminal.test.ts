@@ -23,6 +23,7 @@ const ENDED = 999;
 /** Could run something in a shell. */
 const NAME = 'Bug fix: "$(run)"';
 const workOf = (about?: string, runId = "run"): Work => ({ runId, name: NAME, ...(about && { about }) });
+const anyIsFree = () => true;
 const ANSWERS = "Q1) One\nand more\nQ2) Two";
 
 let configDir: string;
@@ -69,10 +70,11 @@ const sessionsNow = (): string => {
 };
 const MINE = "3c5ae0ed-5e2b-49d4-afa3-fead2f836d03";
 /** The conversation was saved, as it is from its first message on. */
-const saveTranscript = (session = MINE) => {
+const saveTranscript = (session = MINE, clearedFrom?: string) => {
   const folder = join(configDir, "projects", projectDir().replace(/[^a-zA-Z0-9]/g, "-"));
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, `${session}.jsonl`), "{}\n");
+  const origin = clearedFrom && { type: "derived-from", sessions: [{ id: clearedFrom, via: "clear" }] };
+  writeFileSync(join(folder, `${session}.jsonl`), `${JSON.stringify(origin ?? {})}\n`);
 };
 /** Records everything typed, with Enter as `\r` like VS Code does. */
 const fakeTerminal = (processId: number | undefined) => {
@@ -167,7 +169,7 @@ describe("Which session is used", () => {
   }
   type Situation = [
     situation: string,
-    /** The session that the call names. */
+    /** The session of the Run that `continueSession` is for. Any other belongs to none. */
     known: string | undefined,
     prepare: (world: World) => unknown,
     /** The situation that this has to lead to, as `sessionsNow` tells it. */
@@ -183,21 +185,25 @@ describe("Which session is used", () => {
     ["one runs in a terminal", undefined, () => running("only"), "only in a terminal", { startSkill: "typed into only", ask: "typed into only" }],
     ["one runs in a terminal, one outside", undefined, () => (running("only"), running("outside", OUTSIDE)), "only in a terminal, outside outside", { startSkill: "typed into only", ask: "typed into only" }],
     ["one runs in a terminal, and one of another project in the other", undefined, () => (running("only"), running("theirs", OTHER_CLAUDE, inAnotherProject())), "only in a terminal, theirs in a terminal in elsewhere", { startSkill: "typed into only", ask: "typed into only" }],
-    ["several run in terminals", undefined, () => (running("one"), running("two", OTHER_CLAUDE)), "one in a terminal, two in a terminal", { startSkill: "clipboard", ask: "clipboard" }],
+    ["several run in terminals", undefined, () => (running("one"), running("two", OTHER_CLAUDE)), "one in a terminal, two in a terminal", { startSkill: "launched", ask: "launched" }],
     ["one runs only outside", undefined, () => running("outside", OUTSIDE), "outside outside", { startSkill: "launched", ask: "launched" }],
     ["one runs only in another project", undefined, () => running("theirs", CLAUDE, inAnotherProject()), "theirs in a terminal in elsewhere", { startSkill: "launched", ask: "launched" }],
-    ["Claude Code doesn't note down its sessions", undefined, nothingNoted, "nothing noted", { startSkill: "clipboard", ask: "clipboard" }],
-    ["the processes can't be looked up", undefined, () => (running("only"), lookupFails()), "only in a terminal, lookup fails", { startSkill: "clipboard", ask: "clipboard", startNew: "launched and clipboard (unconfirmed)" }],
+    ["Claude Code doesn't note down its sessions", undefined, nothingNoted, "nothing noted", { startSkill: "launched", ask: "launched" }],
+    ["the processes can't be looked up", undefined, () => (running("only"), lookupFails()), "only in a terminal, lookup fails", { startSkill: "launched and clipboard (unconfirmed)", ask: "launched and clipboard (unconfirmed)", startNew: "launched and clipboard (unconfirmed)" }],
 
-    ["the known one runs in a terminal, with others around", MINE, () => (running(MINE), running("other", OTHER_CLAUDE), running("outside", OUTSIDE)), `${MINE} in a terminal, other in a terminal, outside outside`, { startSkill: `typed into ${MINE}`, ask: `typed into ${MINE}`, continueSession: `typed into ${MINE}` }],
-    ["the known one has moved to another folder, and one runs outside", MINE, () => (running(MINE, CLAUDE, join(projectDir(), "packages")), running("outside", OUTSIDE)), `${MINE} in a terminal in packages, outside outside`, { startSkill: `typed into ${MINE}`, ask: `typed into ${MINE}`, continueSession: `typed into ${MINE}` }],
+    ["the known one runs in a terminal, with others around", MINE, () => (running(MINE), running("other", OTHER_CLAUDE), running("outside", OUTSIDE)), `${MINE} in a terminal, other in a terminal, outside outside`, { startSkill: "typed into other", ask: "typed into other", continueSession: `typed into ${MINE}` }],
+    ["only the known one runs", MINE, () => running(MINE), `${MINE} in a terminal`, { startSkill: "launched", ask: "launched", continueSession: `typed into ${MINE}` }],
+    ["the known one was cleared, which nobody was told yet", MINE, () => (running("cleared"), saveTranscript("cleared", MINE)), "cleared in a terminal", { startSkill: "launched", ask: "launched" }],
+    ["the known one was cleared twice, which nobody was told yet", MINE, () => (running("cleared"), saveTranscript("cleared", "between"), saveTranscript("between", MINE)), "cleared in a terminal", { startSkill: "launched", ask: "launched" }],
+    ["one of nobody's was cleared", MINE, () => (running("cleared"), saveTranscript("cleared", "between")), "cleared in a terminal", { startSkill: "typed into cleared", ask: "typed into cleared" }],
+    ["the known one has moved to another folder, and one runs outside", MINE, () => (running(MINE, CLAUDE, join(projectDir(), "packages")), running("outside", OUTSIDE)), `${MINE} in a terminal in packages, outside outside`, { startSkill: "launched", ask: "launched", continueSession: `typed into ${MINE}` }],
     ["the known one runs outside", MINE, () => running(MINE, OUTSIDE), `${MINE} outside`, { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
-    ["the known one runs outside, another in a terminal", MINE, () => (running(MINE, OUTSIDE), running("other")), `other in a terminal, ${MINE} outside`, { startSkill: "launched", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
+    ["the known one runs outside, another in a terminal", MINE, () => (running(MINE, OUTSIDE), running("other")), `other in a terminal, ${MINE} outside`, { startSkill: "typed into other", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
     ["the known one runs in the background, started from a terminal", MINE, () => (runningInBackground(MINE, CLAUDE), running("outside", OUTSIDE)), `${MINE} in the background of a terminal, outside outside`, { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
-    ["the known one runs in the background, another in a terminal", MINE, () => (runningInBackground(MINE, OUTSIDE), running("other")), `other in a terminal, ${MINE} in the background`, { startSkill: "launched", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
+    ["the known one runs in the background, another in a terminal", MINE, () => (runningInBackground(MINE, OUTSIDE), running("other")), `other in a terminal, ${MINE} in the background`, { startSkill: "typed into other", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],
     ["the known one has ended", MINE, noneRuns, "none", { startSkill: "launched", ask: "launched", continueSession: "resumed" }],
     ["the known one has ended, another runs in a terminal", MINE, () => running("other"), "other in a terminal", { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
-    ["the known one has ended, several run in terminals", MINE, () => (running("one"), running("two", OTHER_CLAUDE)), "one in a terminal, two in a terminal", { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
+    ["the known one has ended, several run in terminals", MINE, () => (running("one"), running("two", OTHER_CLAUDE)), "one in a terminal, two in a terminal", { startSkill: "launched", ask: "launched", continueSession: "resumed" }],
     ["the known one has ended without cleaning up", MINE, () => (running(MINE, ENDED), running("other", OTHER_CLAUDE)), `other in a terminal, ${MINE} ended`, { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
     ["another program has got the known one's process id", MINE, () => (running(MINE, CLAUDE, projectDir(), Date.now() - 3_600_000), running("other", OTHER_CLAUDE)), `${MINE} replaced by another program, other in a terminal`, { startSkill: "typed into other", ask: "typed into other", continueSession: "resumed" }],
     ["the known one is still being resumed", MINE, async (world) => {
@@ -206,8 +212,8 @@ describe("Which session is used", () => {
       await world.adapter.continueSession(MINE, skill, workOf());
     }, "none, one being resumed", { startSkill: "launched", ask: "launched", continueSession: "clipboard (unconfirmed)" }],
     ["Claude Code refuses to resume the known one", MINE, (world) => (noneRuns(), (world.whenResuming = "refuses")), "none", { continueSession: "resumed (lost)" }],
-    ["Claude Code doesn't note down the known one", MINE, nothingNoted, "nothing noted", { startSkill: "clipboard", ask: "clipboard", continueSession: "resumed" }],
-    ["the known one runs, but the processes can't be looked up", MINE, () => (running(MINE), lookupFails()), `${MINE} in a terminal, lookup fails`, { startSkill: "clipboard", ask: "clipboard", continueSession: "clipboard", startNew: "launched and clipboard (unconfirmed)" }],
+    ["Claude Code doesn't note down the known one", MINE, nothingNoted, "nothing noted", { startSkill: "launched", ask: "launched", continueSession: "resumed" }],
+    ["the known one runs, but the processes can't be looked up", MINE, () => (running(MINE), lookupFails()), `${MINE} in a terminal, lookup fails`, { startSkill: "launched and clipboard (unconfirmed)", ask: "launched and clipboard (unconfirmed)", continueSession: "clipboard", startNew: "launched and clipboard (unconfirmed)" }],
   ];
 
   describe.each(situations)("when %s", (_, known, prepare, reached, expected) => {
@@ -239,9 +245,10 @@ describe("Which session is used", () => {
       const typedWhileResuming = resuming.map(({ typed }) => typed.length);
       expect(sessionsNow() + resuming.map(() => ", one being resumed").join("")).toBe(reached);
 
+      const isFree = (session: string) => session !== known;
       const result = await {
-        startSkill: () => adapter.startSkill(skill, known),
-        ask: () => adapter.ask(instructions, "Fix it", known),
+        startSkill: () => adapter.startSkill(skill, isFree),
+        ask: () => adapter.ask(instructions, "Fix it", isFree),
         continueSession: () => adapter.continueSession(known!, skill, workOf()),
         startNew: () => adapter.startNew(skill, workOf()),
       }[call]!();
@@ -256,7 +263,7 @@ describe("Which session is used", () => {
       expect(did + (saysMore ? ` (${result})` : "")).toBe(outcome);
 
       if (typeof result === "object") expect(result.session).toBe(typedInto[0] ?? (outcome === "resumed" ? MINE : "new"));
-      if (call === "ask") expect(result).toBe(copied.length > 0 ? "clipboard" : "session");
+      if (call === "ask") expect(result).toBe(copied.length > 0 ? "unconfirmed" : "session");
       expect(opened.map(({ cwd }) => cwd)).toEqual(opened.map(projectDir));
       expect(resuming.map(({ typed }) => typed.length)).toEqual(typedWhileResuming);
       expect(copied).toEqual(copied.map(() => (call === "ask" ? "Do it.\n\n## The request\n\nFix it" : "/team:tdd")));
@@ -272,23 +279,23 @@ describe("Which session is used", () => {
 
 describe("Starting a Skill in Claude Code", () => {
   const tdd = { name: "tdd", namespace: "team" };
-  const start = async (session: string | undefined, terminals: ReturnType<typeof fakeTerminal>[], skill: InstalledSkill = tdd) => {
+  const start = async (terminals: ReturnType<typeof fakeTerminal>[], skill: InstalledSkill = tdd) => {
     const { adapter, copied } = adapterFor(terminals);
-    return { sentTo: await adapter.startSkill(skill, session), copied };
+    return { sentTo: await adapter.startSkill(skill, anyIsFree), copied };
   };
   const typedCommand = (command: string) => [`\x1b[200~${command}\x1b[201~`, "\r"];
 
   test("its command is typed into the terminal running the session", async () => {
     running("mine");
     const terminal = fakeTerminal(SHELL);
-    expect(await start("mine", [terminal])).toEqual({ sentTo: { session: "mine" }, copied: [] });
+    expect(await start([terminal])).toEqual({ sentTo: { session: "mine" }, copied: [] });
     expect(terminal.typed).toEqual(typedCommand("/team:tdd"));
   });
 
   test("a Skill without a namespace goes by its name alone", async () => {
     running("mine");
     const terminal = fakeTerminal(SHELL);
-    await start("mine", [terminal], { name: "tdd" });
+    await start([terminal], { name: "tdd" });
     expect(terminal.typed).toEqual(typedCommand("/tdd"));
   });
 
@@ -437,6 +444,48 @@ describe("Telling which Run a session's terminal was opened for", () => {
   });
 });
 
+describe("A new terminal opened for a Run", () => {
+  const tdd = { name: "tdd", namespace: "team" };
+  /** Which sessions `isFree` is asked about, with the Run that each one's terminal was opened for. */
+  const askedAbout = async (adapter: AgentAdapter, whenAsked = () => {}) => {
+    const asked: unknown[][] = [];
+    await adapter.startSkill(tdd, (...about) => (asked.push(about), whenAsked(), true));
+    return asked;
+  };
+
+  test("whoever looks for a free session learns of the Run, once a session shows up there late", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const terminals: ReturnType<typeof fakeTerminal>[] = [];
+    const { adapter } = adapterFor(terminals, () => (terminals.push(fakeTerminal(SHELL)), terminals[0]));
+    expect(await adapter.startNew(tdd, workOf("#52", "ticket"))).toBe("unconfirmed");
+    running("late");
+    expect(await askedAbout(adapter)).toEqual([["late", "ticket"]]);
+  });
+
+  test("the same goes while what the work is about is still being typed there", async () => {
+    mkdirSync(join(configDir, "sessions"));
+    const terminals: ReturnType<typeof fakeTerminal>[] = [];
+    let asked: Promise<unknown[][]> | undefined;
+    const { adapter } = adapterFor(terminals, () => {
+      const terminal = fakeTerminal(SHELL);
+      const sendText = (text: string, execute?: boolean): undefined => {
+        terminal.sendText(text, execute);
+        if (terminal.typed.length === 1) running("new");
+        else if (!asked) {
+          // The typing isn't done before the answer is there.
+          vi.setTimerTickMode("manual");
+          asked = askedAbout(adapter, () => void vi.setTimerTickMode("nextTimerAsync"));
+        }
+      };
+      terminals.push({ ...terminal, sendText });
+      return terminals[0];
+    });
+    expect(await adapter.startNew(tdd, workOf("#52", "ticket"))).toEqual({ session: "new" });
+    expect(await asked).toEqual([["new", "ticket"]]);
+    expect(await askedAbout(adapter)).toEqual([["new", undefined]]);
+  });
+});
+
 describe("Telling which sessions are open", () => {
   // They poll without end.
   beforeEach(() => void vi.useRealTimers());
@@ -462,7 +511,7 @@ describe("Launching Claude Code", () => {
       opened.push({ cwd, typed: terminal.typed });
       return { ...terminal, sendText: (text) => (terminal.sendText(text), whenTyped()) };
     }, remoteControl);
-    return { result: await adapter.launch(skill), opened, copied };
+    return { result: await adapter.startSkill(skill, anyIsFree), opened, copied };
   };
   const tdd = { name: "tdd", namespace: "team" };
 
@@ -492,25 +541,18 @@ describe("Launching Claude Code", () => {
     expect(await launch(tdd)).toMatchObject({ result: "unconfirmed", opened: [{}], copied: ["/team:tdd"] });
   });
 
-  test("a session that has started in the meantime is used instead", async () => {
-    running("only");
-    const terminal = fakeTerminal(SHELL);
-    expect(await launch(tdd, undefined, [terminal])).toMatchObject({ result: { session: "only" }, opened: [] });
-    expect(terminal.typed).toHaveLength(2);
-  });
-
   test("when another session starts at the same moment, the one in the new terminal is named", async () => {
     mkdirSync(join(configDir, "sessions"));
     const opened = fakeTerminal(SHELL);
     const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => (running("theirs", OUTSIDE), running("new")) }));
-    expect(await adapter.launch(tdd)).toEqual({ session: "new" });
+    expect(await adapter.startSkill(tdd, anyIsFree)).toEqual({ session: "new" });
   });
 
   test("a session that the user starts elsewhere meanwhile isn't taken for the launched one", async () => {
     mkdirSync(join(configDir, "sessions"));
     const opened = fakeTerminal(OTHER_SHELL);
     const { adapter } = adapterFor([], () => ({ ...opened, sendText: () => running("theirs") }));
-    expect(await adapter.launch(tdd)).toBe("unconfirmed");
+    expect(await adapter.startSkill(tdd, anyIsFree)).toBe("unconfirmed");
   });
 
   test("a Skill's name can't run anything else in the shell", async () => {
@@ -574,15 +616,15 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
   test("they are installed as a Skill, and only written again when they change", async () => {
     running("mine");
     const { adapter } = adapterFor([fakeTerminal(SHELL)]);
-    await adapter.ask(instructions, REQUEST, "mine");
+    await adapter.ask(instructions, REQUEST, anyIsFree);
     expect(readFileSync(skillFile(), "utf8")).toMatch(
       /^---\nname: relay-ask\ndescription: "Says \\"hi\\": always"\ndisable-model-invocation: true\n---\n[^]*\nDo it\.\n$/,
     );
     writeFileSync(skillFile(), readFileSync(skillFile(), "utf8"));
     utimesSync(skillFile(), 1, 1);
-    await adapter.ask(instructions, REQUEST, "mine");
+    await adapter.ask(instructions, REQUEST, anyIsFree);
     expect(statSync(skillFile()).mtimeMs).toBe(1000);
-    await adapter.ask({ ...instructions, text: "Do more." }, REQUEST, "mine");
+    await adapter.ask({ ...instructions, text: "Do more." }, REQUEST, anyIsFree);
     expect(readFileSync(skillFile(), "utf8")).toContain("Do more.");
   });
 
@@ -590,7 +632,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
     running("mine");
     const terminal = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([terminal]);
-    expect(await adapter.ask(instructions, REQUEST, "mine")).toBe("session");
+    expect(await adapter.ask(instructions, REQUEST, anyIsFree)).toBe("session");
     // The command has to be typed: a long paste isn't taken as one. Typed right after a launch, the space gets lost.
     expect(terminal.typed).toEqual(["/relay-ask", pasted(` ${REQUEST}`), "\r"]);
     expect(copied).toEqual([]);
@@ -600,11 +642,11 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
     running("mine");
     const terminal = fakeTerminal(SHELL);
     const { adapter } = adapterFor([terminal]);
-    await adapter.ask(instructions, REQUEST, "mine");
+    await adapter.ask(instructions, REQUEST, anyIsFree);
     terminal.typed.length = 0;
     const later = Date.now() / 1000 + 120;
     utimesSync(skillFile(), later, later);
-    await adapter.ask(instructions, REQUEST, "mine");
+    await adapter.ask(instructions, REQUEST, anyIsFree);
     expect(terminal.typed).toEqual(["Follow these instructions:", pasted(` ${COMPLETE}`), "\r"]);
   });
 
@@ -612,7 +654,7 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
     mkdirSync(join(configDir, "sessions"));
     const opened = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
-    expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("session");
+    expect(await adapter.ask(instructions, REQUEST, anyIsFree)).toBe("session");
     expect(opened.typed).toEqual(["claude\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
     expect(copied).toEqual([]);
   });
@@ -621,14 +663,14 @@ describe("Asking Claude Code with Skill Relay's own instructions", () => {
     mkdirSync(join(configDir, "sessions"));
     const opened = fakeTerminal(SHELL);
     const openTerminal = () => ({ ...opened, sendText: (text: string, execute?: boolean) => (opened.sendText(text, execute), running("new")) });
-    expect(await adapterFor([], openTerminal, true).adapter.ask(instructions, REQUEST, undefined)).toBe("session");
+    expect(await adapterFor([], openTerminal, true).adapter.ask(instructions, REQUEST, anyIsFree)).toBe("session");
     expect(opened.typed).toEqual(["claude --remote-control\r", "/relay-ask", pasted(` ${REQUEST}`), "\r"]);
   });
 
   test("the request is on the clipboard when the launch isn't confirmed", async () => {
     mkdirSync(join(configDir, "sessions"));
     const { adapter, copied } = adapterFor([], () => fakeTerminal(undefined));
-    expect(await adapter.ask(instructions, REQUEST, undefined)).toBe("unconfirmed");
+    expect(await adapter.ask(instructions, REQUEST, anyIsFree)).toBe("unconfirmed");
     expect(copied).toEqual([COMPLETE]);
   });
 });

@@ -17,6 +17,8 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
    A new session that doesn't show up in time counts as unconfirmed, with the command on the clipboard.
 4. The result comes back as a `StartResult`. When a session was used, it names that one, which is the Run's from then on. The Core turns a problem into a notice on the Run, with the offer of a new session when its own can't go on.
 
+A **Workflow Recommendation** and a Skill Pack's setup are for no Run. The Core tells the Adapter which sessions are free (`isFree` in `SkillStarts`), and the Adapter uses the only free one that it can type into (`findFree`), or else opens a new terminal. A session that was just cleared counts as its Run's before the Core has heard of it, since the Adapter also asks about the one it came from.
+
 The Run hasn't moved yet: it moves only when the Agent reports that the Skill started, as below. That is why a Skill typed by hand moves it just as well.
 
 ## The Agent does something

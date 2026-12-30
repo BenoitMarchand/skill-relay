@@ -143,14 +143,15 @@ export class Recommendations {
     }
   }
 
-  /** The first message after the request is taken to be the request. */
-  userWrote(session: string): void {
+  /** The first message after the request is taken to be the request, except in the session of a Run, where it never goes. */
+  userWrote(session: string, runId: string | undefined): void {
     if (!this.waiting) {
       // An answer to a reply without a recommendation, which may still follow.
       if (this.session === session && this.reply && "raw" in this.reply) this.waiting = true;
       else if (this.session === session) this.wroteSince = true;
       return;
     }
+    if (this.session === undefined && runId !== undefined) return;
     this.session ??= session;
     this.notice = undefined;
   }

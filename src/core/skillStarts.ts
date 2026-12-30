@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, ContinueResult, InstalledSkill, Work } from "./index";
+import type { AgentAdapter, AgentEvent, ContinueResult, InstalledSkill, IsFree, Work } from "./index";
 import type { EventQueue } from "./eventQueue";
 import type { Notices } from "./notices";
 import { RunSessions } from "./runSessions";
@@ -100,6 +100,9 @@ export class SkillStarts {
     return this.sessions.runOf(session);
   }
 
+  /** Tells whether a session may be used for something that is no Run's. */
+  readonly isFree: IsFree = (session, openedFor) => this.sessions.runOf(session) === undefined && this.awaitedRun(openedFor) === undefined;
+
   /** The Run that a command typed in this session is about: its own, the one its terminal was opened for, or else the active one. */
   async runForCommand(session: string): Promise<string | undefined> {
     const { adapter, runs } = this.deps;
@@ -168,15 +171,10 @@ export class SkillStarts {
     });
   }
 
-  /**
-   * Starts a pack's setup Skill, for no Run: in this session if the Agent runs, or else in one it is launched for. Yields
-   * what the user should know, if anything.
-   */
-  async startSetup(name: string, pack: SkillPack, session: string | undefined): Promise<string | undefined> {
+  /** Starts a pack's setup Skill, for no Run. Yields what the user should know, if anything. */
+  async startSetup(name: string, pack: SkillPack): Promise<string | undefined> {
     const { adapter } = this.deps;
-    const startIn = this.agentRunning
-      ? this.oneAtATime(async (skill) => toLaunchResult(await adapter.startSkill(skill, session)))
-      : this.oneAtATime(async (skill) => toLaunchResult(await adapter.launch(skill)));
+    const startIn = this.oneAtATime(async (skill) => toLaunchResult(await adapter.startSkill(skill, this.isFree)));
     return (await this.startByName(name, pack, startIn))?.text;
   }
 

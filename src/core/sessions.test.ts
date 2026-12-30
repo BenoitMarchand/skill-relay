@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
-import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type StartResult, type ViewState } from "./index";
+import { createCore, type AgentEvent, type InstalledSkill, type IsFree, type RepoFiles, type StartResult, type ViewState } from "./index";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const skill = (name: string): InstalledSkill => ({ name, namespace: "mattpocock-skills" });
+const SETUP = "setup-matt-pocock-skills";
 const pathOf = (id: string) => `.skill-relay/runs/${id}.yaml`;
 
 /** What a second Run that follows the same Workflow as `ticket` looks like. */
@@ -32,15 +33,19 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
   const openedFor: Record<string, string> = {};
   /** What was started in a Run's own session. */
   const continued: { name: string; session: string }[] = [];
+  /** Where the Adapter was told that a recommendation or a setup may go. */
+  let isFree: IsFree | undefined;
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: fakeAdapter({
-      listSkills: async () => ["implement", "pr", "retro", "diagnosing-bugs", "code-review"].map(skill),
+      listSkills: async () => ["implement", "pr", "retro", "diagnosing-bugs", "code-review", SETUP].map(skill),
       followSession: (listener) => ((emit = listener), () => {}),
       sendAnswers: async (text, session) => (sent.push({ text, session }), "session"),
       startNew: async ({ name }) => (starts.push(name), agent.start()),
       continueSession: async (session, { name }) => (continued.push({ name, session }), agent.start(session)),
       openedFor: async (session) => openedFor[session],
+      startSkill: async (_, free) => ((isFree = free), { session: "s3" }),
+      ask: async (_, __, free) => ((isFree = free), "session"),
     }),
     translate: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])),
     defaultSkillPack,
@@ -65,6 +70,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     await new Promise((resolve) => setTimeout(resolve));
   };
   await open("ticket");
+  await core.refreshSetup();
   return {
     core,
     files,
@@ -95,6 +101,13 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     writes: (session: string) => send({ type: "userMessage", session }),
     asks: (session: string, text: string) => send({ type: "agentMessage", text, endsTurn: true, session }),
     submit: (...answers: string[]) => view.receive({ type: "sendAnswers", roundId: shown().round!.id, answers }),
+    /** Something that is for no Run. Yields which sessions it may use. */
+    forNoRun: {
+      "a recommendation": async () => (await view.receive({ type: "requestWorkflow", text: "Fix it" }), isFree!),
+      "a setup": async () => (await core.runSetup("default"), isFree!),
+    },
+    /** Shows the Workflows instead of a Run. */
+    leaveRun: () => view.receive({ type: "selectWorkflow", workflowId: "bug-fix" }),
     question: () => shown().round?.cards[0].question,
     /** Clicks the first button of the current Step, which starts its Skill. */
     startStep: () => view.receive(shown().graph.nodes.flatMap(({ actions }) => actions ?? [])[0].message),
@@ -531,5 +544,80 @@ describe("Typing a Run's number", () => {
     await asks("s2", "The Run's progress");
     await asks("s2", "Which browser?");
     expect(question()).toBe("Which browser?");
+  });
+});
+
+describe.each([
+  ["a recommendation", "skill-relay-recommend"],
+  ["a setup", SETUP],
+] as const)("Where %s goes", (what, name) => {
+  test("never to a Run's session, whichever Run is active, but to any other", async () => {
+    const { forNoRun, open } = await openLinkedRuns();
+    for (const active of ["bug", "ticket"]) {
+      await open(active);
+      const isFree = await forNoRun[what]();
+      expect(["s1", "s2", "s3"].map((session) => isFree(session))).toEqual([false, false, true]);
+    }
+  });
+
+  test("a session that becomes a Run's while it is looked for isn't free any more", async () => {
+    const { forNoRun, types } = await openTwoRuns();
+    const isFree = await forNoRun[what]();
+    expect(isFree("s1")).toBe(true);
+    await types("s1", "implement");
+    expect(isFree("s1")).toBe(false);
+  });
+
+  test("not to a terminal opened for a Run that has yet to get its session, as long as there is work to do in it", async () => {
+    const { forNoRun, finish } = await openTwoRuns();
+    const isFree = await forNoRun[what]();
+    expect([isFree("late", "ticket"), isFree("late", "deleted")]).toEqual([false, true]);
+    await finish("ticket", "implement", "review", "pr", "retro");
+    expect(isFree("late", "ticket")).toBe(true);
+  });
+
+  test("a cleared session is its Run's as before, and the one that it replaced is nobody's", async () => {
+    const { forNoRun, clears } = await openLinkedRuns();
+    await clears("s1", "cleared");
+    const isFree = await forNoRun[what]();
+    expect([isFree("cleared"), isFree("s1")]).toEqual([false, true]);
+  });
+
+  test("the session it goes to doesn't become the Run's, not even that of an active one without any", async () => {
+    const { forNoRun, writes, types, open, startStep, starts, continued } = await openTwoRuns();
+    await forNoRun[what]();
+    await writes("s3");
+    await types("s3", name);
+    await open("ticket");
+    await startStep();
+    expect([starts, continued]).toEqual([["implement"], []]);
+  });
+});
+
+describe("Reading a recommendation while Runs go on", () => {
+  const block = '```skill-relay-recommendation\n{ "workflow": "refactor", "reason": "It is the design." }\n```';
+
+  test("what the user writes to a Run's session isn't taken for the request", async () => {
+    const { forNoRun, writes, asks, leaveRun, shown } = await openLinkedRuns();
+    await leaveRun();
+    await forNoRun["a recommendation"]();
+    await writes("s1");
+    await asks("s1", "Done.");
+    expect(shown().request?.recommendation).toBeUndefined();
+    await writes("s3");
+    await asks("s3", block);
+    expect(shown().request?.recommendation).toMatchObject({
+      options: [{ title: "Refactor", actions: [{ message: { type: "startRun", description: "Fix it" } }, {}] }],
+    });
+  });
+
+  test("one is still shown when it comes from a Run's session, where the user may have pasted the request", async () => {
+    const { forNoRun, writes, asks, leaveRun, shown } = await openLinkedRuns();
+    await leaveRun();
+    await forNoRun["a recommendation"]();
+    await writes("s1");
+    await asks("s1", block);
+    expect(shown().request).toMatchObject({ recommendation: { options: [{ title: "Refactor" }] } });
+    expect(shown().request?.status).toBeUndefined();
   });
 });

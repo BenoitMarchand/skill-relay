@@ -18,13 +18,13 @@ async function open({ folder = true, files = {} as Record<string, string> } = {}
     write: async (path, text) => void (files[path] = text),
     delete: async (path) => void delete files[path],
   };
-  const asked: { instructions: AgentInstructions; request: string; session?: string }[] = [];
+  const asked: { instructions: AgentInstructions; request: string }[] = [];
   const agent = { ask: async (): Promise<LaunchResult> => "session" };
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: fakeAdapter({
       followSession: (listener) => ((emit = listener), () => {}),
-      ask: (instructions, request, session) => (asked.push({ instructions, request, session }), agent.ask()),
+      ask: (instructions, request) => (asked.push({ instructions, request }), agent.ask()),
     }),
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);
@@ -59,11 +59,10 @@ async function open({ folder = true, files = {} as Record<string, string> } = {}
 }
 
 describe("Asking for a Workflow Recommendation", () => {
-  test("the request goes to the session last heard from, with instructions that list every Workflow", async () => {
-    const { asked, emit, request, shown } = await open();
-    emit({ type: "userMessage", session: "s0" });
+  test("the request goes to the Agent, with instructions that list every Workflow", async () => {
+    const { asked, request, shown } = await open();
     await request("  Login fails\non Safari ");
-    expect(asked).toMatchObject([{ request: "Login fails\non Safari", session: "s0" }]);
+    expect(asked).toMatchObject([{ request: "Login fails\non Safari" }]);
     const { name, text } = asked[0].instructions;
     expect(name).toBe("skill-relay-recommend");
     for (const id of ["new-feature", "build-ticket", "bug-fix", "refactor", "pr-review"]) expect(text).toContain(`\`${id}\``);

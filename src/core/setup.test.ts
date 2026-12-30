@@ -23,13 +23,11 @@ async function open({
   manifest = defaultSkillPack,
   folder = true,
 }: { files?: Record<string, string>; installed?: InstalledSkill[]; manifest?: string; folder?: boolean } = {}) {
-  const started: { skill: InstalledSkill; session?: string }[] = [];
-  const launched: InstalledSkill[] = [];
+  const started: InstalledSkill[] = [];
   const agent = {
     installed,
     listSkills: async (): Promise<InstalledSkill[]> => agent.installed,
     startSkill: async (): Promise<StartResult> => ({ session: "s1" }),
-    launch: async (): Promise<StartResult> => ({ session: "s1" }),
   };
   const repo = {
     list: async () => [],
@@ -42,8 +40,7 @@ async function open({
     adapter: fakeAdapter({
       listSkills: () => agent.listSkills(),
       followSession: (listener) => ((emit = listener), () => {}),
-      startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
-      launch: (skill) => (launched.push(skill), agent.launch()),
+      startSkill: (skill) => (started.push(skill), agent.startSkill()),
     }),
     translate: (message, ...args) => {
       expect(l10nBundle).toHaveProperty([message]);
@@ -65,7 +62,6 @@ async function open({
     files,
     agent,
     started,
-    launched,
     emit: (event: AgentEvent) => emit(event),
     passed: () => Object.fromEntries(core.setupStatus()[0].items.map(({ label, passed }) => [label, passed])),
   };
@@ -169,18 +165,11 @@ describe("Setup status", () => {
 });
 
 describe("Running the Project Setup", () => {
-  test("it starts the pack's setup Skill in the session last heard from", async () => {
+  test.each([true, false])("it starts the pack's setup Skill (the Agent runs: %s)", async (running) => {
     const { core, emit, started } = await open();
-    emit({ type: "userMessage", session: "s1" });
+    emit({ type: "running", running });
     expect(await core.runSetup("default")).toBeUndefined();
-    expect(started).toEqual([{ skill: fromPlugin(SETUP), session: "s1" }]);
-  });
-
-  test("it launches the Agent when it isn't running", async () => {
-    const { core, emit, started, launched } = await open();
-    emit({ type: "running", running: false });
-    expect(await core.runSetup("default")).toBeUndefined();
-    expect([launched, started]).toEqual([[fromPlugin(SETUP)], []]);
+    expect(started).toEqual([fromPlugin(SETUP)]);
   });
 
   test("it tells what the user has to do when the Agent couldn't be reached", async () => {

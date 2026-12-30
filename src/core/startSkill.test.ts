@@ -22,7 +22,6 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
     delete: async (file) => void delete files[file],
   };
   const started: { skill: InstalledSkill; session?: string }[] = [];
-  const launched: InstalledSkill[] = [];
   const anew: InstalledSkill[] = [];
   /** What the terminal of each start in the Run's own or a new session is called. */
   const names: string[] = [];
@@ -30,7 +29,6 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
   const told: (string | undefined)[] = [];
   const agent = {
     startSkill: async (): Promise<StartResult> => ({ session: "s1" }),
-    launch: async (): Promise<StartResult> => ({ session: "s1" }),
     continueSession: async (): Promise<ContinueResult> => ({ session: "s1" }),
     startNew: async (): Promise<StartResult> => ({ session: "s2" }),
   };
@@ -39,8 +37,7 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
     adapter: fakeAdapter({
       listSkills: async () => installed,
       followSession: (listener) => ((emit = listener), () => {}),
-      startSkill: (skill, session) => (started.push({ skill, session }), agent.startSkill()),
-      launch: (skill) => (launched.push(skill), agent.launch()),
+      startSkill: (skill) => (started.push({ skill }), agent.startSkill()),
       continueSession: (session, skill, { name, about }) => (started.push({ skill, session }), names.push(name), told.push(about), agent.continueSession()),
       startNew: (skill, { name, about }) => (anew.push(skill), names.push(name), told.push(about), agent.startNew()),
     }),
@@ -70,7 +67,6 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
     core,
     agent,
     started,
-    launched,
     anew,
     names,
     told,
@@ -203,13 +199,13 @@ describe("When a Run's own session can't simply go on", () => {
 
 describe("Starting the current Step's Skill", () => {
   test("a Run without a session gets a new one, whatever other sessions there are, and goes on there", async () => {
-    const { click, action, started, launched, anew, emit, shown } = await openRun();
+    const { click, action, started, anew, emit, shown } = await openRun();
     emit({ type: "running", running: true });
     emit({ type: "openSessions", sessions: ["s1"] });
     emit({ type: "agentMessage", text: "Hi.", endsTurn: true, session: "s1" });
     expect(action(START)).toBeUndefined();
     await click(NEW);
-    expect([anew, started, launched]).toEqual([[fromPlugin("grill-with-docs")], [], []]);
+    expect([anew, started]).toEqual([[fromPlugin("grill-with-docs")], []]);
     expect(shown().notice).toBeUndefined();
     expect(action(NEW)).toBeUndefined();
     await click(START);
@@ -358,13 +354,13 @@ describe("Telling the Agent what the Run is about", () => {
 describe("Starting Skills from two places at once", () => {
   test.each([true, false])("the Agent isn't launched twice (running elsewhere: %s)", async (running) => {
     const setup = "setup-matt-pocock-skills";
-    const { core, click, emit, started, launched, anew } = await openRun({ installed: ["grill-with-docs", setup].map(fromPlugin) });
+    const { core, click, emit, started, anew } = await openRun({ installed: ["grill-with-docs", setup].map(fromPlugin) });
     await core.refreshSetup();
     emit({ type: "running", running });
     await Promise.all([click(NEW), core.runSetup("default")]);
-    expect([...started, ...launched, ...anew]).toHaveLength(1);
+    expect([...started, ...anew]).toHaveLength(1);
     // It is only held back meanwhile.
     await core.runSetup("default");
-    expect([...started, ...launched, ...anew]).toHaveLength(2);
+    expect([...started, ...anew]).toHaveLength(2);
   });
 });

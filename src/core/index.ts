@@ -70,6 +70,12 @@ export type StartResult = Exclude<LaunchResult, "session"> | { session: string }
  */
 export type ContinueResult = StartResult | "elsewhere" | "lost";
 
+/**
+ * Whether a session may be used for something that is no Run's. It may not when it is a Run's, or when `startNew` opened its
+ * terminal for the Run `openedFor` and that one has yet to get it.
+ */
+export type IsFree = (session: string, openedFor?: string) => boolean;
+
 /** Skill Relay's own instructions for the Agent, in Markdown. Each Adapter installs them the way its Agent expects. */
 export interface AgentInstructions {
   /** In lower case, with hyphens. */
@@ -102,17 +108,12 @@ export interface AgentAdapter {
   /** Hands the text to the session, named as in its events, or else to the clipboard. */
   sendAnswers(text: string, session: string): Promise<SentTo>;
   /**
-   * Starts a Skill, as `listSkills` names it, in this session. When there is no such session any more, in the only one the
-   * user runs in this workspace. When that isn't clear, the command goes to the clipboard. When this session, or without it
-   * every one, runs where it can't be reached, the Agent is launched, as `launch` does.
+   * Starts a Skill, as `listSkills` names it, for no Run: in the only free session that can be reached in this workspace.
+   * When there is none, or several, or no telling, it launches the Agent where the user can see it, and starts the Skill
+   * there. Settles once it runs, or doesn't in time. In the latter case the command is on the clipboard, though the Agent may
+   * still run it by itself.
    */
-  startSkill(skill: InstalledSkill, session: string | undefined): Promise<StartResult>;
-  /**
-   * Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. In
-   * the latter case the command is on the clipboard, though the Agent may still run it by itself. When the Agent turns out to
-   * run already, this does what `startSkill` does without a session.
-   */
-  launch(skill: InstalledSkill): Promise<StartResult>;
+  startSkill(skill: InstalledSkill, isFree: IsFree): Promise<StartResult>;
   /**
    * Starts the Skill in this very session, never in another one: types it where the session is open, or resumes its
    * conversation in a terminal. "unconfirmed" when that is still under way, also from an earlier call, with the command on
@@ -120,7 +121,7 @@ export interface AgentAdapter {
    */
   continueSession(session: string, skill: InstalledSkill, work: Work): Promise<ContinueResult>;
   /**
-   * Launches the Agent as `launch` does, but always in a new session and terminal, even when others are open. A Skill that is
+   * Launches the Agent as `startSkill` does, but always in a new session and terminal, even when others are open. A Skill that is
    * told something about the work is only started once the session has shown up.
    */
   startNew(skill: InstalledSkill, work: Work): Promise<StartResult>;
@@ -130,11 +131,10 @@ export interface AgentAdapter {
    */
   openedFor(session: string): Promise<string | undefined>;
   /**
-   * Installs or updates the instructions, then hands the Agent the request to follow them for, as `startSkill` does. But
-   * when this session can't be reached, the only one that can is used before the Agent is launched. Unless it settles as
-   * "session", the request is on the clipboard.
+   * Installs or updates the instructions, then hands the Agent the request to follow them for, where `startSkill` would
+   * start a Skill. Unless it settles as "session", the request is on the clipboard.
    */
-  ask(instructions: AgentInstructions, request: string, session: string | undefined): Promise<LaunchResult>;
+  ask(instructions: AgentInstructions, request: string, isFree: IsFree): Promise<LaunchResult>;
   /** Installs or updates the instructions as something the user can start by name, and the Agent never starts by itself. */
   install(instructions: AgentInstructions): Promise<void>;
   /** What the user types to start a Skill, as `listSkills` names it. */
@@ -298,8 +298,6 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   });
   /** Until the Runs and their sessions were read, there is no telling whom an event concerns. */
   const runsAreRead = store && events.hold();
-  /** The Agent's session last heard from. */
-  let lastSession: string | undefined;
 
   /** As of the last refresh of the setup. */
   let installedSkills: InstalledSkill[] = [];
@@ -475,14 +473,13 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     if (followed) return followed;
     if (event.type === "skillStarted") return starts.followStart(event);
     const runId = starts.runOf(session);
-    lastSession = session;
     switch (event.type) {
       case "sessionReplaced":
         notices.sessionReplaced(event.from, session);
         return starts.sessionReplaced(event.from, session);
       case "userMessage":
         notices.userWrote(session);
-        recommendations.userWrote(session);
+        recommendations.userWrote(session, runId);
         return openRounds.userWrote(session);
       case "agentMessage":
         if (recommendations.agentWrote(event, packs.workflows)) return refreshAll();
@@ -594,7 +591,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         const request = text.trim();
         if (!request || packs.workflows.length === 0) return;
         const instructions = recommenderInstructions(packs.workflows);
-        await recommendations.request(request, () => adapter.ask(instructions, request, lastSession));
+        await recommendations.request(request, () => adapter.ask(instructions, request, starts.isFree));
       };
 
       const sendAnswers = async (runId: string, roundId: string, answers: string[]) => {
@@ -774,7 +771,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       const skill = setup && neededSetupSkill(setup);
       if (!skill || settingUp) return undefined;
       settingUp = true;
-      const problem = await starts.startSetup(skill, setup.pack, lastSession);
+      const problem = await starts.startSetup(skill, setup.pack);
       settingUp = false;
       return problem;
     },

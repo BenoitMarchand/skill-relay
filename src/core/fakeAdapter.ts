@@ -9,7 +9,6 @@ export const fakeAdapter = (given: Partial<AgentAdapter> = {}): AgentAdapter => 
   followSession: () => () => {},
   sendAnswers: async () => "session",
   startSkill: async () => ({ session: "s1" }),
-  launch: async () => ({ session: "s1" }),
   continueSession: async (session) => ({ session }),
   startNew: async () => ({ session: "new" }),
   openedFor: async () => undefined,
