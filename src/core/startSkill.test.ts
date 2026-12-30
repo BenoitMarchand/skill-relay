@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { fakeAdapter } from "./fakeAdapter";
-import { createCore, type AgentEvent, type ContinueResult, type InstalledSkill, type RepoFiles, type StartResult, type ViewState } from "./index";
+import { createCore, type AgentEvent, type ContinueResult, type InstalledSkill, type StartResult, type ViewState } from "./index";
+import { memoryFiles } from "./memoryFiles";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
@@ -15,12 +16,7 @@ async function openRun({ about = {} as object, steps = { grill: "in progress" } 
   const files: Record<string, string> = {
     ".skill-relay/runs/run.yaml": JSON.stringify({ workflow: "new-feature", startedAt: "2026-12-22T14:30:05Z", ...about, steps }),
   };
-  const repo: RepoFiles = {
-    list: async () => ["run.yaml"],
-    read: async (file) => files[file],
-    write: async (file, text) => void (files[file] = text),
-    delete: async (file) => void delete files[file],
-  };
+  const repo = memoryFiles(files);
   const started: { skill: InstalledSkill; session?: string }[] = [];
   const anew: InstalledSkill[] = [];
   /** What the terminal of each start in the Run's own or a new session is called. */

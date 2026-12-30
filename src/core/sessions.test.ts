@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
-import { createCore, type AgentEvent, type InstalledSkill, type IsFree, type RepoFiles, type StartResult, type ViewState } from "./index";
+import { createCore, type AgentEvent, type InstalledSkill, type IsFree, type StartResult, type ViewState } from "./index";
+import { memoryFiles } from "./memoryFiles";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const skill = (name: string): InstalledSkill => ({ name, namespace: "mattpocock-skills" });
@@ -19,12 +20,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     [pathOf("bug")]: JSON.stringify({ startedAt: "2026-12-02T10:00:00Z", ...second }),
     ...saved,
   };
-  const repo: RepoFiles = {
-    list: async (folder) => Object.keys(files).flatMap((path) => (path.startsWith(`${folder}/`) ? [path.slice(folder.length + 1)] : [])),
-    read: async (file) => files[file],
-    write: async (file, text) => void (files[file] = text),
-    delete: async (file) => void delete files[file],
-  };
+  const repo = memoryFiles(files);
   /** What was started in a new session. */
   const starts: string[] = [];
   const sent: { text: string; session: string }[] = [];

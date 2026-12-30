@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
-import { createCore, type AgentEvent, type AgentInstructions, type LaunchResult, type RepoFiles, type ViewState } from "./index";
+import { createCore, type AgentEvent, type AgentInstructions, type LaunchResult, type ViewState } from "./index";
+import { memoryFiles } from "./memoryFiles";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
@@ -12,12 +13,7 @@ const block = (content: unknown) =>
 const bugFix = { workflow: "bug-fix", reason: "Something is broken.", alternatives: [{ workflow: "refactor", reason: "If it is the design." }] };
 
 async function open({ folder = true, files = {} as Record<string, string> } = {}) {
-  const repo: RepoFiles = {
-    list: async () => Object.keys(files).map((path) => path.split("/").at(-1)!),
-    read: async (path) => files[path],
-    write: async (path, text) => void (files[path] = text),
-    delete: async (path) => void delete files[path],
-  };
+  const repo = memoryFiles(files);
   const asked: { instructions: AgentInstructions; request: string }[] = [];
   const agent = { ask: async (): Promise<LaunchResult> => "session" };
   let emit!: (event: AgentEvent) => void;

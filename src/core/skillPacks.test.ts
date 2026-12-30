@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
-import { createCore, type AgentEvent, type InstalledSkill, type RepoFiles, type ViewState } from "./index";
+import { createCore, type AgentEvent, type InstalledSkill, type ViewState } from "./index";
+import { memoryFiles } from "./memoryFiles";
 
 const l10nBundle: Record<string, string> = JSON.parse(readFileSync("l10n/bundle.l10n.json", "utf8"));
 
@@ -41,18 +42,6 @@ const NO_SUCH_STEP = '"workflows[0].steps[1].next": there is no Step "shop" in t
 
 const PACKS = ".skill-relay/packs";
 const inRepo = (name: string) => `${PACKS}/${name}`;
-
-function memoryFiles(files: Record<string, string>): RepoFiles {
-  return {
-    list: async (folder) =>
-      Object.keys(files)
-        .filter((path) => path.startsWith(`${folder}/`))
-        .map((path) => path.slice(folder.length + 1)),
-    read: async (path) => files[path],
-    write: async (path, text) => void (files[path] = text),
-    delete: async (path) => void delete files[path],
-  };
-}
 
 async function open({
   repo = {},

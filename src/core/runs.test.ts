@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type CoreDeps, type FromView, type RepoFiles, type ViewState } from "./index";
+import { memoryFiles } from "./memoryFiles";
 
 const pack = `
 skills: [grill, prototype, tdd, review]
@@ -34,18 +35,7 @@ const translate: CoreDeps["translate"] = (message, ...args) => {
 };
 
 /** A repo held in memory: file contents by path. */
-function memoryRepo(files: Record<string, string> = {}) {
-  const repo: RepoFiles = {
-    list: async (folder) =>
-      Object.keys(files)
-        .filter((path) => path.startsWith(`${folder}/`))
-        .map((path) => path.slice(folder.length + 1)),
-    read: async (path) => files[path],
-    write: async (path, text) => void (files[path] = text),
-    delete: async (path) => void delete files[path],
-  };
-  return { files, repo };
-}
+const memoryRepo = (files: Record<string, string> = {}) => ({ files, repo: memoryFiles(files) });
 
 /** All but the list of the user's progress, which has its own tests. */
 const savedFiles = (files: Record<string, string>) =>

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { createCore, type AgentEvent, type FromView, type RepoFiles, type ViewState } from "../core";
+import { createCore, type AgentEvent, type FromView, type ViewState } from "../core";
 import { fakeAdapter } from "../core/fakeAdapter";
+import { memoryFiles } from "../core/memoryFiles";
 import { draftAfter, withStartForm } from "./startForm";
 
 const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
@@ -9,12 +10,7 @@ const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
 /** The page with this draft in its start form, on a real Core: what matters is which states that posts, and when. */
 async function openForm(draft: string) {
   const files: Record<string, string> = {};
-  const repo: RepoFiles = {
-    list: async (folder) => Object.keys(files).filter((path) => path.startsWith(`${folder}/`)).map((path) => path.slice(folder.length + 1)),
-    read: async (path) => files[path],
-    write: async (path, text) => void (files[path] = text),
-    delete: async (path) => void delete files[path],
-  };
+  const repo = memoryFiles(files);
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: fakeAdapter({ followSession: (listener) => ((emit = listener), () => {}) }),
