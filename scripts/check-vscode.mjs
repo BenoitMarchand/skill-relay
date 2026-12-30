@@ -1,5 +1,6 @@
 // Run by `npm run check-vscode`: checks in a real VS Code, with real Claude Code, that a Workflow Run starts in a session of
-// its own that knows its Ticket and description, and goes on there after its terminal was closed and VS Code was reloaded. VS Code opens with a profile of its own, and closes by
+// its own that knows its Ticket and description, and goes on there after its terminal was closed and VS Code was reloaded. A
+// session that shows up late has to go to the Run it was opened for. VS Code opens with a profile of its own, and closes by
 // itself. It uses a little of your plan, so it is never run by the tests or CI. What it does is in check-vscode/extension.ts.
 import { spawn } from "node:child_process";
 import console from "node:console";
@@ -10,7 +11,7 @@ import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as esbuild from "esbuild";
 
-const TIMEOUT_MS = 150_000;
+const TIMEOUT_MS = 240_000;
 const SKILLS = ["alpha", "beta", "gamma", "delta"];
 
 // In this repo, so that Claude Code trusts it if it trusts the repo. Git ignores it.

@@ -6,6 +6,8 @@ import { createClaudeCodeAdapter } from "./claudeCode";
 import { isAlive, listProcesses } from "./processes";
 
 // With the real processes of this computer, which are looked up in another way on Windows. All other tests make theirs up.
+// The lookup takes seconds on Windows when the computer is busy, such as with lint and types at the same time.
+const TIMEOUT_MS = 30_000;
 
 test("this process is found, with its parent and when it started", async () => {
   const own = (await listProcesses()).get(process.pid);
@@ -13,7 +15,7 @@ test("this process is found, with its parent and when it started", async () => {
   // `ps` tells it in whole seconds.
   expect(Math.abs(own!.startedAt! - (Date.now() - process.uptime() * 1000))).toBeLessThan(5000);
   expect([isAlive(process.pid), isAlive(999_999_999)]).toEqual([true, false]);
-});
+}, TIMEOUT_MS);
 
 test("the terminal whose shell runs the session is found, whatever other notes hold for a process id", async () => {
   const configDir = mkdtempSync(join(tmpdir(), "skill-relay-"));
@@ -38,4 +40,4 @@ test("the terminal whose shell runs the session is found, whatever other notes h
   } finally {
     rmSync(configDir, { recursive: true, force: true });
   }
-});
+}, TIMEOUT_MS);
