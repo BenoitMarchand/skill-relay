@@ -101,7 +101,10 @@ export class SkillStarts {
   }
 
   /** Tells whether a session may be used for something that is no Run's. */
-  readonly isFree: IsFree = (session, openedFor) => this.sessions.runOf(session) === undefined && this.awaitedRun(openedFor) === undefined;
+  readonly isFree: IsFree = (session, openedFor) => {
+    const awaited = this.awaitedRun(openedFor);
+    return this.sessions.runOf(session) === undefined && !(awaited !== undefined && this.takesNewSession(awaited));
+  };
 
   /** The Run that a command typed in this session is about: its own, the one its terminal was opened for, or else the active one. */
   async runForCommand(session: string): Promise<string | undefined> {
@@ -206,12 +209,19 @@ export class SkillStarts {
     const awaited = this.awaitedRun(openedFor);
     const runId = awaited ?? runs.active();
     if (runId === undefined || !runs.isUnderWay(runId)) return undefined;
-    // While its new session is being started, the Run may still have the one that this replaces.
-    if (!this.sessions.needsOne(runId) && !(awaited !== undefined && this.starting.has(runId))) return undefined;
+    if (!(awaited === undefined ? this.sessions.needsOne(runId) : this.takesNewSession(runId))) return undefined;
     const found = this.findRun(runId);
     if (!found) return undefined;
     const name = listedName(skill, found.pack);
+    // It may have been started for no Run.
+    if (awaited === undefined && name === found.pack.setupSkill) return undefined;
     return found.workflow.steps.some((step) => step.skill === name) ? runId : undefined;
+  }
+
+  /** Whether the session in a terminal opened for this Run would be the Run's. */
+  private takesNewSession(runId: string): boolean {
+    // While its new session is being started, the Run may still have the one that this replaces.
+    return this.sessions.needsOne(runId) || this.starting.has(runId);
   }
 
   /** The Run with its Workflow and Skill Pack. Undefined when it doesn't fit a Workflow that can be used. */

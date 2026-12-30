@@ -260,7 +260,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     notices,
     () => refreshAll(),
   );
-  const recommendations = new Recommendations(translate, adapter.name, () => refreshAll());
+  const recommendations = new Recommendations(translate, adapter.name, (session) => starts.runOf(session) !== undefined, () => refreshAll());
   const events = new EventQueue();
   const starts = new SkillStarts({
     adapter,
@@ -479,7 +479,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         return starts.sessionReplaced(event.from, session);
       case "userMessage":
         notices.userWrote(session);
-        recommendations.userWrote(session, runId);
+        recommendations.userWrote(session);
         return openRounds.userWrote(session);
       case "agentMessage":
         if (recommendations.agentWrote(event, packs.workflows)) return refreshAll();

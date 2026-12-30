@@ -13,7 +13,7 @@ const pathOf = (id: string) => `.skill-relay/runs/${id}.yaml`;
 const ANOTHER_TICKET = { workflow: "build-ticket", steps: { implement: "in progress" } };
 
 /** Opens VS Code on a repo with two Runs: `ticket` is number 1 and `bug` number 2. The user opens `ticket`. */
-async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diagnose: "in progress" } }, saved: Record<string, string> = {}, early: AgentEvent[] = []) {
+async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diagnose: "in progress" } }, saved: Record<string, string> = {}, early: AgentEvent[] = [], manifest = defaultSkillPack) {
   const files: Record<string, string> = {
     [pathOf("ticket")]: JSON.stringify({ workflow: "build-ticket", startedAt: "2026-12-01T10:00:00Z", steps: { implement: "in progress" } }),
     [pathOf("bug")]: JSON.stringify({ startedAt: "2026-12-02T10:00:00Z", ...second }),
@@ -48,7 +48,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
       ask: async (_, __, free) => ((isFree = free), "session"),
     }),
     translate: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])),
-    defaultSkillPack,
+    defaultSkillPack: manifest,
     allowLoops: false,
     repo,
     keepRunsOutOfGit: false,
@@ -576,6 +576,13 @@ describe.each([
     expect(isFree("late", "ticket")).toBe(true);
   });
 
+  test("to a terminal opened for a Run that has got another session since", async () => {
+    const { forNoRun, types } = await openTwoRuns();
+    await types("s1", "implement");
+    const isFree = await forNoRun[what]();
+    expect([isFree("s1", "ticket"), isFree("late", "ticket")]).toEqual([false, true]);
+  });
+
   test("a cleared session is its Run's as before, and the one that it replaced is nobody's", async () => {
     const { forNoRun, clears } = await openLinkedRuns();
     await clears("s1", "cleared");
@@ -611,6 +618,34 @@ describe("Reading a recommendation while Runs go on", () => {
     });
   });
 
+  test("a session that only becomes a Run's after its first message isn't taken for the one with the request", async () => {
+    const { forNoRun, types, writes, asks, open, leaveRun, shown, question } = await openTwoRuns();
+    await leaveRun();
+    await forNoRun["a recommendation"]();
+    // Both messages come before the Skill's start, which gives the Run its session.
+    await types("s1", "implement");
+    await writes("s3");
+    await asks("s1", "Which one?");
+    expect(shown().request?.recommendation).toBeUndefined();
+    await asks("s3", block);
+    expect(JSON.stringify(shown().request?.recommendation)).toContain("Fix it");
+    await open("ticket");
+    expect(question()).toBe("Which one?");
+  });
+
+  test("a session that has become a Run's after its reply isn't waited for any more", async () => {
+    const { forNoRun, types, writes, asks, leaveRun, shown } = await openTwoRuns();
+    await leaveRun();
+    await forNoRun["a recommendation"]();
+    await writes("s3");
+    await asks("s3", "What is broken?");
+    await types("s3", "implement");
+    await writes("s3");
+    await asks("s3", "Done.");
+    expect(shown().request).toMatchObject({ recommendation: { raw: "What is broken?" } });
+    expect(shown().request?.status).toBeUndefined();
+  });
+
   test("one is still shown when it comes from a Run's session, where the user may have pasted the request", async () => {
     const { forNoRun, writes, asks, leaveRun, shown } = await openLinkedRuns();
     await leaveRun();
@@ -619,5 +654,22 @@ describe("Reading a recommendation while Runs go on", () => {
     await asks("s1", block);
     expect(shown().request).toMatchObject({ recommendation: { options: [{ title: "Refactor" }] } });
     expect(shown().request?.status).toBeUndefined();
+  });
+});
+
+describe("A setup Skill that is also a Step", () => {
+  const manifest = defaultSkillPack.replace(/^setupSkill:.*$/m, "setupSkill: implement");
+
+  test("it gives the active Run no session, except in the terminal opened for it", async () => {
+    const { forNoRun, types, startStep, starts, continued } = await openTwoRuns(undefined, {}, [], manifest);
+    await forNoRun["a setup"]();
+    await types("s3", "implement");
+    await startStep();
+    expect([starts, continued]).toEqual([["implement"], []]);
+    const other = await openTwoRuns(undefined, {}, [], manifest);
+    other.openedFor.late = "ticket";
+    await other.types("late", "implement");
+    await other.startStep();
+    expect(other.continued).toEqual([{ name: "implement", session: "late" }]);
   });
 });

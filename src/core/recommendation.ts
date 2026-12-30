@@ -121,6 +121,8 @@ export class Recommendations {
   constructor(
     private readonly translate: Translate,
     private readonly agentName: string,
+    /** Whether the session belongs to a Run. Skill Relay never sends a request there. */
+    private readonly isOfRun: (session: string) => boolean,
     private readonly onChange: () => void,
   ) {}
 
@@ -143,21 +145,31 @@ export class Recommendations {
     }
   }
 
-  /** The first message after the request is taken to be the request, except in the session of a Run, where Skill Relay never sends it. */
-  userWrote(session: string, runId: string | undefined): void {
+  /** The first message after the request is taken to be the request, except in the session of a Run. */
+  userWrote(session: string): void {
+    this.leaveRun();
     if (!this.waiting) {
       // An answer to a reply without a recommendation, which may still follow.
-      if (this.session === session && this.reply && "raw" in this.reply) this.waiting = true;
+      if (this.session === session && this.reply && "raw" in this.reply && !this.isOfRun(session)) this.waiting = true;
       else if (this.session === session) this.wroteSince = true;
       return;
     }
-    if (this.session === undefined && runId !== undefined) return;
+    if (this.isOfRun(session)) return;
     this.session ??= session;
     this.notice = undefined;
   }
 
+  /** A new session may only become a Run's after its first message, which was then taken for the request. */
+  private leaveRun(): void {
+    if (!this.waiting || this.session === undefined || !this.isOfRun(this.session)) return;
+    this.session = undefined;
+    // With a reply there already, that message was a follow-up, not the request.
+    this.waiting = this.reply === undefined;
+  }
+
   /** Whether the message is a reply to the request. */
   agentWrote({ text, endsTurn, session }: Extract<AgentEvent, { type: "agentMessage" }>, workflows: Workflow[]): boolean {
+    this.leaveRun();
     const choices = readChoices(text, workflows);
     if (choices === undefined) {
       if (!this.waiting || this.session !== session) return false;

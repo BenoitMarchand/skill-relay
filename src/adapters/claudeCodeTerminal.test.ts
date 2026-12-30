@@ -7,10 +7,11 @@ import { createClaudeCodeAdapter, type ClaudeCodeOptions } from "./claudeCode";
 import type { Process } from "./processes";
 
 /** What runs on this computer. The real lookup, which is slow on Windows, has its tests in `processes.test.ts`. */
-const computer = vi.hoisted(() => ({ processes: new Map<number, Process>(), lookupFails: false }));
+const computer = vi.hoisted(() => ({ processes: new Map<number, Process>(), lookupFails: false, duringLookup: () => {} }));
 vi.mock("./processes", () => ({
   listProcesses: async () => {
     if (computer.lookupFails) throw new Error("No processes to be seen");
+    computer.duringLookup();
     return new Map(computer.processes);
   },
   isAlive: (pid: number) => computer.processes.has(pid),
@@ -30,6 +31,7 @@ let configDir: string;
 beforeEach(() => {
   configDir = mkdtempSync(join(tmpdir(), "skill-relay-"));
   computer.lookupFails = false;
+  computer.duringLookup = () => {};
   computer.processes = new Map([[SHELL, 1], [CLAUDE, SHELL], [OTHER_SHELL, 1], [OTHER_CLAUDE, OTHER_SHELL], [OUTSIDE, 300]].map(([pid, parent]) => [pid, { parent, startedAt: Date.now() }]));
   // Nobody has to wait for the pauses between what is typed, nor for a launch that fails.
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] }).setTimerTickMode("nextTimerAsync");
@@ -489,6 +491,18 @@ describe("A new terminal opened for a Run", () => {
     expect(await adapter.startNew(tdd, workOf("#52", "ticket"))).toEqual({ session: "new" });
     expect(await asked).toEqual([["new", "ticket"]]);
     expect(await askedAbout(adapter)).toEqual([["new", undefined]]);
+  });
+});
+
+describe("Looking for a free session while the user types /clear", () => {
+  test("the session that is there afterwards counts, not the one that was found first", async () => {
+    running("before");
+    const terminal = fakeTerminal(SHELL);
+    const { adapter } = adapterFor([terminal]);
+    computer.duringLookup = () => running("after");
+    const asked: string[] = [];
+    const result = await adapter.startSkill({ name: "tdd" }, (session) => (asked.push(session), true));
+    expect([asked, result]).toEqual([["after"], { session: "after" }]);
   });
 });
 

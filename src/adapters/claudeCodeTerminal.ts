@@ -117,7 +117,10 @@ export function createTerminalSender({
    */
   const findFree = async (isFree: IsFree): Promise<TerminalSession | undefined> => {
     const found = await search(async (located) => {
-      const candidates = inTerminal(await inProjects(located, projectDirs));
+      // The user may have typed /clear since the slow lookup began. A session is then another one, in the same process.
+      const noted = (await liveSessions(configDir)) ?? [];
+      const current = inTerminal(located).flatMap(({ pid, terminal }) => noted.filter((now) => now.pid === pid).map((now) => ({ ...now, terminal })));
+      const candidates = await inProjects(current, projectDirs);
       // A Run follows its session through /clear, but only learns of that a moment later.
       const earlier = await Promise.all(candidates.map(({ sessionId }) => clearedSessions(sessionId, configDir, projectDirs)));
       const free = candidates.filter(({ sessionId, terminal }, i) =>
