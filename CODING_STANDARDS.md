@@ -6,3 +6,4 @@ For reviews. What lint, types and tests already enforce is left out.
 - **A check proves its own setup.** It fails when the state it is meant to test was never reached, such as a session that was to be ended but still runs. In a table of tests, each row asserts its state before the call. A regression test has been seen red without its fix.
 - **A changed domain rule changes its source.** When a diff changes what belongs to what, or when a Session, Workflow Run or Step begins or ends, it updates `GLOSSARY.md` and the ADR that states the rule.
 - **A fake Agent's event has a real source.** A Core test that emits an `AgentEvent` for something the user or Claude Code does relies on an Adapter test with an entry of the form found in a real transcript.
+- **A changed link is tested during a start.** When a diff changes which Session belongs to which Workflow Run, a test makes that change while `continueSession` is still under way, and another while `startNew` is.
