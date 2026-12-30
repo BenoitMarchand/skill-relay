@@ -70,6 +70,7 @@ async function open({
       listSkills: async () => installed,
       followSession: (listener) => ((emit = listener), () => {}),
       startSkill: async (skill) => (started.push(skill), { session: "s1" }),
+      startNew: async (skill) => (started.push(skill), { session: "s1" }),
       ask: async (instructions) => (asked.push(instructions.text), "session"),
     }),
     translate: (message, ...args) => {

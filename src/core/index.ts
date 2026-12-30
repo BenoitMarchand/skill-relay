@@ -4,6 +4,7 @@
  * and the state to display goes out to views.
  */
 
+import { EventQueue } from "./eventQueue";
 import { Notices } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
@@ -22,7 +23,7 @@ import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type StepAction, type WorkflowGraph } from "./workflowGraph";
-import { aboutWork, choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
+import { aboutWork, choosePath, finishStep, matchRun, nameRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
 import { messageOf } from "./yamlText";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
@@ -53,7 +54,7 @@ export type AgentEvent =
   /** All the sessions that are open now, wherever that is, told at first and at each change. Not told when there is no telling. */
   | { type: "openSessions"; sessions: string[] };
 
-/** Unconfirmed when the Agent was launched but no session has shown up. */
+/** Unconfirmed when the Agent was launched but no session has shown up in time. */
 export type LaunchResult = SentTo | "unconfirmed";
 
 /** Like `LaunchResult`, but names the session where the Skill was started. */
@@ -73,6 +74,16 @@ export interface AgentInstructions {
   text: string;
 }
 
+/** What a Skill is started for. */
+export interface Work {
+  /** The Workflow Run's id. */
+  runId: string;
+  /** What to call a terminal that is opened for it. */
+  name: string;
+  /** What to tell the Skill about it, if anything. */
+  about?: string;
+}
+
 /** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
   readonly name: string;
@@ -87,23 +98,31 @@ export interface AgentAdapter {
   /**
    * Starts a Skill, as `listSkills` names it, in this session. When there is no such session any more, in the only one the
    * user runs in this workspace. When that isn't clear, the command goes to the clipboard. When this session, or without it
-   * every one, runs where it can't be reached, the Agent is launched, as `launch` does. The Skill is told what the work is about,
-   * if given. The sessions to avoid are never used: they belong to other work.
+   * every one, runs where it can't be reached, the Agent is launched, as `launch` does.
    */
-  startSkill(skill: InstalledSkill, session: string | undefined, about?: string, avoid?: string[]): Promise<StartResult>;
+  startSkill(skill: InstalledSkill, session: string | undefined): Promise<StartResult>;
   /**
    * Launches the Agent where the user can see it, and starts the Skill there. Settles once it runs, or doesn't in time. In
-   * the latter case the command is on the clipboard if it says what the work is about. When the Agent turns out to run already,
-   * this does what `startSkill` does without a session.
+   * the latter case the command is on the clipboard, though the Agent may still run it by itself. When the Agent turns out to
+   * run already, this does what `startSkill` does without a session.
    */
-  launch(skill: InstalledSkill, about?: string, avoid?: string[]): Promise<StartResult>;
+  launch(skill: InstalledSkill): Promise<StartResult>;
   /**
    * Starts the Skill in this very session, never in another one: types it where the session is open, or resumes its
-   * conversation where the user can see it. "unconfirmed" when that is still under way, also from an earlier call. The Skill is told what the work is about, if given.
+   * conversation in a terminal. "unconfirmed" when that is still under way, also from an earlier call, with the command on
+   * the clipboard.
    */
-  continueSession(session: string, skill: InstalledSkill, about?: string): Promise<ContinueResult>;
-  /** Launches the Agent as `launch` does, but always in a new session, even when others are open. */
-  startNew(skill: InstalledSkill, about?: string): Promise<StartResult>;
+  continueSession(session: string, skill: InstalledSkill, work: Work): Promise<ContinueResult>;
+  /**
+   * Launches the Agent as `launch` does, but always in a new session and terminal, even when others are open. A Skill that is
+   * told something about the work is only started once the session has shown up.
+   */
+  startNew(skill: InstalledSkill, work: Work): Promise<StartResult>;
+  /**
+   * The id of the Run that `startNew` opened this session's terminal for, as long as it hasn't told which session is there: it
+   * is still waiting, or has given up. Undefined for any other session, and when there is no telling.
+   */
+  openedFor(session: string): Promise<string | undefined>;
   /**
    * Installs or updates the instructions, then hands the Agent the request to follow them for, as `startSkill` does. But
    * when this session can't be reached, the only one that can is used before the Agent is launched. Unless it settles as
@@ -177,9 +196,8 @@ export type FromView =
   /** What the user wants to do, to have a Workflow recommended for it. */
   | { type: "requestWorkflow"; text: string }
   | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
+  /** In the Run's own session, or in a new one if it has none. */
   | { type: "startSkill"; runId: string; stepId: string }
-  /** Like `startSkill`, when the Agent isn't running and the Run has no session to go on with. */
-  | { type: "launchAgent"; runId: string; stepId: string }
   /** Like `startSkill`, but gives the Run a new session, whatever became of the one it has. */
   | { type: "startInNewSession"; runId: string; stepId: string }
   | { type: "choosePath"; runId: string; from: string; to: string }
@@ -221,7 +239,7 @@ const toLaunchResult = <T extends string>(result: T | { session: string }): T | 
 const NO_QUESTIONS: QuestionRoundPattern = { question: /(?!)/mu, recommendation: /(?!)/mu };
 
 /** A call to the Agent. Undefined when another start is under way. */
-type SkillStart = (skill: InstalledSkill, about?: string) => Promise<Unstarted | "session" | undefined>;
+type SkillStart = (skill: InstalledSkill) => Promise<Unstarted | "session" | undefined>;
 
 /** What became of a start when no session is known to have the Skill. */
 type Unstarted = Exclude<ContinueResult, object>;
@@ -229,8 +247,8 @@ type Unstarted = Exclude<ContinueResult, object>;
 /** What the user should know about a start. */
 interface StartProblem {
   text: string;
-  /** It is settled once the Agent runs. */
-  untilRunning?: boolean;
+  /** What settles it, besides writing to the Agent. */
+  until?: "running" | "started";
   /** What the Agent made of it, if it got that far. */
   result?: Unstarted;
 }
@@ -258,11 +276,17 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   const sessions = new RunSessions(
     (runId) => !!store?.runs.has(runId) && !isFinished(runId),
     (runId) => openRounds.drop(runId),
-    () => void savedSessions?.save(),
+    () => {
+      void savedSessions?.save();
+      for (const [runId] of sessions.links()) notices.needsNoSession(runId);
+      // What the button of the current Step does depends on it.
+      refreshAll();
+    },
   );
   const savedSessions = repo && new SavedSessions(repo, sessions);
-  /** What the Agent did before the Runs and their sessions were read: until then, there is no telling whom it concerns. */
-  let early: (() => void)[] | undefined = store && [];
+  const events = new EventQueue();
+  /** Until the Runs and their sessions were read, there is no telling whom an event concerns. */
+  const runsAreRead = store && events.hold();
   /** The Agent's session last heard from. */
   let lastSession: string | undefined;
   /** The Runs whose Skill is being started. */
@@ -336,13 +360,21 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     }
   };
 
-  /** Whether the active Run takes a session that belongs to none, now that the user has started this Skill there. */
-  const joinsActiveRun = (skill: InstalledSkill): boolean => {
-    const run = activeRunId === undefined || !sessions.needsOne(activeRunId) || isFinished(activeRunId) ? undefined : store?.runs.get(activeRunId);
+  /**
+   * The Run that takes a session that belongs to none, now that the user has started this Skill there: the one that its
+   * terminal was opened for, or else the active one.
+   */
+  const joinedRun = (skill: InstalledSkill, openedFor: string | undefined): string | undefined => {
+    const isAwaited = openedFor !== undefined && !!store?.runs.has(openedFor) && !isFinished(openedFor);
+    const runId = isAwaited ? openedFor : activeRunId;
+    if (runId === undefined || isFinished(runId)) return undefined;
+    // While its new session is being started, the Run may still have the one that this replaces.
+    if (!sessions.needsOne(runId) && !(isAwaited && starting.has(runId))) return undefined;
+    const run = store?.runs.get(runId);
     const matched = run && match(run);
     const pack = matched?.ok ? packs.withWorkflow(matched.workflow.id) : undefined;
     const name = pack && listedName(skill, pack);
-    return !!matched?.ok && matched.workflow.steps.some((step) => step.skill === name);
+    return matched?.ok && matched.workflow.steps.some((step) => step.skill === name) ? runId : undefined;
   };
 
   const installProgressSkill = (): Promise<void> => {
@@ -405,40 +437,40 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   /** Any start may launch the Agent. While one is under way, another Run or a setup starts nothing, so as not to launch it twice. */
   const oneAtATime =
-    <T>(startIn: (skill: InstalledSkill, about?: string) => Promise<T>) =>
-    async (skill: InstalledSkill, about?: string): Promise<T | undefined> => {
+    <T>(startIn: (skill: InstalledSkill) => Promise<T>) =>
+    async (skill: InstalledSkill): Promise<T | undefined> => {
       if (launching) return undefined;
       launching = true;
       try {
-        return await startIn(skill, about);
+        return await startIn(skill);
       } finally {
         launching = false;
+        notices.startIsOver();
+        refreshAll();
       }
     };
-  const launch = oneAtATime(async (skill, about) => toLaunchResult(await adapter.launch(skill, about)));
+  const launch = oneAtATime(async (skill) => toLaunchResult(await adapter.launch(skill)));
   const startInSession = (session: string | undefined) =>
-    oneAtATime(async (skill, about) => toLaunchResult(await adapter.startSkill(skill, session, about)));
+    oneAtATime(async (skill) => toLaunchResult(await adapter.startSkill(skill, session)));
   /** The session where a Skill was started for this Run is the Run's from then on. */
   const linkTo = <T extends string>(runId: string, result: T | { session: string }): T | "session" => {
     if (typeof result === "object") sessions.link(runId, result.session);
     return toLaunchResult(result);
   };
-  /**
-   * Starts a Skill for this Run: in its own session, or if it has none, with this call to the Agent.
-   */
-  const startForRun = (
-    runId: string,
-    startIn: (skill: InstalledSkill, about: string | undefined, place: ReturnType<RunSessions["placeFor"]>) => Promise<StartResult>,
-  ) =>
-    oneAtATime(async (skill, about) => {
-      const own = sessions.of(runId);
-      return linkTo(runId, await (own === undefined ? startIn(skill, about, sessions.placeFor(runId)) : adapter.continueSession(own, skill, about)));
-    });
-  const startAnew = (runId: string) =>
-    oneAtATime(async (skill, about) => {
-      const result = await adapter.startNew(skill, about);
-      // It may still show up. The Run then takes it, as one without a session does.
-      if (result === "unconfirmed") sessions.unlink(runId);
+  /** Starts a Skill for this Run in its own session. When it has none, or always if `anew`, it gets a new one. */
+  const startForRun = (work: Work, anew: boolean) =>
+    oneAtATime(async (skill) => {
+      const { runId } = work;
+      const own = anew ? undefined : sessions.of(runId);
+      if (own !== undefined) return linkTo(runId, await adapter.continueSession(own, skill, work));
+      const earlier = sessions.of(runId);
+      const result = await adapter.startNew(skill, work);
+      if (result === "unconfirmed") {
+        // The Skill was started meanwhile: in the new session after all, or in one of the user's.
+        if (sessions.of(runId) !== earlier) return "session";
+        // It may still show up. The Run then takes it, as one without a session does.
+        sessions.unlink(runId);
+      }
       return linkTo(runId, result);
     });
 
@@ -453,7 +485,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       const skill = findInstalled(name, pack, await adapter.listSkills());
       if (!skill) return { text: translate("The Skill {0} is not installed in {1}", name, adapter.name) };
       const ranBefore = agentRunning;
-      const result = await startIn(skill, about);
+      const result = await startIn(skill);
+      if (result === undefined) {
+        const text = translate("{0} is still being started for something else. Start {1} once that is done", adapter.name, name);
+        return { text, until: "started" };
+      }
       if (result === "clipboard") {
         return { text: translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name), result };
       }
@@ -481,11 +517,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
               name,
             )
           : translate(
-              "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed",
+              "{0} has not started yet. Look at its new terminal: it may be waiting for your reply, or may not be installed. If it then starts without {1}, paste the command: it is on the clipboard",
               adapter.name,
+              name,
             );
-        // What is on the clipboard is still to be pasted once the Agent runs.
-        return { text, untilRunning: !about, result };
+        // With what the work is about, the command is still to be pasted once the Agent runs.
+        return { text, ...(!about && { until: "running" }), result };
       }
       return undefined;
     } catch (error) {
@@ -493,12 +530,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     }
   };
 
-  /** Starts the Skill of the Step in progress with this call to the Agent. What goes wrong is told in a notice. */
-  const startSkill = async (
-    runId: string,
-    stepId: string,
-    startIn: SkillStart,
-  ): Promise<void> => {
+  /** Starts the Skill of the Step in progress, in a new session if `anew`. What goes wrong is told in a notice. */
+  const startSkill = async (runId: string, stepId: string, { anew }: { anew: boolean }): Promise<void> => {
     const run = store?.runs.get(runId);
     const matched = run && match(run);
     const pack = packOf(runId);
@@ -508,16 +541,18 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
     starting.add(runId);
     notices.clear(runId);
-    const problem = await startByName(position.step.skill, pack, startIn, aboutWork(matched.run, matched.workflow, position.step));
+    const about = aboutWork(matched.run, matched.workflow, position.step);
+    const work = { runId, name: nameRun(matched.run, matched.workflow, translate), ...(about && { about }) };
+    const problem = await startByName(position.step.skill, pack, startForRun(work, anew), about);
     starting.delete(runId);
     if (!problem) return;
-    const { text, untilRunning, result } = problem;
+    const { text, until, result } = problem;
     const own = sessions.of(runId);
     notices.set(runId, text, {
-      untilRunning,
-      // Writing in another session doesn't settle it.
-      ...(result === "elsewhere" && { session: own }),
-      // A Run without a session gets a new one, or the only one there is, by the usual button.
+      // Another session that gets going doesn't settle it, and neither does writing there.
+      until: result === "unconfirmed" && own === undefined ? "session" : until,
+      ...((result === "elsewhere" || result === "unconfirmed") && { session: own }),
+      // A Run without a session gets a new one by the usual button.
       ...(result && own !== undefined && { newSessionFor: stepId }),
     });
   };
@@ -567,11 +602,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       if (event.endsTurn) listing.delete(session);
       return;
     }
+    if (event.type === "skillStarted") return followStart(event);
     const runId = sessions.runOf(session);
-    if (event.type !== "skillStarted") {
-      lastSession = session;
-      if (runId === undefined && activeRunId !== undefined) sessions.heardFrom(session, activeRunId);
-    }
+    lastSession = session;
     switch (event.type) {
       case "userMessage":
         notices.userWrote(session);
@@ -581,23 +614,35 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         if (recommendations.agentWrote(event, packs.workflows)) return refreshAll();
         if (runId === undefined) return;
         return openRounds.agentWrote(runId, event, packOf(runId)?.questionRound ?? packs.default?.questionRound ?? NO_QUESTIONS);
-      case "skillStarted": {
-        const joins = runId === undefined && event.startedBy === "user" && joinsActiveRun(event.skill);
-        const movedId = joins ? activeRunId : runId;
-        if (movedId === undefined) return;
-        sessions.link(movedId, session);
-        const pack = packOf(movedId);
-        const skill = pack && listedName(event.skill, pack);
-        return skill === undefined ? undefined : followSkill(movedId, skill, event.startedBy);
+    }
+  };
+
+  /** Moves the Run that the session belongs to, or that it belongs to from now on. */
+  const followStart = async ({ skill: started, startedBy, session }: Extract<AgentEvent, { type: "skillStarted" }>): Promise<void> => {
+    let runId = sessions.runOf(session);
+    if (runId === undefined && startedBy === "user") {
+      // What the Agent does next may concern the Run that takes the session.
+      const release = events.hold();
+      try {
+        const openedFor = await adapter.openedFor(session);
+        // It may have become a Run's meanwhile.
+        runId = sessions.runOf(session) ?? joinedRun(started, openedFor);
+        if (runId !== undefined) sessions.link(runId, session);
+      } finally {
+        release();
       }
     }
+    if (runId === undefined) return;
+    const pack = packOf(runId);
+    const skill = pack && listedName(started, pack);
+    if (skill !== undefined) await followSkill(runId, skill, startedBy);
   };
 
   return {
     /** Moves each Run along with its session of the Agent. Returns a function that stops this. */
     followAgent(onError: (error: unknown) => void): () => void {
       const handle = (event: AgentEvent) => void handleAgentEvent(event).catch(onError);
-      return adapter.followSession((event) => (early ? early.push(() => handle(event)) : handle(event)));
+      return adapter.followSession((event) => events.add(() => handle(event)));
     },
 
     attachView(view: ViewPort) {
@@ -650,7 +695,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           return {
             kind: "workflows",
             ...summaries,
-            ...showProgress(graph, viewed.runId!, run, workflow, { name: adapter.name, ready: agentRunning || sessions.of(viewed.runId!) !== undefined }, translate),
+            ...showProgress(graph, viewed.runId!, run, workflow, { name: adapter.name, hasSession: sessions.of(viewed.runId!) !== undefined }, translate),
             ...(round && { round }),
             ...(notice && { notice: notice.text }),
             ...(noticeAction && { noticeAction }),
@@ -717,15 +762,14 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           case "requestWorkflow":
             return requestWorkflow(message.text);
           case "finishStep":
+            notices.needsNoSession(message.runId);
             return updateRun(message.runId, (run, workflow) =>
               finishStep(run, workflow, message.stepId, message.state),
             );
           case "startSkill":
-            return startSkill(message.runId, message.stepId, startForRun(message.runId, (skill, about, { session, avoid }) => adapter.startSkill(skill, session, about, avoid)));
-          case "launchAgent":
-            return startSkill(message.runId, message.stepId, startForRun(message.runId, (skill, about, { avoid }) => adapter.launch(skill, about, avoid)));
+            return startSkill(message.runId, message.stepId, { anew: false });
           case "startInNewSession":
-            return startSkill(message.runId, message.stepId, startAnew(message.runId));
+            return startSkill(message.runId, message.stepId, { anew: true });
           case "sendAnswers":
             return viewed.runId === undefined ? undefined : answer(viewed.runId, message.roundId, message.answers);
           case "choosePath":
@@ -788,9 +832,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         await savedSessions?.load();
         await store?.load();
       } finally {
-        const waiting = early ?? [];
-        early = undefined;
-        for (const handle of waiting) handle();
+        runsAreRead?.();
       }
     },
 

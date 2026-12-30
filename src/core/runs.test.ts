@@ -211,7 +211,7 @@ describe("Moving through a Workflow Run", () => {
 
   test("marking a branching Step done waits for the user to choose the path", async () => {
     const { click, steps, actions, shown, saved } = await started();
-    expect(actions()).toEqual(["Start in Fake Agent", "Mark Done", "Skip"]);
+    expect(actions()).toEqual(["Start in a new terminal", "Mark Done", "Skip"]);
 
     await click("Mark Done");
 

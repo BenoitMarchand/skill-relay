@@ -1,4 +1,4 @@
-import type { ContinueResult, LaunchResult, SentTo, StartResult } from "../core";
+import type { ContinueResult, LaunchResult, SentTo, StartResult, Work } from "../core";
 import { inProjects, isRunning, liveSessions, openSessions, runningIn, type RunningSession } from "./claudeCodeRunning";
 import { projectOf } from "./claudeCodeSession";
 import { listProcesses } from "./processes";
@@ -7,6 +7,13 @@ import { listProcesses } from "./processes";
 interface Resumed {
   session: string;
   project: string;
+}
+
+/** The terminal to open for Claude Code. */
+interface NewTerminal {
+  /** What it is opened for. Its texts may be the user's, which a shell could run parts of: they must not get there. */
+  work?: Work;
+  resumed?: Resumed;
 }
 
 /** A request to follow a Skill for, in the two ways to put it to Claude Code. */
@@ -53,6 +60,8 @@ const ENTER_DELAY_MS = 200;
 const PASTE_DELAY_MS = 200;
 /** Typed, since Claude Code tells Claude which part of a message was pasted. */
 const FOLLOW_THESE = "Follow these instructions:";
+/** For a session that belongs to no particular work. */
+const DEFAULT_NAME = "Claude Code";
 const LAUNCH_CHECK_MS = 250;
 /** Commands that mean the same in every shell, between double quotes. */
 const SHELL_SAFE = /^\/[\w:.-]+$/;
@@ -99,16 +108,18 @@ export function createTerminalSender({
   const reach = (located: LocatedSession[], session: string) => inTerminal(located).find(({ sessionId }) => sessionId === session);
   /** By session: the terminal opened last to resume it. */
   const resuming = new Map<string, Terminal>();
+  /** The Run that each terminal was opened for, as long as its new session hasn't shown up. */
+  const awaiting = new Map<Terminal, string>();
 
   /**
    * The session to type into: this one, or once it has ended, the only one in this workspace's terminals. "none" when there
    * is surely none to type into, so that Claude Code has to be launched. Undefined when that isn't clear.
-   * A known session that runs out of reach counts as none, or with `orAnyOther` as one that has ended. Those to avoid don't count.
+   * A known session that runs out of reach counts as none, or with `orAnyOther` as one that has ended.
    * Looks for the terminals only once, since that takes a while.
    */
   const findSession = async (
     session: string | undefined,
-    { orAnyOther = false, avoid = [] as string[] } = {},
+    { orAnyOther = false } = {},
   ): Promise<TerminalSession | "none" | undefined> => {
     const running = await isRunning(configDir, projectDirs);
     if (running === false && session === undefined) return "none";
@@ -118,7 +129,7 @@ export function createTerminalSender({
       const [reachable] = inTerminal(known);
       if (reachable) return reachable;
       if (known.length > 0 && !orAnyOther) return "none";
-      const candidates = inTerminal(await inProjects(located, projectDirs)).filter(({ sessionId }) => !avoid.includes(sessionId));
+      const candidates = inTerminal(await inProjects(located, projectDirs));
       if (candidates.length === 0) return running ? "none" : undefined;
       return candidates.length === 1 ? candidates[0] : undefined;
     });
@@ -132,11 +143,12 @@ export function createTerminalSender({
    * which session shows up in this very terminal, or "unconfirmed" when none does in time, or when the conversation to resume
    * was refused. The user may start others elsewhere meanwhile.
    */
-  const launchWith = async (prompt?: string, resumed?: Resumed): Promise<{ terminal: Terminal; result: "unconfirmed" | { session: string } }> => {
+  const launchWith = async (prompt: string | undefined, { work, resumed }: NewTerminal): Promise<{ terminal: Terminal; result: "unconfirmed" | { session: string } }> => {
     const before = ((await runningIn(configDir, projectDirs)) ?? []).map(({ pid }) => pid);
-    const terminal = openTerminal({ name: "Claude Code", cwd: resumed?.project ?? projectDirs[0] });
+    const terminal = openTerminal({ name: work?.name ?? DEFAULT_NAME, cwd: resumed?.project ?? projectDirs[0] });
     terminal.show(true);
     if (resumed) resuming.set(resumed.session, terminal);
+    else if (work) awaiting.set(terminal, work.runId);
     // Through the user's shell, which knows where `claude` is.
     // Remote Control goes last: it takes a prompt that follows it for the session's name.
     terminal.sendText(["claude", ...(resumed ? ["--resume", resumed.session] : []), ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
@@ -155,70 +167,89 @@ export function createTerminalSender({
       if (!here) continue;
       // Claude Code also notes down a session for a moment that it then refuses to resume. The shell would get what is typed next.
       await nextCheck();
-      if ((await runningIn(configDir, projectDirs))?.some(({ pid }) => pid === here.pid)) return { terminal, result: { session: here.sessionId } };
+      if ((await runningIn(configDir, projectDirs))?.some(({ pid }) => pid === here.pid)) {
+        awaiting.delete(terminal);
+        return { terminal, result: { session: here.sessionId } };
+      }
     }
     return { terminal, result: "unconfirmed" };
   };
 
   /** Starts Claude Code in a new terminal and types this there once it runs, since a shell could run parts of it. */
-  const launchAndType = async (start: string, text: string, toCopy: string, resumed?: Resumed): Promise<StartResult> => {
-    const { terminal, result } = await launchWith(undefined, resumed);
-    if (result === "unconfirmed") await clipboard.writeText(toCopy);
-    else await typeRequest(start, text, terminal);
+  const launchAndType = async (start: string, text: string, where: NewTerminal) => {
+    const { terminal, result } = await launchWith(undefined, where);
+    if (result !== "unconfirmed") await typeRequest(start, text, terminal);
     return result;
   };
   /** Starts Claude Code in a new terminal, with the command as its first prompt unless it says what the work is about. */
-  const launchCommand = async (command: string, about?: string, resumed?: Resumed): Promise<StartResult> => {
-    if (!SHELL_SAFE.test(command)) return copy(withAbout(command, about));
-    if (about) return launchAndType(command, about, withAbout(command, about), resumed);
+  const tryLaunch = async (command: string, where: NewTerminal): Promise<StartResult> => {
+    const about = where.work?.about;
+    if (!SHELL_SAFE.test(command)) return copy(withAbout(command, where.work));
+    if (about) return launchAndType(command, about, where);
     // Git Bash would take a first `/` for a path and change it.
-    return (await launchWith(` ${command}`, resumed)).result;
+    return (await launchWith(` ${command}`, where)).result;
+  };
+  /** Like `tryLaunch`, with the command on the clipboard when no session shows up in time. */
+  const launchCommand = async (command: string, work?: Work): Promise<StartResult> => {
+    const result = await tryLaunch(command, { work });
+    if (result === "unconfirmed") await copy(withAbout(command, work));
+    return result;
   };
   /** Launches Claude Code when the session to use doesn't run in VS Code's terminals: elsewhere it can't be typed into. */
-  const sendCommand = async (command: string, session: string | undefined, about?: string, avoid?: string[]): Promise<StartResult> => {
-    const found = await findSession(session, { avoid });
-    if (found === "none") return launchCommand(command, about);
-    if (!found) return copy(withAbout(command, about));
-    return typeCommand(command, about, found);
+  const sendCommand = async (command: string, session: string | undefined): Promise<StartResult> => {
+    const found = await findSession(session);
+    if (found === "none") return launchCommand(command);
+    if (!found) return copy(command);
+    return typeCommand(command, undefined, found);
   };
-  const typeCommand = async (command: string, about: string | undefined, { terminal, sessionId }: TerminalSession): Promise<StartResult> => {
-    if (about) await typeRequest(command, about, terminal);
+  const typeCommand = async (command: string, work: Work | undefined, { terminal, sessionId }: TerminalSession): Promise<StartResult> => {
+    if (work?.about) await typeRequest(command, work.about, terminal);
     else await paste(command, terminal);
     return { session: sessionId };
   };
 
-  const resume = async (session: string, command: string, about?: string): Promise<ContinueResult> => {
+  const resume = async (session: string, command: string, work: Work): Promise<ContinueResult> => {
     const earlier = resuming.get(session);
     if (earlier && terminals().includes(earlier) && !(await isIdle(earlier))) {
       // It may be waiting for the user's reply. Another terminal would open the same conversation twice.
       earlier.show(true);
-      if (about) await copy(withAbout(command, about));
+      await copy(withAbout(command, work));
       return "unconfirmed";
     }
     const project = SESSION_ID.test(session) ? await projectOf(session, configDir, projectDirs) : undefined;
     if (project === undefined) return "lost";
-    const result = await launchCommand(command, about, { session, project });
+    const result = await tryLaunch(command, { work, resumed: { session, project } });
+    if (result !== "unconfirmed") {
+      resuming.delete(session);
+      return result;
+    }
     const terminal = resuming.get(session);
-    if (result === "unconfirmed" && terminal) return (await isIdle(terminal)) ? "lost" : result;
-    resuming.delete(session);
+    if (terminal && (await isIdle(terminal))) return "lost";
+    await copy(withAbout(command, work));
     return result;
   };
 
   return {
     sendCommand,
-    launchNew: (command: string, about?: string) => launchCommand(command, about),
+    launchNew: launchCommand,
 
     /** Types the command into this session's terminal, or resumes the session in a new one when it has ended. */
-    async continueSession(session: string, command: string, about?: string): Promise<ContinueResult> {
-      if (!(await openSessions(configDir))?.includes(session)) return resume(session, command, about);
+    async continueSession(session: string, command: string, work: Work): Promise<ContinueResult> {
+      if (!(await openSessions(configDir))?.includes(session)) return resume(session, command, work);
       const reachable = await search((located) => ({ session: reach(located, session) }));
       if (reachable?.session) {
         reachable.session.terminal.show(true);
-        return typeCommand(command, about, reachable.session);
+        return typeCommand(command, work, reachable.session);
       }
-      await copy(withAbout(command, about));
+      await copy(withAbout(command, work));
       // Resuming it would open the same conversation twice.
       return reachable ? "elsewhere" : "clipboard";
+    },
+
+    async openedFor(session: string): Promise<string | undefined> {
+      const among = terminals().filter((terminal) => awaiting.has(terminal));
+      const terminal = await search((located) => reach(located, session)?.terminal, among);
+      return terminal && awaiting.get(terminal);
     },
 
     async sendToSession(text: string, session: string): Promise<SentTo> {
@@ -226,8 +257,8 @@ export function createTerminalSender({
     },
 
     /** Launches Claude Code with the command, unless a session that may be used runs in VS Code's terminals already. */
-    async launch(command: string, about?: string, avoid?: string[]): Promise<StartResult> {
-      return (await isRunning(configDir, projectDirs)) ? sendCommand(command, undefined, about, avoid) : launchCommand(command, about);
+    async launch(command: string): Promise<StartResult> {
+      return (await isRunning(configDir, projectDirs)) ? sendCommand(command, undefined) : launchCommand(command);
     },
 
     /**
@@ -239,8 +270,10 @@ export function createTerminalSender({
       const withInstructions = `${instructions}\n\n## The request\n\n${request}`;
       const found = await findSession(session, { orAnyOther: true });
       if (found === "none") {
-        const result = await launchAndType(command, request, withInstructions);
-        return typeof result === "object" ? "session" : result;
+        const result = await launchAndType(command, request, {});
+        if (result !== "unconfirmed") return "session";
+        await clipboard.writeText(withInstructions);
+        return result;
       }
       if (!found) {
         await clipboard.writeText(withInstructions);
@@ -253,7 +286,7 @@ export function createTerminalSender({
   };
 }
 
-const withAbout = (command: string, about: string | undefined) => (about ? `${command} ${about}` : command);
+const withAbout = (command: string, work: Work | undefined) => (work?.about ? `${command} ${work.about}` : command);
 
 /** Pastes the text as one message and submits it. */
 async function paste(text: string, terminal: Terminal): Promise<void> {

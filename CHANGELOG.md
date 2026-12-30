@@ -12,10 +12,13 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 
 - Several Workflow Runs can go on side by side, each in its own Claude Code session. A session moves only its own Run, and its questions show only there. A Run without a session takes the one where you start one of its Skills, and `/skill-relay 2` gives Run number 2 the session you type it in (#62)
 - A Workflow Run goes on in its own session after you closed its terminal, or reloaded or restarted VS Code: starting the next Step resumes the conversation in a new terminal. When it can't be resumed, or is open outside VS Code's terminals, a notice says so and offers a new session. Which session belongs to which Run is kept in `.skill-relay/local/`, on your computer only (#63)
+- A Workflow Run always starts in a new terminal with a new Claude Code session, even when another one is open, so that it doesn't pay for earlier work. The button says "Start in a new terminal", and the terminal is named after the Run, such as "Bug fix #52". Later Steps show "Start in Claude Code" and go to that session. "Launch Claude Code and start" is gone (#64)
+- When a new Claude Code session doesn't show up in time, the command that starts the Skill is always on the clipboard. The notice about it stays until the Workflow Run has a session, and a session that shows up late still goes to its own Run (#64)
+- Starting a Step while Claude Code is still being started for something else shows a notice, instead of doing nothing (#64)
 
 ### Fixed
 
-- "Start in Claude Code", and running a Skill Pack's setup, launch Claude Code in a new terminal when the session to use runs outside VS Code, instead of leaving the command on the clipboard (#51)
+- Running a Skill Pack's setup launches Claude Code in a new terminal when the session to use runs outside VS Code, instead of leaving the command on the clipboard (#51)
 - The first Step's Skill now gets the Workflow Run's Ticket and description, instead of starting without knowing what the work is about (#52)
 - A Workflow Run whose session has ended moves along again when you open Claude Code yourself and start one of its Skills there (#63)
 

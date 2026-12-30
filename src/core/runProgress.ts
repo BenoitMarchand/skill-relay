@@ -11,6 +11,12 @@ export interface RunProgress {
   description?: string;
 }
 
+interface AgentOfRun {
+  name: string;
+  /** Whether the Run has a session of its own to go on with, even one that has ended. */
+  hasSession: boolean;
+}
+
 const STATE_LABELS: Record<StepState, string> = { "in progress": "In progress", done: "Done", skipped: "Skipped" };
 
 /** Adds a Workflow Run's progress, and what the user can do next, to the graph of its Workflow. */
@@ -19,8 +25,7 @@ export function showProgress(
   runId: string,
   run: WorkflowRun,
   workflow: Workflow,
-  /** `ready` when starting a Step doesn't have to launch the Agent as if for the first time. */
-  agent: { name: string; ready: boolean },
+  agent: AgentOfRun,
   translate: Translate,
 ): { graph: WorkflowGraph; run: RunProgress; hint?: string } {
   const position = positionOf(run, workflow);
@@ -58,7 +63,7 @@ export function showProgress(
 function actionsAt(
   position: Exclude<RunPosition, { at: "end" }>,
   runId: string,
-  agent: { name: string; ready: boolean },
+  agent: AgentOfRun,
   translate: Translate,
 ): StepAction[] {
   const { step } = position;
@@ -69,9 +74,9 @@ function actionsAt(
     }));
   }
   return [
-    agent.ready
+    agent.hasSession
       ? { label: translate("Start in {0}", agent.name), message: { type: "startSkill", runId, stepId: step.id } }
-      : { label: translate("Launch {0} and start", agent.name), message: { type: "launchAgent", runId, stepId: step.id } },
+      : { label: translate("Start in a new terminal"), message: { type: "startInNewSession", runId, stepId: step.id } },
     { label: translate("Mark Done"), message: { type: "finishStep", runId, stepId: step.id, state: "done" } },
     { label: translate("Skip"), message: { type: "finishStep", runId, stepId: step.id, state: "skipped" } },
   ];

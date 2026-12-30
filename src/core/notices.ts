@@ -2,8 +2,11 @@ interface Notice {
   text: string;
   /** The notice goes once the user writes to this session of the Agent, or to any when none is given. */
   session?: string;
-  /** The notice goes once the Agent runs, too. */
-  untilRunning?: boolean;
+  /**
+   * What settles it: that the Agent runs, that the start under way is over, or that the Run gets a session or leaves its Step.
+   * For the last two, writing to the Agent doesn't.
+   */
+  until?: "running" | "started" | "session";
   /** The Step that the user can start in a new session instead. */
   newSessionFor?: string;
 }
@@ -17,7 +20,16 @@ export class Notices {
   }
 
   agentRuns(): void {
-    for (const [runId, { untilRunning }] of this.byRun) if (untilRunning) this.byRun.delete(runId);
+    for (const [runId, { until }] of this.byRun) if (until === "running") this.byRun.delete(runId);
+  }
+
+  startIsOver(): void {
+    for (const [runId, { until }] of this.byRun) if (until === "started") this.byRun.delete(runId);
+  }
+
+  /** Call when the Run has got a session or leaves its Step. */
+  needsNoSession(runId: string): void {
+    if (this.byRun.get(runId)?.until === "session") this.byRun.delete(runId);
   }
 
   clear(runId: string): void {
@@ -26,6 +38,7 @@ export class Notices {
 
   userWrote(session: string): void {
     for (const [runId, notice] of this.byRun) {
+      if (notice.until === "started" || notice.until === "session") continue;
       if (notice.session === undefined || notice.session === session) this.byRun.delete(runId);
     }
   }
