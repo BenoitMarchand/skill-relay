@@ -35,6 +35,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
   const continued: { name: string; session: string }[] = [];
   /** Where the Adapter was told that a recommendation or a setup may go. */
   let isFree: IsFree | undefined;
+  /** The terminals that Skill Relay opened: the session that runs in each, and whether it was closed. */
+  const terminals: { runId?: string; session?: string; closed?: true }[] = [];
   let emit!: (event: AgentEvent) => void;
   const core = createCore({
     adapter: fakeAdapter({
@@ -44,6 +46,13 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
       startNew: async ({ name }) => (starts.push(name), agent.start()),
       continueSession: async (session, { name }) => (continued.push({ name, session }), agent.start(session)),
       openedFor: async (session) => openedFor[session],
+      findTerminal: async (runId, session, isAnotherRuns) => {
+        const open = terminals.filter(({ closed }) => !closed);
+        const found =
+          open.find((terminal) => terminal.session !== undefined && terminal.session === session) ??
+          open.find((terminal) => terminal.runId === runId && (terminal.session === undefined || (session === undefined && !isAnotherRuns(terminal.session))));
+        return found && { close: () => void (found.closed = true) };
+      },
       startSkill: async (_, free) => ((isFree = free), { session: "s3" }),
       ask: async (_, __, free) => ((isFree = free), "session"),
     }),
@@ -77,6 +86,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     errors,
     agent,
     openedFor,
+    terminals,
     emit: (event: AgentEvent) => emit(event),
     starts,
     continued,
@@ -535,6 +545,64 @@ describe("Starting a Workflow Run while another one is under way", () => {
     await types("s2", "diagnosing-bugs");
     await startRun();
     expect(shown().notice).toContain("session is open: Bug fix");
+  });
+});
+
+describe("Closing a Run's terminal", () => {
+  type Runs = Awaited<ReturnType<typeof openTwoRuns>>;
+  const finishTicket = async ({ finish, core }: Runs) => {
+    await finish("ticket", "implement", "review", "pr", "retro");
+    expect(core.listRuns().find(({ id }) => id === "ticket")?.state).toBe("finished");
+  };
+
+  test.each<[string, (runs: Runs) => Promise<void>]>([
+    ["under way", async () => {}],
+    ["finished", finishTicket],
+  ])("closes the one with its session, and no other, while the Run is %s", async (_, prepare) => {
+    const runs = await openLinkedRuns();
+    runs.terminals.push({ runId: "bug", session: "s2" }, { runId: "ticket", session: "s1" });
+    await prepare(runs);
+    expect(await runs.core.hasTerminal("ticket")).toBe(true);
+    expect(runs.terminals.some(({ closed }) => closed)).toBe(false);
+    expect(await runs.core.closeTerminal("ticket")).toBe(true);
+    expect(runs.terminals.map(({ closed }) => !!closed)).toEqual([false, true]);
+    expect(await runs.core.hasTerminal("ticket")).toBe(false);
+    expect(await runs.core.closeTerminal("ticket")).toBe(false);
+  });
+
+  test("follows the session through /clear, also once the Run is finished", async () => {
+    const runs = await openLinkedRuns();
+    await finishTicket(runs);
+    runs.terminals.push({ runId: "ticket", session: "cleared" });
+    expect(await runs.core.hasTerminal("ticket")).toBe(false);
+    await runs.clears("s1", "cleared");
+    expect(await runs.core.hasTerminal("ticket")).toBe(true);
+  });
+
+  test("leaves it open when another Run has taken its session since the user was asked", async () => {
+    const runs = await openLinkedRuns();
+    runs.terminals.push({ runId: "ticket", session: "s1" });
+    await finishTicket(runs);
+    expect(await runs.core.hasTerminal("ticket")).toBe(true);
+    // The only unfinished one left is `bug`.
+    await runs.switches("s1", "1");
+    expect(await runs.core.closeTerminal("ticket")).toBe(false);
+    expect(runs.terminals[0].closed).toBeUndefined();
+    expect(await runs.core.hasTerminal("bug")).toBe(true);
+  });
+
+  test("finds the one opened for a Run that never got a session, but no other's", async () => {
+    const { core, terminals } = await openTwoRuns();
+    terminals.push({ runId: "ticket", session: "late" });
+    expect([await core.hasTerminal("ticket"), await core.hasTerminal("bug")]).toEqual([true, false]);
+  });
+
+  test("finishing or deleting a Run closes nothing by itself", async () => {
+    const runs = await openLinkedRuns();
+    runs.terminals.push({ runId: "ticket", session: "s1" });
+    await finishTicket(runs);
+    await runs.core.deleteRun("ticket");
+    expect(runs.terminals).toEqual([{ runId: "ticket", session: "s1" }]);
   });
 });
 

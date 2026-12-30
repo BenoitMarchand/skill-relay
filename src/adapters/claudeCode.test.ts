@@ -19,6 +19,7 @@ const adapterFor = (projectDir = "project") =>
     projectDirs: [join(root, projectDir)],
     terminals: () => [],
     openTerminal: () => expect.unreachable(),
+    openedTerminals: { read: () => [], write: () => expect.unreachable() },
     clipboard: { writeText: async () => {} },
   });
 /** The installed Skills, written the way Claude Code shows them. */

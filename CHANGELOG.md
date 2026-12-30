@@ -10,6 +10,7 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 - `/skill-relay done` in Claude Code finishes the current Step and `/skill-relay skip` skips it, for example from your phone, while VS Code is open on the computer. They act on the Workflow Run of the session you type them in, or else on the active one, and the reply says what became of it (#76)
 - `/skill-relay start` starts the current Step's Skill, as "Start in Claude Code" does, once Claude has replied. With `done` or `skip` before it, you can go through a Workflow Run from your phone (#55)
 - Starting a Workflow Run while the Claude Code session of another unfinished one is open shows a warning that names that Run, since both work on the same files and Git branch. It starts all the same (#67)
+- When a Workflow Run ends, the message that offers to delete it also offers to close its terminal, and so does deleting a Run whose terminal is still open. Only terminals that Skill Relay opened are offered, and none is closed unless you ask (#69)
 
 ### Changed
 

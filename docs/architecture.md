@@ -6,7 +6,7 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
 
 - **The Core** (`src/core`, entry point `index.ts`) makes every decision: which **Step** a **Workflow Run** is at, which session a **Skill** is started in, what the views show. It knows neither VS Code nor any particular **Agent**. Starting Skills, and which session belongs to which Run, is up to `SkillStarts` (`skillStarts.ts`). What the user types after `/skill-relay` is up to `SessionCommands` (`sessionCommands.ts`). `index.ts` only calls them.
 - **The Agent Adapter** (`src/adapters`) is the only part that knows Claude Code: its files, its commands and the terminals it runs in. The interface it implements, `AgentAdapter`, is in the Core.
-- **The shell** (`src/extension.ts`) connects the Core to VS Code: sidebar, messages, settings, file watchers. VS Code's own messages, such as the offer to delete a finished Run, are here.
+- **The shell** (`src/extension.ts`) connects the Core to VS Code: sidebar, messages, settings, file watchers. VS Code's own messages, such as the offer to delete a finished Run or close its terminal, are here.
 - **The webview** (`src/webview/main.tsx`) draws the `ViewState` that the Core posts, and sends the user's actions back as `FromView` messages. It runs in a page of its own and shares only types with the rest.
 
 ## The user starts a Run
@@ -42,12 +42,14 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 | `.skill-relay/packs` | The repo's own **Skill Packs** | Yes |
 | `.skill-relay/local` | Progress lists and the answers to commands (`answer.md`) that the Agent shows, and which session belongs to which Run (`sessions.json`), for this computer only | No |
 | The webview's state | What the user typed but hasn't sent | No |
+| VS Code's state for the workspace | Which terminals Skill Relay opened, and for which Run (`openedTerminals.ts`) | No |
 
 ## What isn't obvious
 
 - **Text from the user never goes on a shell's command line**, since a shell could run parts of it. It is typed only once Claude Code runs in that terminal, or it goes to the clipboard. The name of a Run's terminal may hold such text too: it is only given to VS Code.
 - **Claude Code's transcripts and notes are its own format** and may change without notice. Only the Adapter reads them, and it has to cope with anything missing. A session's note may outlive its process, whose id another program may then get. So a session only counts as open while a process with that id runs that is no younger than the note. `npm run check-resume` checks with real Claude Code that sessions can be resumed.
 - **A handler that waits before it changes a Run holds the `EventQueue` until the change is made**, or the next event gets there first.
+- **Only a terminal that Skill Relay opened may be closed**, and only when the user asks. VS Code brings terminals back after a reload without saying who opened them, so the Adapter recognises them by their shell's process id and start (`findTerminal`). When there is no telling, a terminal counts as the user's. After VS Code was restarted the shells are new, so none is offered.
 - **The Core posts the state often**, also while something is still being saved. A view can't take a new state to mean that its last action succeeded.
 
 ## Where to test

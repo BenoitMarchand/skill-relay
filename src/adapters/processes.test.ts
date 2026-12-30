@@ -27,12 +27,13 @@ test("the terminal whose shell runs the session is found, whatever other notes h
     // Looking any of these up throws an error, instead of finding nothing.
     for (const pid of ["x", 1.5, 2 ** 40]) writeFileSync(join(configDir, "sessions", `${pid}.json`), JSON.stringify({ ...note, pid, sessionId: "broken" }));
     const typed: [terminal: string, text: string][] = [];
-    const terminal = (name: string, pid: number) => ({ processId: Promise.resolve(pid), sendText: (text: string) => void typed.push([name, text]), show: () => {} });
+    const terminal = (name: string, pid: number) => ({ processId: Promise.resolve(pid), sendText: (text: string) => void typed.push([name, text]), show: () => {}, dispose: () => expect.unreachable() });
     const adapter = createClaudeCodeAdapter({
       configDir,
       projectDirs: [configDir],
       terminals: () => [terminal("other", 999_999_999), terminal("shell", process.ppid)],
       openTerminal: () => expect.unreachable(),
+      openedTerminals: { read: () => [], write: () => expect.unreachable() },
       clipboard: { writeText: () => expect.unreachable() },
     });
     expect(await adapter.sendAnswers("1. Yes", "mine")).toBe("session");

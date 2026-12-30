@@ -6,6 +6,7 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import defaultSkillPack from "../../skill-packs/default.yaml";
 import { createClaudeCodeAdapter } from "../../src/adapters/claudeCode";
+import type { OpenedTerminal } from "../../src/adapters/openedTerminals";
 import { createCore, type AgentEvent, type ViewState } from "../../src/core";
 import { createRepoFiles } from "../../src/repoFiles";
 
@@ -16,14 +17,14 @@ const LATE_PHASE = 4;
 const UNKNOWN_SESSION = "11111111-2222-4333-8444-555555555555";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function activate(): Promise<void> {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const folder = vscode.workspace.workspaceFolders![0].uri;
   const inFolder = (name: string) => join(folder.fsPath, name);
   const report = (line: string) => appendFileSync(inFolder("report.txt"), `${line}\n`);
   const quit = () => void vscode.commands.executeCommand("workbench.action.quit");
   const { phase, session } = JSON.parse(readFileSync(inFolder("state.json"), "utf8")) as { phase: number; session?: string };
   try {
-    const next = await runPhase(phase, session, folder, report);
+    const next = await runPhase(phase, session, folder, context.workspaceState, report);
     if (next) {
       writeFileSync(inFolder("state.json"), JSON.stringify({ phase: phase + 1, session: next }));
       // Never settles: it ends this very process.
@@ -39,7 +40,7 @@ export async function activate(): Promise<void> {
 }
 
 /** Yields the session to go on with after a reload, if there is more to check. */
-async function runPhase(phase: number, known: string | undefined, folder: vscode.Uri, report: (line: string) => void): Promise<string | undefined> {
+async function runPhase(phase: number, known: string | undefined, folder: vscode.Uri, kept: vscode.Memento, report: (line: string) => void): Promise<string | undefined> {
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   let opened = 0;
   let lastOpened: vscode.Terminal | undefined;
@@ -48,6 +49,7 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
     projectDirs: [folder.fsPath],
     terminals: () => vscode.window.terminals,
     openTerminal: (options) => (opened++, (lastOpened = vscode.window.createTerminal(options))),
+    openedTerminals: { read: () => kept.get<OpenedTerminal[]>("opened", []), write: (terminals) => kept.update("opened", terminals) },
     // Too short for any session, so that it shows up late.
     ...(phase === LATE_PHASE && { launchTimeout: 1 }),
     // The user's own is left alone.
@@ -145,11 +147,20 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
       await doStep("beta", "Terminal closed", { newTerminals: 1, session });
       return session;
     }
-    case 2:
+    case 2: {
       await afterReload(1, true);
       await doStep("gamma", "VS Code reloaded, terminal open", { newTerminals: 0, session: known });
-      await closeTerminals(known!);
+      // One that the user opened stays, although it is open too.
+      const own = vscode.window.createTerminal({ name: "Other", cwd: folder.fsPath });
+      expect("the Run's terminal was closed", await core.closeTerminal(shown().run!.id), true);
+      await until("the end of the session", () => open !== undefined && !open.includes(known!));
+      expect("the terminals that are left", vscode.window.terminals.map(({ name }) => name).join(), "Other");
+      expect("the Run has another terminal to close", await core.hasTerminal(shown().run!.id), false);
+      own.dispose();
+      await until("the end of the other terminal", () => vscode.window.terminals.length === 0);
+      report("ok  VS Code reloaded: only the Run's own terminal was closed");
       return known;
+    }
     case 3: {
       await afterReload(0, false);
       await doStep("delta", "Terminal closed, VS Code reloaded", { newTerminals: 1, session: known });
