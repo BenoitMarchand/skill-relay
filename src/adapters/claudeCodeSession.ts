@@ -10,6 +10,9 @@ const INTERRUPTED = "[Request interrupted by user";
 /** How far before a scan the entries of a session that is new to it may have been written. */
 const SLACK_MS = 10_000;
 
+/** How much of a transcript is read to find the session it was cleared from. */
+const ORIGIN_BYTES = 64 * 1024;
+
 interface Transcript {
   /** How many bytes have been dealt with. */
   offset: number;
@@ -122,6 +125,33 @@ export async function projectOf(session: string, configDir: string, projectDirs:
     }
   }
   return undefined;
+}
+
+/**
+ * The sessions whose conversations the user emptied one after the other, with /clear, to get this one. For one that may not
+ * have been reported yet.
+ */
+export async function clearedSessions(session: string, configDir: string, projectDirs: string[]): Promise<string[]> {
+  const folders = await transcriptFolders(configDir, projectDirs);
+  const found = new Set<string>();
+  for (let current: string | undefined = session; current !== undefined && !found.has(current); ) {
+    if (current !== session) found.add(current);
+    const file = `${current}.jsonl`;
+    const origins: (string | undefined)[] = await Promise.all(folders.map((folder) => ifExists(readOrigin(join(folder, file)))));
+    current = origins.find((origin) => origin !== undefined);
+  }
+  return [...found];
+}
+
+/** The session that this transcript's was cleared from. That is told before anything that has a time. */
+async function readOrigin(file: string): Promise<string | undefined> {
+  let from: string | undefined;
+  for (const line of (await readLines(file, 0, ORIGIN_BYTES)).text.split("\n")) {
+    const entry = parseEntry(line);
+    if (entry?.timestamp !== undefined) break;
+    from = (entry && readClearedFrom(entry)) ?? from;
+  }
+  return from;
 }
 
 /** Claude Code names a project's folder after its path, normally the real one behind any link. */

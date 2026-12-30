@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, ContinueResult, InstalledSkill, Work } from "./index";
+import type { AgentAdapter, AgentEvent, ContinueResult, InstalledSkill, IsFree, Work } from "./index";
 import type { EventQueue } from "./eventQueue";
 import type { Notices } from "./notices";
 import { RunSessions } from "./runSessions";
@@ -100,6 +100,12 @@ export class SkillStarts {
     return this.sessions.runOf(session);
   }
 
+  /** Tells whether a session may be used for something that is no Run's. */
+  readonly isFree: IsFree = (session, openedFor) => {
+    const awaited = this.awaitedRun(openedFor);
+    return this.sessions.runOf(session) === undefined && !(awaited !== undefined && this.takesNewSession(awaited));
+  };
+
   /** The Run that a command typed in this session is about: its own, the one its terminal was opened for, or else the active one. */
   async runForCommand(session: string): Promise<string | undefined> {
     const { adapter, runs } = this.deps;
@@ -168,15 +174,10 @@ export class SkillStarts {
     });
   }
 
-  /**
-   * Starts a pack's setup Skill, for no Run: in this session if the Agent runs, or else in one it is launched for. Yields
-   * what the user should know, if anything.
-   */
-  async startSetup(name: string, pack: SkillPack, session: string | undefined): Promise<string | undefined> {
+  /** Starts a pack's setup Skill, for no Run. Yields what the user should know, if anything. */
+  async startSetup(name: string, pack: SkillPack): Promise<string | undefined> {
     const { adapter } = this.deps;
-    const startIn = this.agentRunning
-      ? this.oneAtATime(async (skill) => toLaunchResult(await adapter.startSkill(skill, session)))
-      : this.oneAtATime(async (skill) => toLaunchResult(await adapter.launch(skill)));
+    const startIn = this.oneAtATime(async (skill) => toLaunchResult(await adapter.startSkill(skill, this.isFree)));
     return (await this.startByName(name, pack, startIn))?.text;
   }
 
@@ -208,12 +209,19 @@ export class SkillStarts {
     const awaited = this.awaitedRun(openedFor);
     const runId = awaited ?? runs.active();
     if (runId === undefined || !runs.isUnderWay(runId)) return undefined;
-    // While its new session is being started, the Run may still have the one that this replaces.
-    if (!this.sessions.needsOne(runId) && !(awaited !== undefined && this.starting.has(runId))) return undefined;
+    if (!(awaited === undefined ? this.sessions.needsOne(runId) : this.takesNewSession(runId))) return undefined;
     const found = this.findRun(runId);
     if (!found) return undefined;
     const name = listedName(skill, found.pack);
+    // It may have been started for no Run.
+    if (awaited === undefined && name === found.pack.setupSkill) return undefined;
     return found.workflow.steps.some((step) => step.skill === name) ? runId : undefined;
+  }
+
+  /** Whether the session in a terminal opened for this Run would be the Run's. */
+  private takesNewSession(runId: string): boolean {
+    // While its new session is being started, the Run may still have the one that this replaces.
+    return this.sessions.needsOne(runId) || this.starting.has(runId);
   }
 
   /** The Run with its Workflow and Skill Pack. Undefined when it doesn't fit a Workflow that can be used. */

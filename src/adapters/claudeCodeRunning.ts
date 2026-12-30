@@ -67,7 +67,7 @@ export async function runningIn(configDir: string, projectDirs: string[]): Promi
 }
 
 /** Whether Claude Code runs in one of these projects, in any terminal. Undefined when there is no telling. */
-export async function isRunning(configDir: string, projectDirs: string[]): Promise<boolean | undefined> {
+async function isRunning(configDir: string, projectDirs: string[]): Promise<boolean | undefined> {
   const running = await runningIn(configDir, projectDirs);
   return running && running.length > 0;
 }

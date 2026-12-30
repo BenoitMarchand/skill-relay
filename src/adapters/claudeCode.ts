@@ -94,8 +94,7 @@ export function createClaudeCodeAdapter({
       return () => stops.forEach((stop) => stop());
     },
     sendAnswers: sender.sendToSession,
-    startSkill: (skill, session) => sender.sendCommand(commandOf(skill), session),
-    launch: (skill) => sender.launch(commandOf(skill)),
+    startSkill: (skill, isFree) => sender.sendCommand(commandOf(skill), isFree),
     continueSession: (session, skill, work) => sender.continueSession(session, commandOf(skill), work),
     startNew: (skill, work) => sender.launchNew(commandOf(skill), work),
     openedFor: sender.openedFor,
@@ -107,9 +106,9 @@ export function createClaudeCodeAdapter({
     async install(instructions) {
       await installSkill(configDir, instructions);
     },
-    async ask(instructions, request, session) {
+    async ask(instructions, request, isFree) {
       const changedAt = await installSkill(configDir, instructions);
-      return sender.sendRequest({ command: commandOf(instructions), instructions: instructions.text, changedAt, request }, session);
+      return sender.sendRequest({ command: commandOf(instructions), instructions: instructions.text, changedAt, request }, isFree);
     },
   };
 }

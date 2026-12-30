@@ -17,7 +17,7 @@ Starting a **Step** of a Run that has no Session opens a new terminal with a new
 
 A Run ends where the conversation is no longer needed. That is why New feature and Refactor end once the tickets are written, and each **Ticket** is built in a Run of its own.
 
-A Session that the user opened themselves joins the active Run when they start a Skill in it, if that Run has none yet or its own has ended. One that shows up late in a terminal that Skill Relay opened for a Run joins that Run instead, whichever is active.
+A Session that the user opened themselves joins the active Run when they start a Skill in it, if that Run has none yet or its own has ended. A **Skill Pack**'s setup Skill doesn't do that, even when it is also a Step, since it may have been started for no Run. A Session that shows up late in a terminal that Skill Relay opened for a Run joins that Run instead, whichever is active.
 
 When the user clears a Session's conversation (`/clear` in Claude Code), the Agent goes on in a new Session in the same terminal. The Run follows it there. One that belongs to no Run is replaced by one that belongs to none, and one whose Run has finished by one where the commands below change nothing either. This is only noticed while VS Code is open.
 

@@ -114,6 +114,8 @@ export class Recommendations {
   private wroteSince = false;
   /** The session that deals with the request, once known. */
   private session?: string;
+  /** Those that the user wrote to while waiting, in that order: one of them has the request. */
+  private readonly wrote = new Set<string>();
   private notice?: string;
   private error?: string;
   private reply?: { choices: Choice[] } | { raw: string };
@@ -121,6 +123,8 @@ export class Recommendations {
   constructor(
     private readonly translate: Translate,
     private readonly agentName: string,
+    /** Whether the session belongs to a Run. Skill Relay never sends a request there. */
+    private readonly isOfRun: (session: string) => boolean,
     private readonly onChange: () => void,
   ) {}
 
@@ -143,16 +147,26 @@ export class Recommendations {
     }
   }
 
-  /** The first message after the request is taken to be the request. */
+  /** The first message after the request is taken to be the request, except in the session of a Run. */
   userWrote(session: string): void {
     if (!this.waiting) {
       // An answer to a reply without a recommendation, which may still follow.
-      if (this.session === session && this.reply && "raw" in this.reply) this.waiting = true;
+      if (this.session === session && this.reply && "raw" in this.reply && !this.isOfRun(session)) this.waiting = true;
       else if (this.session === session) this.wroteSince = true;
       return;
     }
+    if (this.isOfRun(session)) return;
+    this.wrote.add(session);
     this.session ??= session;
     this.notice = undefined;
+  }
+
+  /** Call when a Run has got a session. That may only happen after its first message, which was then taken for the request. */
+  runGotSession(): void {
+    if (!this.waiting || this.session === undefined || !this.isOfRun(this.session)) return;
+    // With a reply there already, that message was a follow-up, not the request.
+    this.waiting = this.reply === undefined;
+    this.session = this.waiting ? [...this.wrote].find((session) => !this.isOfRun(session)) : undefined;
   }
 
   /** Whether the message is a reply to the request. */
@@ -176,6 +190,7 @@ export class Recommendations {
     this.wroteSince = false;
     this.waiting = false;
     this.session = undefined;
+    this.wrote.clear();
     this.notice = undefined;
     this.error = undefined;
     this.reply = undefined;
