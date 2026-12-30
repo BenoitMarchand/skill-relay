@@ -46,4 +46,4 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 - **Core:** `src/core/*.test.ts`, with a fake Adapter that emits events and a repo held in memory. Most tests belong here.
 - **Adapter:** `src/adapters/*.test.ts`, with fake terminals and processes, and recorded transcripts in `fixtures`. Which session is used in which situation is one table in `claudeCodeTerminal.test.ts`: add a row for a new situation. Only `processes.test.ts` looks up real processes.
 - **The webview and the shell** have no tests of their own, so keep decisions out of them.
-- **Sessions with the real thing:** `npm run check-vscode` runs the Core and the Adapter in a real VS Code with real Claude Code. Run it by hand after changing how sessions are started, resumed or followed.
+- **Sessions with the real thing:** `npm run check-vscode` runs the Core and the Adapter in a real VS Code with real Claude Code. `docs/releasing.md` says when to run it.
