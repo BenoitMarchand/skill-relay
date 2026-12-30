@@ -3,6 +3,7 @@ import type { AgentAdapter } from "./index";
 /** For tests: an Agent without Skills, where everything succeeds and nothing happens, except for what is given. */
 export const fakeAdapter = (given: Partial<AgentAdapter> = {}): AgentAdapter => ({
   name: "Fake Agent",
+  ownSession: "<session>",
   findVersion: async () => undefined,
   listSkills: async () => [],
   followSession: () => () => {},

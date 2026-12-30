@@ -98,9 +98,14 @@ export class SkillStarts {
     return this.sessions.runOf(session);
   }
 
-  /** Like `runOf`, but also finds a Run that is finished, as long as no other one has taken the session. */
-  lastRunOf(session: string): string | undefined {
-    return this.sessions.lastRunOf(session);
+  /** The Run that a command typed in this session is about: its own, the one its terminal was opened for, or else the active one. */
+  async runForCommand(session: string): Promise<string | undefined> {
+    const { adapter, runs } = this.deps;
+    // With its Run finished, the session belongs to none. Changing the active Run instead would take the user by surprise.
+    const last = this.sessions.lastRunOf(session);
+    if (last !== undefined && runs.matched(last)) return last;
+    const openedFor = await adapter.openedFor(session);
+    return openedFor !== undefined && runs.isUnderWay(openedFor) ? openedFor : runs.active();
   }
 
   /** The Run's own session, even one that has ended. */

@@ -37,6 +37,8 @@ async function open({
   run = { steps: { grill: "in progress" } } as object,
   files = {} as Record<string, string>,
   installed = ["grill", "prototype", "tdd", "review"].map((name): InstalledSkill => ({ name, namespace: "pack" })),
+  /** By session: the Run whose terminal it runs in. */
+  openedFor = {} as Record<string, string>,
   onError = (error: unknown): void => {
     throw error;
   },
@@ -55,6 +57,7 @@ async function open({
       listSkills: () => agent.listSkills(),
       followSession: (listener) => ((emit = listener), () => {}),
       install: (instructions) => (agent.installs.push(instructions), agent.install()),
+      openedFor: async (session) => openedFor[session],
       commandOf: ({ name, namespace }) => `/${namespace ? `${namespace}:` : ""}${name}`,
     }),
     translate: (message, ...args) => {
@@ -435,6 +438,9 @@ describe("Finishing or skipping a Step from the session", () => {
   const OTHER = ".skill-relay/runs/other.yaml";
   const typed = (args: string, session = "s1"): AgentEvent => ({ type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session, args });
   const reply = (session = "s1"): AgentEvent => ({ type: "agentMessage", text: "the answer", endsTurn: true, session });
+  /** What the Agent shows in this session, or nothing. */
+  const answerTo = (files: Record<string, string>, session = "s1") =>
+    files[ANSWER].split(/^## /m).find((part) => part.startsWith(`${session}\n\n`))?.slice(session.length + 2) ?? "";
   const stepsIn = (file: string | undefined) => parse(file!).steps as Record<string, string>;
   const building = { steps: { grill: "done", build: "in progress" }, paths: { grill: "build" } };
   /** Run number 2, at its first Step. */
@@ -448,10 +454,11 @@ describe("Finishing or skipping a Step from the session", () => {
   ])("typing %j ends the active Run's Step, and the answer says so", async (args, state, said) => {
     const { files, openRun, emit, state: shown } = await open({ run: building });
     await openRun();
+    expect(stepsIn(files[RUN]).build).toBe("in progress");
     await emit(typed(args));
     expect(stepsIn(files[RUN])).toEqual({ grill: "done", build: state, review: "in progress" });
-    expect(files[ANSWER].startsWith(`${said}\n\n**New feature**\n`)).toBe(true);
-    expect(files[ANSWER]).toContain("- ▶️ **review**: `/pack:review`");
+    expect(answerTo(files).startsWith(`${said}\n\n**New feature**\n`)).toBe(true);
+    expect(answerTo(files)).toContain("- ▶️ **review**: `/pack:review`");
     expect(shown().graph.nodes.find(({ id }) => id === "review")?.progress?.state).toBe("in progress");
   });
 
@@ -466,7 +473,40 @@ describe("Finishing or skipping a Step from the session", () => {
     // A session that belongs to none acts on the active one.
     await emit(typed("done", "s2"));
     expect(stepsIn(files[OTHER])).toEqual({ grill: "done" });
-    expect(files[ANSWER]).toContain("#7");
+    expect(answerTo(files, "s2")).toContain("#7");
+  });
+
+  test("a session never gets the answer to another one", async () => {
+    const { files, openRun, emit } = await open({ run: building });
+    await openRun();
+    // Its reply is interrupted, so that the answer stays.
+    await emit(typed("done"));
+    await emit({ type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session: "s2" });
+    expect(answerTo(files)).toMatch(/^✅ Write the code/);
+    expect(answerTo(files, "s2")).toBe("");
+    await emit(typed("skip", "s2"));
+    expect(answerTo(files)).toMatch(/^✅ Write the code/);
+    expect(answerTo(files, "s2")).toMatch(/^⏭️ review/);
+    await emit(reply("s2"));
+    expect(answerTo(files)).toMatch(/^✅ Write the code/);
+    expect(answerTo(files, "s2")).toBe("");
+  });
+
+  test("a session that shows up late in a terminal opened for a Run acts on that one, not on the active one", async () => {
+    const { files, view, emit } = await open({ run: building, files: other(), openedFor: { s1: "run" } });
+    await view.receive({ type: "selectRun", runId: "other" });
+    const before = files[OTHER];
+    await emit(typed("done"));
+    expect(files[OTHER]).toBe(before);
+    expect(stepsIn(files[RUN]).build).toBe("done");
+  });
+
+  test("what happens right after the command comes after it", async () => {
+    const { files, linkTo, emit } = await open({ run: building });
+    await linkTo("s1");
+    void emit(typed("done"));
+    await emit({ type: "skillStarted", skill: { name: "review", namespace: "pack" }, startedBy: "user", session: "s1" });
+    expect(stepsIn(files[RUN])).toEqual({ grill: "done", build: "done", review: "in progress" });
   });
 
   test("at a branch nothing changes, and the answer names the paths", async () => {
@@ -475,8 +515,8 @@ describe("Finishing or skipping a Step from the session", () => {
     const before = files[RUN];
     await emit(typed("done"));
     expect(files[RUN]).toBe(before);
-    expect(files[ANSWER]).toMatch(/^Nothing has changed\n/);
-    expect(files[ANSWER]).toContain(`Choose the path to take after Clarify the idea:
+    expect(answerTo(files)).toMatch(/^Nothing has changed\n/);
+    expect(answerTo(files)).toContain(`Choose the path to take after Clarify the idea:
 
 - Needs a prototype → **Try it out**: \`/pack:prototype\`
 - Design is clear → **Write the code**: \`/pack:tdd\``);
@@ -489,14 +529,14 @@ describe("Finishing or skipping a Step from the session", () => {
     core.onRunFinished(({ id }) => finished.push(id));
     await linkTo("s1");
     await emit(typed("done"));
-    expect(files[ANSWER]).toMatch(/^✅ review: Done\n/);
+    expect(answerTo(files)).toMatch(/^✅ review: Done\n/);
     expect(finished).toEqual(["run"]);
     await view.receive({ type: "selectRun", runId: "other" });
     const before = [files[RUN], files[OTHER]];
     await emit(typed("done"));
     expect([files[RUN], files[OTHER]]).toEqual(before);
-    expect(files[ANSWER]).toMatch(/^Nothing has changed\n/);
-    expect(files[ANSWER]).toContain("This Workflow Run is finished");
+    expect(answerTo(files)).toMatch(/^Nothing has changed\n/);
+    expect(answerTo(files)).toContain("This Workflow Run is finished");
   });
 
   test("without an active Run nothing changes, and the answer lists those to switch to", async () => {
@@ -504,7 +544,7 @@ describe("Finishing or skipping a Step from the session", () => {
     const before = [files[RUN], files[OTHER]];
     await emit(typed("skip"));
     expect([files[RUN], files[OTHER]]).toEqual(before);
-    expect(files[ANSWER]).toMatch(/^Nothing has changed\n\nThere is no active Workflow Run\n\n\*\*Unfinished Workflow Runs/);
+    expect(answerTo(files)).toMatch(/^Nothing has changed\n\nThere is no active Workflow Run\n\n\*\*Unfinished Workflow Runs/);
   });
 
   test("a change that can't be saved isn't claimed", async () => {
@@ -518,7 +558,7 @@ describe("Finishing or skipping a Step from the session", () => {
     };
     await emit(typed("done"));
     expect(stepsIn(files[RUN]).build).toBe("in progress");
-    expect(files[ANSWER]).toMatch(/^Nothing has changed: disk full\n/);
+    expect(answerTo(files)).toMatch(/^Nothing has changed: disk full\n/);
     expect(errors).toEqual([new Error("disk full")]);
   });
 
@@ -528,11 +568,11 @@ describe("Finishing or skipping a Step from the session", () => {
     await emit(typed("done"));
     // Another session's reply doesn't count.
     await emit(reply("s2"));
-    expect(files[ANSWER]).toMatch(/^✅/);
+    expect(answerTo(files)).toMatch(/^✅/);
     await emit(reply());
     expect(files[ANSWER]).toMatch(/^⏳ Skill Relay has not answered this command/);
     await emit(typed("skip"));
-    expect(files[ANSWER]).toMatch(/^⏭️ review: Skipped/);
+    expect(answerTo(files)).toMatch(/^⏭️ review: Skipped/);
     // The reply was interrupted.
     await emit({ type: "userMessage", session: "s1" });
     expect(files[ANSWER]).toMatch(/^⏳/);
@@ -542,7 +582,7 @@ describe("Finishing or skipping a Step from the session", () => {
     const { core, files, openRun, emit } = await open({ run: building });
     await openRun();
     await emit(typed("done"));
-    expect(files[ANSWER]).toMatch(/^✅/);
+    expect(answerTo(files)).toMatch(/^✅/);
     if (when === "close") await core.close();
     else await open({ files: { ...files } }).then(({ files: later }) => (files[ANSWER] = later[ANSWER]));
     expect(files[ANSWER]).toMatch(/^⏳/);
@@ -553,5 +593,7 @@ describe("Finishing or skipping a Step from the session", () => {
     const [instructions, help] = agent.installs[0].text.split("## Help");
     for (const command of ["done", "skip"]) expect(help).toContain(`\`/skill-relay ${command}\``);
     expect(instructions).toContain(ANSWER);
+    // Each session looks for its own answer.
+    expect(instructions).toContain("`## <session>`");
   });
 });

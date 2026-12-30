@@ -10,7 +10,7 @@ import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
 import { ANSWER_FILE, numberedFile, PROGRESS_FILE, ProgressFiles, RUNS_FILE } from "./progressFiles";
-import { listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions, readEndCommand, tellEnded } from "./progressList";
+import { listAnswers, listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions, readEndCommand, tellEnded } from "./progressList";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
@@ -86,6 +86,8 @@ export interface Work {
 /** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
   readonly name: string;
+  /** What the Agent replaces with the id of its session, as in its events, when it follows installed instructions. */
+  readonly ownSession: string;
   /** The Agent's version, as far as that can be told without starting it. */
   findVersion(): Promise<string | undefined>;
   /** The Skills the Agent can run. The same Skill may be listed more than once. */
@@ -287,10 +289,10 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   let skillInstalled = false;
   /** Make each open view show a Run. */
   const runViewers = new Set<(runId: string) => void>();
-  /** The Agent's sessions that are about to reply with the list, which is no part of their work. */
-  const listing = new Set<string>();
-  /** What became of the last command that was to end a Step, until the Agent has replied with it in that session. */
-  let answer: { session: string; text: string } | undefined;
+  /** The Agent's sessions that are about to reply with what Skill Relay has to say, which is no part of their work. */
+  const replying = new Set<string>();
+  /** By session: what became of its command that was to end a Step, until the Agent has replied with it. */
+  const answers = new Map<string, string>();
 
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
@@ -339,7 +341,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     } else if (unfinished.length > 0) {
       texts.set(PROGRESS_FILE, withoutActiveRun(unfinished));
     }
-    if (answer) texts.set(ANSWER_FILE, answer.text);
+    if (answers.size > 0) texts.set(ANSWER_FILE, listAnswers(answers));
     progressFiles?.show(texts, (path) => {
       if (path === PROGRESS_FILE) return withoutActiveRun([]);
       if (path === ANSWER_FILE) {
@@ -358,7 +360,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   const installProgressSkill = (): Promise<void> => {
     skillInstalled = true;
-    return adapter.install(progressInstructions(progressCommand));
+    return adapter.install(progressInstructions(progressCommand, adapter.ownSession));
   };
 
   const activate = (runId: string): void => {
@@ -402,18 +404,19 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   /** Ends the current Step of the session's Run, or else of the active one, as its buttons do, and has the Agent tell. */
   const endStep = async (state: EndState, session: string): Promise<void> => {
-    // A session whose Run is finished belongs to none. Ending a Step of the active Run instead would take the user by surprise.
-    const last = starts.lastRunOf(session);
-    const runId = last !== undefined && store?.runs.has(last) ? last : activeRunId;
+    // What happens next, such as the next Step's start, comes after it.
+    const release = events.hold();
+    let runId: string | undefined;
     let ended: Step | undefined;
     const tell = (outcome: string) => {
       // The Agent has replied without it.
-      if (!listing.has(session)) return;
+      if (!replying.has(session)) return;
       const run = runId === undefined ? undefined : store?.runs.get(runId);
-      answer = { session, text: `${outcome}\n\n${runId !== undefined && run ? progressOf(runId, run) : withoutActiveRun()}` };
+      answers.set(session, `${outcome}\n\n${runId !== undefined && run ? progressOf(runId, run) : withoutActiveRun()}`);
       publishProgress();
     };
     try {
+      runId = await starts.runForCommand(session);
       if (runId !== undefined) {
         notices.needsNoSession(runId);
         await updateRun(runId, (run, workflow) => {
@@ -423,20 +426,20 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           return finishStep(run, workflow, ended.id, state);
         });
       }
+      tell(ended ? tellEnded(ended, state, translate) : translate("Nothing has changed"));
     } catch (error) {
       tell(translate("Nothing has changed: {0}", messageOf(error)));
       throw error;
+    } finally {
+      release();
     }
-    tell(ended ? tellEnded(ended, state, translate) : translate("Nothing has changed"));
   };
 
   /** The Agent's reply with what Skill Relay has to say is over. */
-  const stopListing = (session: string): void => {
-    listing.delete(session);
-    if (answer?.session !== session) return;
+  const replyIsOver = (session: string): void => {
+    replying.delete(session);
     // The next command must not be answered with it.
-    answer = undefined;
-    publishProgress();
+    if (answers.delete(session)) publishProgress();
   };
 
   const isFinished = (id: string): boolean => {
@@ -494,17 +497,17 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     if (event.type === "skillStarted") {
       const { skill, startedBy, args } = event;
       const showsProgress = skill.namespace === undefined && skill.name === PROGRESS_SKILL;
-      stopListing(session);
+      replyIsOver(session);
       if (showsProgress) {
-        listing.add(session);
+        replying.add(session);
         if (startedBy !== "user" || !args) return;
         const state = readEndCommand(args);
         return state ? endStep(state, session) : switchRun(args, session);
       }
     }
-    if (event.type === "userMessage") stopListing(session);
-    if (event.type === "agentMessage" && listing.has(session)) {
-      if (event.endsTurn) stopListing(session);
+    if (event.type === "userMessage") replyIsOver(session);
+    if (event.type === "agentMessage" && replying.has(session)) {
+      if (event.endsTurn) replyIsOver(session);
       return;
     }
     if (event.type === "skillStarted") return starts.followStart(event);
@@ -708,7 +711,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     /** Call when VS Code closes: nothing follows the Agent from then on. */
     async close(): Promise<void> {
       // Nobody would take it away once the Agent has shown it.
-      answer = undefined;
+      answers.clear();
       publishProgress();
       await progressFiles?.close(translate("Skill Relay is not running in VS Code, so this may be out of date"));
     },
