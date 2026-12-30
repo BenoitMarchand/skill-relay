@@ -258,6 +258,8 @@ describe("Invalid Skill Pack manifest", () => {
     ["a misspelt key", "skill: review }", "skill: review, nxt: x }", ['"workflows[1].steps[0]": unknown key "nxt"']],
     ["a Step title that isn't text", "skill: review }", "skill: review, title: 4 }", ['"workflows[1].steps[0].title" must be non-empty text']],
     ["an empty Step description", "skill: review }", "skill: review, description: '' }", ['"workflows[1].steps[0].description" must be non-empty text']],
+    ["an empty text about what comes afterwards", "skill: review }", "skill: review, afterwards: '' }", ['"workflows[1].steps[0].afterwards" must be non-empty text']],
+    ["what comes afterwards at a Step that leads on", "next: build", "afterwards: Ship it, next: build", ['"workflows[0].steps[1].afterwards" is only for a Step without "next"']],
     ["an install page that isn't a web address", "skills:", "installUrl: 'file:///x'\nskills:", ['"installUrl" must be an https address']],
     ["an unknown section", "skills:", "name: x\nskills:", ['"manifest": unknown key "name"']],
     ["a setup Skill that isn't listed", "setupChecks:", "setupSkill: other\nsetupChecks:", ['"setupSkill": the Skill "other" is not listed in "skills"']],
@@ -407,12 +409,11 @@ describe("Default Skill Pack", () => {
     "prototype → spec",
     "prototype → implement",
     "spec → tickets",
-    "tickets → implement",
     "implement → pr",
     "pr → retro",
   ];
 
-  test("New feature goes through a spec and tickets when the work is too big for one session", () => {
+  test("New feature ends at its tickets when the work is too big for one session, and goes on to the code when it isn't", () => {
     expect(shapeOf("new-feature")).toEqual({ skills: mainFlow, paths: mainPaths });
   });
 

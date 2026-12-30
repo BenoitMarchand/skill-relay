@@ -20,6 +20,7 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 - A recommendation and a Skill Pack's setup no longer fill a Workflow Run's conversation: they go to the only Claude Code session in VS Code's terminals that belongs to no Workflow Run. When there is none, or more than one, they get a new terminal (#66)
 - When a new Claude Code session doesn't show up in time, the command that starts the Skill is always on the clipboard. The notice about it stays until the Workflow Run has a session, and a session that shows up late still goes to its own Run (#64)
 - Starting a Step while Claude Code is still being started for something else shows a notice, instead of doing nothing (#64)
+- New feature and Refactor end once the tickets are written, and the finished Workflow Run tells you to go on with "Build a ticket" for each one, so that each starts with an empty conversation. Small work still goes straight to the code, and a Run already past its tickets can be finished as before. Your own Skill Packs can have such a text too, with `afterwards` (#68)
 
 ### Fixed
 

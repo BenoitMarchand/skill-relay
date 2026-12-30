@@ -35,8 +35,8 @@ export interface SavedAnswer {
   answer: string;
 }
 
-/** Where a Workflow Run stands: at a Step, at a branch waiting for the user's choice, or finished. */
-export type RunPosition = { at: "step" | "branch"; step: Step } | { at: "end" };
+/** Where a Workflow Run stands: at a Step, at a branch waiting for the user's choice, or finished after its last Step. */
+export type RunPosition = { at: "step" | "branch" | "end"; step: Step };
 
 export type LoadedRun = { ok: true; run: WorkflowRun } | { ok: false; errors: string[] };
 
@@ -81,21 +81,29 @@ function toTitleText(text: string): string {
   return characters.length > NAME_LENGTH ? `${characters.slice(0, NAME_LENGTH - 1).join("")}…` : characters.join("");
 }
 
-export function positionOf(run: WorkflowRun, { steps }: Workflow): RunPosition {
+export function positionOf(run: WorkflowRun, workflow: Workflow): RunPosition {
+  const { steps } = workflow;
   const inProgress = steps.find(({ id }) => run.steps[id] === "in progress");
   if (inProgress) return { at: "step", step: inProgress };
   const undecided = steps.find(({ id, next }) => run.steps[id] && next.length > 1 && !run.paths?.[id]);
-  return undecided ? { at: "branch", step: undecided } : { at: "end" };
+  return undecided ? { at: "branch", step: undecided } : { at: "end", step: stepsOnTheWay(run, workflow).at(-1)! };
 }
 
-/** From the first Step along the paths chosen, up to the first branch without one or back to a Step already passed. */
+/**
+ * From the first Step along the paths chosen, up to the first branch without one or back to a Step already passed.
+ * An older Run may have gone on from a Step that now ends the Workflow: its way goes on at the next Step it reached.
+ */
 export function stepsOnTheWay(run: WorkflowRun, { steps }: Workflow): Step[] {
+  const stepAfter = (step: Step): Step | undefined => {
+    if (step.next.length === 0) return steps.slice(steps.indexOf(step) + 1).find(({ id }) => run.steps[id]);
+    const nextId = step.next.length === 1 ? step.next[0].step : run.paths?.[step.id];
+    return steps.find(({ id }) => id === nextId);
+  };
   const way: Step[] = [];
   let step: Step | undefined = steps[0];
   while (step && !way.includes(step)) {
     way.push(step);
-    const nextId: string | undefined = step.next.length === 1 ? step.next[0].step : run.paths?.[step.id];
-    step = steps.find(({ id }) => id === nextId);
+    step = stepAfter(step);
   }
   return way;
 }
