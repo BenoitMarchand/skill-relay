@@ -87,7 +87,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
       send({ type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session, args }),
     /** These are all that are open now. */
     sessionsOpen: (...open: string[]) => send({ type: "openSessions", sessions: open }),
-    /** The user clears the conversation, which goes on empty in the same terminal. */
+    /** The user clears the conversation, which goes on empty in the same terminal: the only one still open. */
     clears: async (from: string, session: string) => {
       await send({ type: "openSessions", sessions: [session] });
       await send({ type: "sessionReplaced", from, session });
@@ -423,9 +423,23 @@ describe("A session that goes on under a new id", () => {
     expect(steps("ticket")).toEqual({ implement: "in progress" });
   });
 
+  test("changes no other Run by a command once its own has finished, until another one takes it", async () => {
+    const { types, finish, open, clears, switches, steps } = await openTwoRuns();
+    await types("s1", "implement");
+    await finish("ticket", "implement", "pr", "retro");
+    await open("bug");
+    await clears("s1", "s3");
+    await switches("s3", "done");
+    expect(steps("bug")).toEqual({ diagnose: "in progress" });
+    await types("s3", "diagnosing-bugs");
+    await switches("s3", "done");
+    expect(steps("bug").diagnose).toBe("done");
+  });
+
   test("no longer waits for the Answers to what was asked before", async () => {
     const { clears, asks, question } = await openLinkedRuns();
     await asks("s2", "Which browser?");
+    expect(question()).toBe("Which browser?");
     await clears("s2", "s3");
     expect(question()).toBeUndefined();
     await asks("s3", "Which version?");

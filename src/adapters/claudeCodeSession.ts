@@ -55,7 +55,7 @@ export function followSessions(
     for (const line of text.split("\n")) {
       const entry = parseEntry(line);
       if (!entry) continue;
-      transcript.clearedFrom = clearedFrom(entry) ?? transcript.clearedFrom;
+      transcript.clearedFrom = readClearedFrom(entry) ?? transcript.clearedFrom;
       const time = Date.parse(entry.timestamp ?? "");
       const from = transcript.clearedFrom;
       if (!Number.isNaN(time)) {
@@ -175,7 +175,7 @@ function parseEntry(line: string): Entry | undefined {
  * The session whose conversation the user emptied with /clear to get this one. After /compact or in a fork, that is named
  * again, but no longer last.
  */
-function clearedFrom({ type, sessions }: Entry): string | undefined {
+function readClearedFrom({ type, sessions }: Entry): string | undefined {
   if (type !== "derived-from" || !Array.isArray(sessions)) return undefined;
   const origin = sessions.at(-1) as { id?: unknown; via?: unknown } | null | undefined;
   return origin?.via === "clear" && typeof origin.id === "string" ? origin.id : undefined;

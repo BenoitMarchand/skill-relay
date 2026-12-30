@@ -66,6 +66,8 @@ export class SkillStarts {
   /** Until the Agent is known not to run, it is taken to. */
   private agentRunning = true;
   private launching = false;
+  /** The session to be replaced by the new one that is being started, if any. */
+  private earlier: string | undefined;
 
   constructor(private readonly deps: Deps) {
     const { repo, notices, runs, onSessionLost, onChange } = deps;
@@ -122,9 +124,11 @@ export class SkillStarts {
     this.sessions.link(runId, session);
   }
 
-  /** The Run of one session goes on in the other, if there is such a Run. */
+  /** The Run of one session goes on in the other, if it has one. */
   sessionReplaced(from: string, session: string): void {
-    const runId = this.sessions.runOf(from);
+    // Also a finished one: a command typed there once too often must not change another Run.
+    const runId = this.sessions.lastRunOf(from);
+    if (this.earlier === from) this.earlier = session;
     if (runId !== undefined) this.sessions.link(runId, session);
   }
 
@@ -246,12 +250,16 @@ export class SkillStarts {
     return this.oneAtATime(async (skill) => {
       const { runId } = work;
       const own = anew ? undefined : this.sessions.of(runId);
-      if (own !== undefined) return this.linkTo(runId, await adapter.continueSession(own, skill, work));
-      const earlier = this.sessions.of(runId);
+      if (own !== undefined) {
+        const result = await adapter.continueSession(own, skill, work);
+        // It is the Run's already, unless another one has taken its place meanwhile.
+        return typeof result === "object" && result.session === own ? "session" : this.linkTo(runId, result);
+      }
+      this.earlier = this.sessions.of(runId);
       const result = await adapter.startNew(skill, work);
       if (result === "unconfirmed") {
         // The Skill was started meanwhile: in the new session after all, or in one of the user's.
-        if (this.sessions.of(runId) !== earlier) return "session";
+        if (this.sessions.of(runId) !== this.earlier) return "session";
         // It may still show up. The Run then takes it, as one without a session does.
         this.sessions.unlink(runId);
       }
