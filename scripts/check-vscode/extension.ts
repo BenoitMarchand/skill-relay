@@ -42,11 +42,12 @@ export async function activate(): Promise<void> {
 async function runPhase(phase: number, known: string | undefined, folder: vscode.Uri, report: (line: string) => void): Promise<string | undefined> {
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
   let opened = 0;
+  let lastOpened: vscode.Terminal | undefined;
   const adapter = createClaudeCodeAdapter({
     configDir,
     projectDirs: [folder.fsPath],
     terminals: () => vscode.window.terminals,
-    openTerminal: (options) => (opened++, vscode.window.createTerminal(options)),
+    openTerminal: (options) => (opened++, (lastOpened = vscode.window.createTerminal(options))),
     // Too short for any session, so that it shows up late.
     ...(phase === LATE_PHASE && { launchTimeout: 1 }),
     // The user's own is left alone.
@@ -180,10 +181,13 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
       await until("the reply to alpha", () => events.some((event) => event.type === "agentMessage" && event.endsTurn && event.session === session));
       await view.receive({ type: "selectRun", runId: late });
       await view.receive({ type: "finishStep", runId: late, stepId: "alpha", state: "done" });
-      vscode.window.terminals[0].sendText("/clear");
+      // The one of the phase before is still open too.
+      lastOpened!.sendText("/clear");
       const replaced = await until("the session after /clear", () => events.find((event) => event.type === "sessionReplaced"));
-      const cleared = replaced.type === "sessionReplaced" && replaced.from === session ? replaced.session : "";
-      expect("the Run that got the cleared session", await until("the cleared session's link to a Run", () => cleared && runOf(cleared)), late);
+      if (replaced.type !== "sessionReplaced") throw new Error("no session was replaced");
+      expect("the session that was cleared", replaced.from, session);
+      const cleared = replaced.session;
+      expect("the Run that got the cleared session", await until("the cleared session's link to a Run", () => runOf(cleared)), late);
       await until("the cleared session being open", () => open?.includes(cleared));
       await doStep("beta", "Session cleared", { newTerminals: 0, session: cleared });
       return undefined;
