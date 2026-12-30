@@ -114,17 +114,17 @@ export class SkillStarts {
 
   /** Starts the Skill of the Step in progress, in a new session if `anew`. What goes wrong is told in a notice. */
   async startSkill(runId: string, stepId: string, { anew }: { anew: boolean }): Promise<void> {
-    const { translate, packs, notices, runs } = this.deps;
-    const matched = runs.matched(runId);
-    const pack = matched?.ok ? packs.withWorkflow(matched.workflow.id) : undefined;
-    if (!matched?.ok || !pack || this.starting.has(runId)) return;
-    const position = positionOf(matched.run, matched.workflow);
+    const { translate, notices } = this.deps;
+    const found = this.findRun(runId);
+    if (!found || this.starting.has(runId)) return;
+    const { run, workflow, pack } = found;
+    const position = positionOf(run, workflow);
     if (position.at !== "step" || position.step.id !== stepId) return;
 
     this.starting.add(runId);
     notices.clear(runId);
-    const about = aboutWork(matched.run, matched.workflow, position.step);
-    const work = { runId, name: nameRun(matched.run, matched.workflow, translate), ...(about && { about }) };
+    const about = aboutWork(run, workflow, position.step);
+    const work = { runId, name: nameRun(run, workflow, translate), ...(about && { about }) };
     const problem = await this.startByName(position.step.skill, pack, this.startForRun(work, anew), about);
     this.starting.delete(runId);
     if (!problem) return;
@@ -175,16 +175,23 @@ export class SkillStarts {
    * terminal was opened for, or else the active one.
    */
   private joinedRun(skill: InstalledSkill, openedFor: string | undefined): string | undefined {
-    const { packs, runs } = this.deps;
+    const { runs } = this.deps;
     const isAwaited = openedFor !== undefined && runs.isUnderWay(openedFor);
     const runId = isAwaited ? openedFor : runs.active();
     if (runId === undefined || !runs.isUnderWay(runId)) return undefined;
     // While its new session is being started, the Run may still have the one that this replaces.
     if (!this.sessions.needsOne(runId) && !(isAwaited && this.starting.has(runId))) return undefined;
-    const matched = runs.matched(runId);
-    const pack = matched?.ok ? packs.withWorkflow(matched.workflow.id) : undefined;
-    const name = pack && listedName(skill, pack);
-    return matched?.ok && matched.workflow.steps.some((step) => step.skill === name) ? runId : undefined;
+    const found = this.findRun(runId);
+    if (!found) return undefined;
+    const name = listedName(skill, found.pack);
+    return found.workflow.steps.some((step) => step.skill === name) ? runId : undefined;
+  }
+
+  /** The Run with its Workflow and Skill Pack. Undefined when it doesn't fit a Workflow that can be used. */
+  private findRun(runId: string) {
+    const matched = this.deps.runs.matched(runId);
+    const pack = matched?.ok ? this.deps.packs.withWorkflow(matched.workflow.id) : undefined;
+    return matched?.ok && pack ? { run: matched.run, workflow: matched.workflow, pack } : undefined;
   }
 
   /** Any start may launch the Agent. While one is under way, another Run or a setup starts nothing, so as not to launch it twice. */
