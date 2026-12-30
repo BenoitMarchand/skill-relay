@@ -41,6 +41,8 @@ const installPlugin = (entry: object = { scope: "user" }) => {
 describe("Skill Relay's own Skills in Claude Code", () => {
   test("instructions become a Skill of the user's, which only the user starts", async () => {
     const adapter = adapterFor();
+    // Claude Code fills in the id by itself.
+    expect(adapter.ownSession).toBe("${CLAUDE_SESSION_ID}");
     await adapter.install({ name: "relay-show", description: "Shows", text: "Read it." });
     expect(await listSkills()).toEqual(["relay-show"]);
     const file = readFileSync(join(root, "config/skills/relay-show/SKILL.md"), "utf8");

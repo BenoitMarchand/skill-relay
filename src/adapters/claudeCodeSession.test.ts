@@ -15,6 +15,8 @@ const recordedEvents: AgentEvent[] = [
   { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "code-review" }, startedBy: "agent", session: "session" },
   { type: "agentMessage", text: "❓ **Q1** - **Storage**: Is the repo fine?\n\n➡️ Yes.", endsTurn: true, session: "session" },
   { type: "userMessage", session: "session" },
+  // A background task finished, which Claude replies to.
+  { type: "replyStopped", session: "session" },
 ];
 
 const minutesLater = (minutes: number) => new Date(Date.parse("2026-12-22T21:10:00Z") + minutes * 60_000).toISOString();
@@ -106,6 +108,26 @@ describe("Following Claude Code's sessions", () => {
       entry("user", `Why does it say ${command}?`) + entry("user", [{ type: "text", text: command }, { type: "image" }]),
     );
     await expectEvents(events, [{ type: "skillStarted", skill: { name: "tdd" }, startedBy: "user", session: "session" }]);
+  });
+
+  test("what the user typed after Skill Relay's own command is passed on", async () => {
+    const { events } = follow();
+    const command = "<command-message>skill-relay</command-message>\n<command-name>/skill-relay</command-name>\n<command-args>done</command-args>";
+    writeFileSync(transcript(), entry("user", command, { origin: { kind: "human" } }));
+    await expectEvents(events, [
+      { type: "userMessage", session: "session" },
+      { type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session: "session", args: "done" },
+    ]);
+  });
+
+  test.each([
+    ["Esc", [{ type: "text", text: "[Request interrupted by user]" }], {}],
+    ["Esc while a tool runs", [{ type: "text", text: "[Request interrupted by user for tool use]" }], {}],
+    ["a finished background task", "<task-notification>done</task-notification>", { origin: { kind: "task-notification" } }],
+  ])("%s is reported as the end of the reply before it", async (_, content, more) => {
+    const { events } = follow();
+    writeFileSync(transcript(), says("one") + entry("user", content, more) + says("two"));
+    await expectEvents(events, [message("one"), { type: "replyStopped", session: "session" }, message("two")]);
   });
 
   test("subagents and unreadable lines are left out", async () => {

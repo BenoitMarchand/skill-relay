@@ -9,20 +9,20 @@ import { Notices } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
-import { numberedFile, PROGRESS_FILE, ProgressFiles, RUNS_FILE } from "./progressFiles";
-import { listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions } from "./progressList";
+import { ANSWER_FILE, numberedFile, PROGRESS_FILE, ProgressFiles, RUNS_FILE } from "./progressFiles";
+import { listAnswers, listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions, readStepCommand, tellEnded } from "./progressList";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
 import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
-import type { QuestionRoundPattern, SkillPack, Workflow } from "./skillPack";
+import { stepName, type QuestionRoundPattern, type SkillPack, type Step, type Workflow } from "./skillPack";
 import { findInstalled, isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
 import { SkillStarts } from "./skillStarts";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type StepAction, type WorkflowGraph } from "./workflowGraph";
-import { choosePath, finishStep, matchRun, positionOf, startRun, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
+import { choosePath, finishStep, matchRun, positionOf, startRun, type EndState, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
 import { messageOf } from "./yamlText";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
@@ -48,6 +48,8 @@ export type AgentEvent =
   | { type: "agentMessage"; text: string; endsTurn: boolean; session: string }
   /** The user wrote to the Agent, whether by hand or through `sendAnswers`. */
   | { type: "userMessage"; session: string }
+  /** The reply under way won't go on: the user interrupted it, or the Agent now replies to something the user didn't write. */
+  | { type: "replyStopped"; session: string }
   /** Whether the user runs the Agent in this workspace, told at first and at each change. Not told when there is no telling. */
   | { type: "running"; running: boolean }
   /** All the sessions that are open now, wherever that is, told at first and at each change. Not told when there is no telling. */
@@ -86,6 +88,8 @@ export interface Work {
 /** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
 export interface AgentAdapter {
   readonly name: string;
+  /** What the Agent replaces with the id of its session, as in its events, when it follows installed instructions. */
+  readonly ownSession: string;
   /** The Agent's version, as far as that can be told without starting it. */
   findVersion(): Promise<string | undefined>;
   /** The Skills the Agent can run. The same Skill may be listed more than once. */
@@ -194,7 +198,7 @@ export type FromView =
   | { type: "startRun"; workflowId: string; ticket: string; description?: string }
   /** What the user wants to do, to have a Workflow recommended for it. */
   | { type: "requestWorkflow"; text: string }
-  | { type: "finishStep"; runId: string; stepId: string; state: "done" | "skipped" }
+  | { type: "finishStep"; runId: string; stepId: string; state: EndState }
   /** In the Run's own session, or in a new one if it has none. */
   | { type: "startSkill"; runId: string; stepId: string }
   /** Like `startSkill`, but gives the Run a new session, whatever became of the one it has. */
@@ -287,8 +291,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   let skillInstalled = false;
   /** Make each open view show a Run. */
   const runViewers = new Set<(runId: string) => void>();
-  /** The Agent's sessions that are about to reply with the list, which is no part of their work. */
-  const listing = new Set<string>();
+  /** The Agent's sessions that are about to reply with what Skill Relay has to say, which is no part of their work. */
+  const replying = new Set<string>();
+  /** By session: what became of its command about the current Step, until the Agent has replied with it. */
+  const answers = new Map<string, string>();
+  /** By session: the Step to start once the Agent has replied there. */
+  const startsToCome = new Map<string, { runId: string; stepId: string }>();
 
   const refreshAll = () => {
     for (const refresh of refreshers) refresh();
@@ -316,6 +324,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     return listProgress(matched.run, matched.workflow, commandOf, translate);
   };
 
+  /** What the Agent shows when no Run is active. */
+  const withoutActiveRun = (unfinished = unfinishedRuns()): string => {
+    if (unfinished.length === 0) return translate("There is no active Workflow Run. Start or open one in Skill Relay, in VS Code");
+    return `${translate("There is no active Workflow Run")}\n\n${listUnfinished(unfinished, activeRunId, progressCommand, translate)}`;
+  };
+
   /** Keeps what the Agent shows on request in line with the Runs. */
   const publishProgress = (): void => {
     if (!store) return;
@@ -323,17 +337,21 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     const unfinished = unfinishedRuns();
     const seeList = `\`${progressCommand} list\``;
     const texts = new Map(unfinished.map(({ id }, i) => [numberedFile(i + 1), progressOf(id, store.runs.get(id)!)]));
-    const list = listUnfinished(unfinished, activeRunId, progressCommand, translate);
-    if (unfinished.length > 0) texts.set(RUNS_FILE, list);
+    if (unfinished.length > 0) texts.set(RUNS_FILE, listUnfinished(unfinished, activeRunId, progressCommand, translate));
     if (activeRunId !== undefined && active) {
       const others = unfinished.some(({ id }) => id !== activeRunId);
       const more = others ? `\n\n${translate("More unfinished Workflow Runs: {0}", seeList)}` : "";
       texts.set(PROGRESS_FILE, progressOf(activeRunId, active) + more);
     } else if (unfinished.length > 0) {
-      texts.set(PROGRESS_FILE, `${translate("There is no active Workflow Run")}\n\n${list}`);
+      texts.set(PROGRESS_FILE, withoutActiveRun(unfinished));
     }
+    if (answers.size > 0) texts.set(ANSWER_FILE, listAnswers(answers));
     progressFiles?.show(texts, (path) => {
-      if (path === PROGRESS_FILE) return translate("There is no active Workflow Run. Start or open one in Skill Relay, in VS Code");
+      if (path === PROGRESS_FILE) return withoutActiveRun([]);
+      if (path === ANSWER_FILE) {
+        const text = "Skill Relay has not answered this command. It only can while VS Code is open on this folder. {0} shows where you are";
+        return `⏳ ${translate(text, `\`${progressCommand}\``)}`;
+      }
       if (path === RUNS_FILE) return translate("There is no unfinished Workflow Run");
       return translate("There is no unfinished Workflow Run with this number. See {0}", seeList);
     });
@@ -346,7 +364,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   const installProgressSkill = (): Promise<void> => {
     skillInstalled = true;
-    return adapter.install(progressInstructions(progressCommand));
+    return adapter.install(progressInstructions(progressCommand, adapter.ownSession));
   };
 
   const activate = (runId: string): void => {
@@ -386,6 +404,74 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     });
     const finished = finishes && summariseRuns().find((run) => run.id === id);
     if (finished) for (const listener of finishListeners) listener(finished);
+  };
+
+  /** Does what the user typed for the session's Run, or else for the active one, and has the Agent tell what `act` says of it. */
+  const followCommand = async (session: string, act: (runId: string) => Promise<string | undefined>): Promise<void> => {
+    // What happens next, such as the next Step's start, comes after it.
+    const release = events.hold();
+    let runId: string | undefined;
+    const tell = (outcome: string) => {
+      // The Agent has replied without it.
+      if (!replying.has(session)) return;
+      const run = runId === undefined ? undefined : store?.runs.get(runId);
+      answers.set(session, `${outcome}\n\n${runId !== undefined && run ? progressOf(runId, run) : withoutActiveRun()}`);
+      publishProgress();
+    };
+    try {
+      runId = await starts.runForCommand(session);
+      tell((runId !== undefined && (await act(runId))) || translate("Nothing has changed"));
+    } catch (error) {
+      tell(translate("Nothing has changed: {0}", messageOf(error)));
+      throw error;
+    } finally {
+      release();
+    }
+  };
+
+  /** Ends the current Step, as its buttons do. */
+  const endStep = async (runId: string, state: EndState): Promise<string | undefined> => {
+    let outcome: string | undefined;
+    notices.needsNoSession(runId);
+    await updateRun(runId, (run, workflow) => {
+      const position = positionOf(run, workflow);
+      if (position.at !== "step") return run;
+      outcome = tellEnded(position.step, state, translate);
+      return finishStep(run, workflow, position.step.id, state);
+    });
+    return outcome;
+  };
+
+  /** As the Run's file says now. */
+  const stepInProgress = async (runId: string): Promise<Step | undefined> => {
+    let step = undefined as Step | undefined;
+    await updateRun(runId, (run, workflow) => {
+      const position = positionOf(run, workflow);
+      if (position.at === "step") step = position.step;
+      return run;
+    });
+    return step;
+  };
+
+  /** Has the current Step started once the Agent has replied: what is typed there before could get in the way of the reply. */
+  const planStart = async (runId: string, session: string): Promise<string | undefined> => {
+    const step = await stepInProgress(runId);
+    if (!step) return undefined;
+    starts.offerSession(runId, session);
+    startsToCome.set(session, { runId, stepId: step.id });
+    const text =
+      starts.sessionOf(runId) === session
+        ? "Skill Relay starts {0} once this reply is over. If nothing happens, look at Skill Relay in VS Code"
+        : "Skill Relay starts {0} in the Workflow Run's own session once this reply is over. If nothing happens, look at Skill Relay in VS Code";
+    return translate(text, stepName(step, translate));
+  };
+
+  /** The Agent's reply with what Skill Relay has to say is over. */
+  const replyIsOver = (session: string): void => {
+    replying.delete(session);
+    startsToCome.delete(session);
+    // The next command must not be answered with it.
+    if (answers.delete(session)) publishProgress();
   };
 
   const isFinished = (id: string): boolean => {
@@ -443,14 +529,22 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     if (event.type === "skillStarted") {
       const { skill, startedBy, args } = event;
       const showsProgress = skill.namespace === undefined && skill.name === PROGRESS_SKILL;
-      if (showsProgress) listing.add(session);
-      else listing.delete(session);
-      if (showsProgress) return startedBy === "user" && args ? switchRun(args, session) : undefined;
+      replyIsOver(session);
+      if (showsProgress) {
+        replying.add(session);
+        if (startedBy !== "user" || !args) return;
+        const command = readStepCommand(args);
+        if (!command) return switchRun(args, session);
+        return followCommand(session, (runId) => (command === "start" ? planStart(runId, session) : endStep(runId, command)));
+      }
     }
-    if (event.type === "userMessage") listing.delete(session);
-    if (event.type === "agentMessage" && listing.has(session)) {
-      if (event.endsTurn) listing.delete(session);
-      return;
+    if (event.type === "replyStopped") return replyIsOver(session);
+    if (event.type === "userMessage") replyIsOver(session);
+    if (event.type === "agentMessage" && replying.has(session)) {
+      if (!event.endsTurn) return;
+      const start = startsToCome.get(session);
+      replyIsOver(session);
+      return start && starts.startSkill(start.runId, start.stepId, { anew: false });
     }
     if (event.type === "skillStarted") return starts.followStart(event);
     const runId = starts.runOf(session);
@@ -573,7 +667,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         await recommendations.request(request, () => adapter.ask(instructions, request, lastSession));
       };
 
-      const answer = async (runId: string, roundId: string, answers: string[]) => {
+      const sendAnswers = async (runId: string, roundId: string, answers: string[]) => {
         const round = await openRounds.answer(runId, roundId, answers);
         if (!round) return;
         await updateRun(runId, (run, workflow) => {
@@ -600,7 +694,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           case "startInNewSession":
             return starts.startSkill(message.runId, message.stepId, { anew: true });
           case "sendAnswers":
-            return viewed.runId === undefined ? undefined : answer(viewed.runId, message.roundId, message.answers);
+            return viewed.runId === undefined ? undefined : sendAnswers(viewed.runId, message.roundId, message.answers);
           case "choosePath":
             return updateRun(message.runId, (run, workflow) => {
               const chosen = choosePath(run, workflow, message.from, message.to);
@@ -652,6 +746,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
     /** Call when VS Code closes: nothing follows the Agent from then on. */
     async close(): Promise<void> {
+      // Nobody would take it away once the Agent has shown it.
+      answers.clear();
+      publishProgress();
       await progressFiles?.close(translate("Skill Relay is not running in VS Code, so this may be out of date"));
     },
 

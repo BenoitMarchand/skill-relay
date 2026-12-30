@@ -81,6 +81,7 @@ export function createClaudeCodeAdapter({
 
   return {
     name: "Claude Code",
+    ownSession: "${CLAUDE_SESSION_ID}",
     async listSkills() {
       const projectPlaces = (await Promise.all(projectDirs.map(upToRepoRoot))).flat().map((dir) => join(dir, ".claude"));
       const ownPlaces = [...new Set([configDir, ...projectPlaces])].map((dir) => join(dir, "skills"));
