@@ -10,7 +10,7 @@ An ordered, possibly branching, chain of **Skills** serving one goal, where the 
 
 ## Step
 
-One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is.
+One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is. The user finishes or skips the current Step in the graph, or with a command in a **Session**: that of the Run, or one that belongs to none, for the active Run.
 
 ## Skill Pack
 

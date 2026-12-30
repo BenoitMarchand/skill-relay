@@ -108,6 +108,16 @@ describe("Following Claude Code's sessions", () => {
     await expectEvents(events, [{ type: "skillStarted", skill: { name: "tdd" }, startedBy: "user", session: "session" }]);
   });
 
+  test("what the user typed after Skill Relay's own command is passed on", async () => {
+    const { events } = follow();
+    const command = "<command-message>skill-relay</command-message>\n<command-name>/skill-relay</command-name>\n<command-args>done</command-args>";
+    writeFileSync(transcript(), entry("user", command, { origin: { kind: "human" } }));
+    await expectEvents(events, [
+      { type: "userMessage", session: "session" },
+      { type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session: "session", args: "done" },
+    ]);
+  });
+
   test("subagents and unreadable lines are left out", async () => {
     const { events } = follow();
     writeFileSync(transcript(), says("from a subagent", { isSidechain: true }) + "{ broken\nnull\n" + says("end"));

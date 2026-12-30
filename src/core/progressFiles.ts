@@ -10,6 +10,9 @@ export const RUNS_FILE = `${FOLDER}/runs${EXTENSION}`;
 /** The progress of the unfinished Run with this number. */
 export const numberedFile = (number: number | string) => `${FOLDER}/run-${number}${EXTENSION}`;
 
+/** What became of the last command that was to change a Run, until the Agent has shown it. */
+export const ANSWER_FILE = `${FOLDER}/answer${EXTENSION}`;
+
 /** The files that the Agent shows the user's progress from. Git ignores their folder, since it is about this machine only. */
 export class ProgressFiles {
   /** By path: what the files are to say, without the time. */

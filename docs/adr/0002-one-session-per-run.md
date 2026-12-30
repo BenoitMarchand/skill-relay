@@ -19,6 +19,8 @@ A Run ends where the conversation is no longer needed. That is why New feature a
 
 A Session that the user opened themselves joins the active Run when they start a Skill in it, if that Run has none yet or its own has ended. One that shows up late in a terminal that Skill Relay opened for a Run joins that Run instead, whichever is active.
 
+The commands that finish or skip a Step act on the Session's own Run, or on the active one when the Session belongs to none. After its Run has finished, a Session belongs to none, but there the commands change nothing until another Run takes it: a `done` typed once too often must not end a Step of other work.
+
 ## Considered options
 
 - **Send `/clear` between Steps, or make it a Step.** It exists only in Claude Code, it isn't a Skill, and it takes away a conversation that the user may still want. It also leaves several Runs in one Session.

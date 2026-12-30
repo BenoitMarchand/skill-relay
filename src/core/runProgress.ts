@@ -17,7 +17,7 @@ interface AgentOfRun {
   hasSession: boolean;
 }
 
-const STATE_LABELS: Record<StepState, string> = { "in progress": "In progress", done: "Done", skipped: "Skipped" };
+export const STATE_LABELS: Record<StepState, string> = { "in progress": "In progress", done: "Done", skipped: "Skipped" };
 
 /** Adds a Workflow Run's progress, and what the user can do next, to the graph of its Workflow. */
 export function showProgress(

@@ -18,6 +18,11 @@ export class RunSessions {
     return [...this.own].find(([runId, own]) => own === session && this.isUnderWay(runId))?.[0];
   }
 
+  /** Like `runOf`, but also finds a Run that is finished, as long as no other one has taken the session. */
+  lastRunOf(session: string): string | undefined {
+    return [...this.own].find(([, own]) => own === session)?.[0];
+  }
+
   /** The Run's own session, even one that has ended. */
   of(runId: string): string | undefined {
     return this.own.get(runId);

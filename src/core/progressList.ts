@@ -1,10 +1,10 @@
 import type { AgentInstructions } from "./index";
-import { numberedFile, PROGRESS_FILE, RUNS_FILE } from "./progressFiles";
+import { ANSWER_FILE, numberedFile, PROGRESS_FILE, RUNS_FILE } from "./progressFiles";
 import type { RunSummary } from "./runList";
 import { stepName, type Step, type Workflow } from "./skillPack";
 import type { Translate } from "./translate";
-import { hintAt } from "./runProgress";
-import { positionOf, stepsOnTheWay, type WorkflowRun } from "./workflowRun";
+import { hintAt, STATE_LABELS } from "./runProgress";
+import { positionOf, stepsOnTheWay, type EndState, type WorkflowRun } from "./workflowRun";
 
 const MARKS = { done: "✅", skipped: "⏭️", "in progress": "▶️" };
 
@@ -13,7 +13,7 @@ export const PROGRESS_SKILL = "skill-relay";
 /** Tells any Agent how to show the user's Workflow Runs when asked to. `command` is what the user types for that. */
 export const progressInstructions = (command: string): AgentInstructions => ({
   name: PROGRESS_SKILL,
-  description: "Shows where the user is in their Workflow, and switches between Workflow Runs. Used with the Skill Relay extension.",
+  description: "Shows where the user is in their Workflow, finishes or skips a Step, and switches between Workflow Runs. Used with the Skill Relay extension.",
   text: `# Show the user's Workflow Runs
 
 What to show depends on what the user typed after the command:
@@ -21,11 +21,12 @@ What to show depends on what the user typed after the command:
 - Nothing: the file \`${PROGRESS_FILE}\`
 - \`list\`: the file \`${RUNS_FILE}\`
 - A number: the file \`${numberedFile("<number>")}\`, such as \`${numberedFile(2)}\` for \`2\`. The extension sees the number too and does the switching itself
+- \`done\` or \`skip\`, in upper or lower case: the file \`${ANSWER_FILE}\`. The extension sees the command too, does the work itself and writes there what became of it. As long as the file starts with ⏳ or is missing, read it again, up to five times and one after the other: the extension needs a moment
 - \`help\` or anything else: the help below
 
 The files are at the root of the project. Read the file again each time, since it changes. Reply with its content, or with the help, exactly as it is and nothing else.
 
-If there is no such file, reply only that Skill Relay has nothing to show for this folder, and that a Workflow Run can be started or opened in Skill Relay, in VS Code. For a number, reply only that no unfinished Workflow Run has it, and that \`${command} list\` shows them.
+If there is no such file, reply only that Skill Relay has nothing to show for this folder, and that a Workflow Run can be started or opened in Skill Relay, in VS Code. For a number, reply only that no unfinished Workflow Run has it, and that \`${command} list\` shows them. For \`done\` or \`skip\`, reply only that Skill Relay has not answered, and that it only can while VS Code is open on this folder. Never say that a Step is done or skipped unless the file says so.
 
 Only show. Don't look at other files, don't change any, don't start any Skill, don't go on with other work and don't advise what to do.
 
@@ -36,10 +37,22 @@ Only show. Don't look at other files, don't change any, don't start any Skill, d
 - \`${command}\`: where you are in the active Workflow Run
 - \`${command} list\`: your unfinished Workflow Runs, with their numbers
 - \`${command} 2\`: switch to Workflow Run number 2
+- \`${command} done\`: finish the current Step
+- \`${command} skip\`: skip the current Step
 - \`${command} help\`: this help
 
-Switching works while Skill Relay runs in VS Code.`,
+\`done\` and \`skip\` act on the Workflow Run of the session you type them in, or else on the active one. They and switching work while Skill Relay runs in VS Code.`,
 });
+
+/** The commands that end the current Step, by what the user types. */
+const END_COMMANDS = new Map<string, EndState>([["done", "done"], ["skip", "skipped"]]);
+
+/** What the user wants the current Step to become, if that is what they typed. A phone's keyboard may start with a capital. */
+export const readEndCommand = (args: string): EndState | undefined => END_COMMANDS.get(args.trim().toLowerCase());
+
+/** Tells in the Agent's session that the Step has ended. */
+export const tellEnded = (step: Step, state: EndState, translate: Translate): string =>
+  `${MARKS[state]} ${stepName(step, translate)}: ${translate(STATE_LABELS[state])}`;
 
 /** The unfinished Runs with their numbers, as short Markdown for the Agent's session. */
 export function listUnfinished(runs: RunSummary[], activeRunId: string | undefined, command: string, translate: Translate): string {

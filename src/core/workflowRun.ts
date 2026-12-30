@@ -5,6 +5,8 @@ import { isMapping, messageOf, parseYaml } from "./yamlText";
 
 const STEP_STATES = ["in progress", "done", "skipped"] as const;
 export type StepState = (typeof STEP_STATES)[number];
+/** What a Step that is over can be. */
+export type EndState = Exclude<StepState, "in progress">;
 
 /** One execution of a Workflow, exactly as its file in the repo describes it. */
 export interface WorkflowRun {
@@ -99,7 +101,7 @@ export function stepsOnTheWay(run: WorkflowRun, { steps }: Workflow): Step[] {
 }
 
 /** Ends a Step and starts the next one, unless the user has to choose it. Changes nothing if it isn't in progress. */
-export function finishStep(run: WorkflowRun, workflow: Workflow, stepId: string, state: "done" | "skipped"): WorkflowRun {
+export function finishStep(run: WorkflowRun, workflow: Workflow, stepId: string, state: EndState): WorkflowRun {
   const position = positionOf(run, workflow);
   if (position.at !== "step" || position.step.id !== stepId) return run;
   const finished = { ...run, steps: { ...run.steps, [stepId]: state } };

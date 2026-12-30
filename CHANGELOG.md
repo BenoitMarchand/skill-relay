@@ -7,6 +7,7 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 ### Added
 
 - Describe the work in your own words when you start a Workflow Run. The description is saved in the Run's file. A Run started from a recommendation takes your request as its description, unless you typed one in the start form (#52)
+- `/skill-relay done` in Claude Code finishes the current Step and `/skill-relay skip` skips it, for example from your phone, while VS Code is open on the computer. They act on the Workflow Run of the session you type them in, or else on the active one, and the reply says what became of it (#76)
 
 ### Changed
 

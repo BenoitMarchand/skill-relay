@@ -98,6 +98,11 @@ export class SkillStarts {
     return this.sessions.runOf(session);
   }
 
+  /** Like `runOf`, but also finds a Run that is finished, as long as no other one has taken the session. */
+  lastRunOf(session: string): string | undefined {
+    return this.sessions.lastRunOf(session);
+  }
+
   /** The Run's own session, even one that has ended. */
   sessionOf(runId: string): string | undefined {
     return this.sessions.of(runId);
