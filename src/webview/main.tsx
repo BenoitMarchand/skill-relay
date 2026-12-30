@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance } from "@xyflow/react";
+import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps, type OnNodesChange, type ReactFlowInstance } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
 import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
@@ -403,6 +403,17 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
     data: { via, loopRow },
   }));
 
+  // React Flow hides a node that comes without its size until it has measured it. When yet another state comes in just then, it
+  // never measures again, and the Steps stay hidden. So each state's nodes get the sizes that were measured before.
+  const [sizes, setSizes] = useState<Record<string, Node["measured"]>>({});
+  const sizedNodes = [...nodes, ...placeholders].map((node): StepNodeType | Node => ({ ...node, measured: sizes[node.id] }));
+  const keepSizes: OnNodesChange<StepNodeType | Node> = (changes) => {
+    const measured = sizedNodes.flatMap(({ id }) =>
+      changes.getForNode(id).flatMap((change) => (change.type === "dimensions" ? [[id, change.dimensions] as const] : [])),
+    );
+    if (measured.length > 0) setSizes((before) => ({ ...before, ...Object.fromEntries(measured) }));
+  };
+
   const container = useRef<HTMLDivElement>(null);
   const [flow, setFlow] = useState<ReactFlowInstance<StepNodeType | Node, RoutedEdgeType>>();
   const currentColumn = (graph.nodes.find(({ actions }) => actions) ?? graph.nodes[0]).column;
@@ -424,7 +435,8 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
       ref={container}
       // Only once it is fitted does its zoom tell whether it is readable.
       onInit={(instance) => void instance.fitView(FIT).then(() => setFlow(instance))}
-      nodes={[...nodes, ...placeholders]}
+      nodes={sizedNodes}
+      onNodesChange={keepSizes}
       edges={edges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
