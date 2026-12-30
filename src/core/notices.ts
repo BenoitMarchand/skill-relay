@@ -36,6 +36,11 @@ export class Notices {
     this.byRun.delete(runId);
   }
 
+  /** What was to be done in one session is to be done in the other from now on. */
+  sessionReplaced(from: string, session: string): void {
+    for (const notice of this.byRun.values()) if (notice.session === from) notice.session = session;
+  }
+
   userWrote(session: string): void {
     for (const [runId, notice] of this.byRun) {
       if (notice.until === "started" || notice.until === "session") continue;

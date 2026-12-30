@@ -87,6 +87,11 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
       send({ type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session, args }),
     /** These are all that are open now. */
     sessionsOpen: (...open: string[]) => send({ type: "openSessions", sessions: open }),
+    /** The user clears the conversation, which goes on empty in the same terminal. */
+    clears: async (from: string, session: string) => {
+      await send({ type: "openSessions", sessions: [session] });
+      await send({ type: "sessionReplaced", from, session });
+    },
     writes: (session: string) => send({ type: "userMessage", session }),
     asks: (session: string, text: string) => send({ type: "agentMessage", text, endsTurn: true, session }),
     submit: (...answers: string[]) => view.receive({ type: "sendAnswers", roundId: shown().round!.id, answers }),
@@ -377,6 +382,54 @@ describe("A new session that shows up late", () => {
     expect(shown().notice).toBe("Fake Agent is still being started for something else. Start implement once that is done");
     await settles({ session: "late" });
     expect(shown().notice).toBeUndefined();
+  });
+});
+
+describe("A session that goes on under a new id", () => {
+  test("keeps its Run: a Skill started there moves it, and its next Step starts there", async () => {
+    const { clears, agentStarts, steps, open, startStep, starts, continued } = await openLinkedRuns();
+    await clears("s1", "s3");
+    await agentStarts("s3", "pr");
+    expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+    expect(steps("bug")).toEqual({ diagnose: "in progress" });
+    await open("ticket");
+    await startStep();
+    expect([continued, starts]).toEqual([[{ name: "pr", session: "s3" }], []]);
+  });
+
+  test("keeps its Run a second time too", async () => {
+    const { clears, agentStarts, steps } = await openLinkedRuns();
+    await clears("s1", "s3");
+    await clears("s3", "s4");
+    await agentStarts("s4", "pr");
+    expect(steps("ticket")).toEqual({ implement: "done", pr: "in progress" });
+  });
+
+  test("gets no Run when it had none", async () => {
+    const { clears, agentStarts, steps, startStep, starts, files } = await openTwoRuns();
+    await clears("s1", "s3");
+    await agentStarts("s3", "pr");
+    expect(steps("ticket")).toEqual({ implement: "in progress" });
+    expect(files[".skill-relay/local/sessions.json"]).toBeUndefined();
+    await startStep();
+    expect(starts).toEqual(["implement"]);
+  });
+
+  test("gets no Run when its own has another one by now", async () => {
+    const { switches, clears, agentStarts, steps } = await openLinkedRuns();
+    await switches("s3", "1");
+    await clears("s1", "s4");
+    await agentStarts("s4", "pr");
+    expect(steps("ticket")).toEqual({ implement: "in progress" });
+  });
+
+  test("no longer waits for the Answers to what was asked before", async () => {
+    const { clears, asks, question } = await openLinkedRuns();
+    await asks("s2", "Which browser?");
+    await clears("s2", "s3");
+    expect(question()).toBeUndefined();
+    await asks("s3", "Which version?");
+    expect(question()).toBe("Which version?");
   });
 });
 

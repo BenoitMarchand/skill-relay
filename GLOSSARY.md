@@ -30,7 +30,7 @@ The AI coding assistant that actually runs Skills (Claude Code first; others lat
 
 ## Session
 
-One conversation with the **Agent**, normally in one terminal. It belongs to at most one **Workflow Run**, and moves only that one. A Session that belongs to none can be one the user opened themselves, or one for a **Workflow Recommendation** or the **Project Setup**.
+One conversation with the **Agent**, normally in one terminal. It belongs to at most one **Workflow Run**, and moves only that one. When the user clears it, the Agent goes on in a new, empty Session, which takes its place in the Run. A Session that belongs to none can be one the user opened themselves, or one for a **Workflow Recommendation** or the **Project Setup**.
 
 ## Agent Adapter
 

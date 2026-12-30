@@ -177,6 +177,15 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
       const session = "session" in started ? started.session : "";
       expect("the Run that got the late session", await until("the late session's link to a Run", () => runOf(session)), late);
       report("ok  Session shows up late, another Run active: went to its own Run");
+      await until("the reply to alpha", () => events.some((event) => event.type === "agentMessage" && event.endsTurn && event.session === session));
+      await view.receive({ type: "selectRun", runId: late });
+      await view.receive({ type: "finishStep", runId: late, stepId: "alpha", state: "done" });
+      vscode.window.terminals[0].sendText("/clear");
+      const replaced = await until("the session after /clear", () => events.find((event) => event.type === "sessionReplaced"));
+      const cleared = replaced.type === "sessionReplaced" && replaced.from === session ? replaced.session : "";
+      expect("the Run that got the cleared session", await until("the cleared session's link to a Run", () => cleared && runOf(cleared)), late);
+      await until("the cleared session being open", () => open?.includes(cleared));
+      await doStep("beta", "Session cleared", { newTerminals: 0, session: cleared });
       return undefined;
     }
     default:

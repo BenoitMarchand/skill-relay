@@ -122,6 +122,12 @@ export class SkillStarts {
     this.sessions.link(runId, session);
   }
 
+  /** The Run of one session goes on in the other, if there is such a Run. */
+  sessionReplaced(from: string, session: string): void {
+    const runId = this.sessions.runOf(from);
+    if (runId !== undefined) this.sessions.link(runId, session);
+  }
+
   unlink(runId: string): void {
     this.sessions.unlink(runId);
   }

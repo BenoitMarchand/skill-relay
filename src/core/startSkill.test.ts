@@ -122,6 +122,15 @@ describe("When a Run's own session can't simply go on", () => {
     expect([shown().notice, shown().noticeAction]).toEqual([undefined, undefined]);
   });
 
+  test("the notice about a session that goes on under a new id stays until the user writes there", async () => {
+    const { click, shown, emit } = await openWithSession("elsewhere");
+    await click(START);
+    emit({ type: "sessionReplaced", from: "s1", session: "s2" });
+    expect(shown().notice).toBeDefined();
+    emit({ type: "userMessage", session: "s2" });
+    expect(shown().notice).toBeUndefined();
+  });
+
   test("the notice about one still being resumed stays until the user writes there", async () => {
     const { click, shown, emit } = await openWithSession("unconfirmed");
     await click(START);

@@ -10,6 +10,17 @@ const INTERRUPTED = "[Request interrupted by user";
 /** How far before a scan the entries of a session that is new to it may have been written. */
 const SLACK_MS = 10_000;
 
+interface Transcript {
+  /** How many bytes have been dealt with. */
+  offset: number;
+  /** Since when its entries count as news, in milliseconds. */
+  since: number;
+  /** When the latest entry was written, in milliseconds. */
+  writtenAt: number;
+  /** The session it was cleared from, until an entry tells when that was. */
+  clearedFrom?: string;
+}
+
 /**
  * Follows the transcripts that Claude Code writes for each session in these projects: one JSON entry per line, only ever
  * added to. They are polled, because file system events are unreliable for files that stay open while they grow.
@@ -18,32 +29,46 @@ export function followSessions(
   { configDir, projectDirs, pollInterval }: Required<Pick<ClaudeCodeOptions, "configDir" | "projectDirs" | "pollInterval">>,
   listener: (event: AgentEvent) => void,
 ): () => void {
-  /** For each transcript, how many bytes have been dealt with, and since when its entries count as news. */
-  const transcripts = new Map<string, { offset: number; since: number }>();
+  /** By file. */
+  const transcripts = new Map<string, Transcript>();
   let since = Date.now();
   let stopped = false;
   /** The files and folders that couldn't be read last time. */
   const failing = new Set<string>();
   let timer: NodeJS.Timeout | undefined;
 
-  const readNew = async (file: string): Promise<void> => {
+  const readNew = async (file: string): Promise<TimedEvent[]> => {
     const stats = await ifExists(stat(file));
-    if (!stats) return;
+    if (!stats) return [];
     let transcript = transcripts.get(file);
     if (!transcript) {
       // A forked session starts with a copy of an older one's entries, so even a new file may hold old ones.
-      transcript = { offset: stats.mtimeMs < since ? stats.size : 0, since };
+      transcript = { offset: stats.mtimeMs < since ? stats.size : 0, since, writtenAt: 0 };
       transcripts.set(file, transcript);
     }
-    if (stats.size <= transcript.offset) return;
+    if (stats.size <= transcript.offset) return [];
     const { text, bytes } = await readLines(file, transcript.offset, stats.size);
     transcript.offset += bytes;
 
+    const session = basename(file, ".jsonl");
+    const found: TimedEvent[] = [];
     for (const line of text.split("\n")) {
       const entry = parseEntry(line);
-      if (!entry || Date.parse(entry.timestamp ?? "") < transcript.since) continue;
-      for (const event of eventsIn(entry, basename(file, ".jsonl"))) if (!stopped) listener(event);
+      if (!entry) continue;
+      transcript.clearedFrom = clearedFrom(entry) ?? transcript.clearedFrom;
+      const time = Date.parse(entry.timestamp ?? "");
+      const from = transcript.clearedFrom;
+      if (!Number.isNaN(time)) {
+        // Some entries are a little older than the one before.
+        transcript.writtenAt = Math.max(transcript.writtenAt, time);
+        transcript.clearedFrom = undefined;
+      }
+      if (time < transcript.since) continue;
+      const events = eventsIn(entry, session);
+      if (from !== undefined && !Number.isNaN(time)) events.unshift({ type: "sessionReplaced", from, session });
+      found.push(...events.map((event) => ({ event, at: transcript.writtenAt })));
     }
+    return found;
   };
 
   /** A failure is often temporary, such as a locked file: it is reported once, and the next scan tries again. */
@@ -59,12 +84,15 @@ export function followSessions(
 
   const scan = async (): Promise<void> => {
     const startedAt = Date.now();
+    const found: TimedEvent[] = [];
     for (const folder of await transcriptFolders(configDir, projectDirs)) {
       await attempt(folder, async () => {
         const files = ((await ifExists(readdir(folder))) ?? []).filter((name) => name.endsWith(".jsonl"));
-        for (const file of files.map((name) => join(folder, name))) await attempt(file, () => readNew(file));
+        for (const file of files.map((name) => join(folder, name))) await attempt(file, async () => void found.push(...(await readNew(file))));
       });
     }
+    // Across sessions too: one may have been cleared, and the next one after it, since the last scan.
+    for (const { event } of found.sort((a, b) => a.at - b.at)) if (!stopped) listener(event);
     since = Math.max(since, startedAt - SLACK_MS);
   };
 
@@ -78,6 +106,12 @@ export function followSessions(
     stopped = true;
     clearTimeout(timer);
   };
+}
+
+/** An event, and when it happened, in milliseconds. */
+interface TimedEvent {
+  event: AgentEvent;
+  at: number;
 }
 
 /** The project whose folder Claude Code has to run in to resume this session. Undefined when there is no transcript of it. */
@@ -125,6 +159,8 @@ interface Entry {
   origin?: { kind?: string };
   /** What a tool returned, in the entry that hands it to the model. */
   toolUseResult?: unknown;
+  /** In a `derived-from` entry: where the conversation came from, the latest last. */
+  sessions?: unknown;
 }
 
 function parseEntry(line: string): Entry | undefined {
@@ -133,6 +169,16 @@ function parseEntry(line: string): Entry | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The session whose conversation the user emptied with /clear to get this one. After /compact or in a fork, that is named
+ * again, but no longer last.
+ */
+function clearedFrom({ type, sessions }: Entry): string | undefined {
+  if (type !== "derived-from" || !Array.isArray(sessions)) return undefined;
+  const origin = sessions.at(-1) as { id?: unknown; via?: unknown } | null | undefined;
+  return origin?.via === "clear" && typeof origin.id === "string" ? origin.id : undefined;
 }
 
 function eventsIn({ type, isSidechain, message, origin, toolUseResult }: Entry, session: string): AgentEvent[] {

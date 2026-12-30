@@ -51,6 +51,8 @@ export type AgentEvent =
   | { type: "userMessage"; session: string }
   /** The reply under way won't go on: the user interrupted it, or the Agent now replies to something the user didn't write. */
   | { type: "replyStopped"; session: string }
+  /** The user emptied the conversation `from`: the Agent goes on in its place, under this new id. */
+  | { type: "sessionReplaced"; from: string; session: string }
   /** Whether the user runs the Agent in this workspace, told at first and at each change. Not told when there is no telling. */
   | { type: "running"; running: boolean }
   /** All the sessions that are open now, wherever that is, told at first and at each change. Not told when there is no telling. */
@@ -475,6 +477,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     const runId = starts.runOf(session);
     lastSession = session;
     switch (event.type) {
+      case "sessionReplaced":
+        notices.sessionReplaced(event.from, session);
+        return starts.sessionReplaced(event.from, session);
       case "userMessage":
         notices.userWrote(session);
         recommendations.userWrote(session);
