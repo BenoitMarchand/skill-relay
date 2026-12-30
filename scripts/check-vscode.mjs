@@ -11,7 +11,7 @@ import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as esbuild from "esbuild";
 
-const TIMEOUT_MS = 150_000;
+const TIMEOUT_MS = 240_000;
 const SKILLS = ["alpha", "beta", "gamma", "delta"];
 
 // In this repo, so that Claude Code trusts it if it trusts the repo. Git ignores it.

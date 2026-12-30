@@ -1,6 +1,6 @@
 // Runs inside the VS Code that `npm run check-vscode` opens. Reloading the window starts this file again, so each phase ends
 // with a reload and leaves what the next one needs in STATE.
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
@@ -85,6 +85,14 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
     if (actual !== expected) throw new Error(`${what}: expected ${String(expected)}, got ${String(actual)}`);
   };
 
+  const isStartOf = (skill: string) => (event: AgentEvent) => event.type === "skillStarted" && event.skill.name === skill;
+  /** Starts a Run of the only Workflow here, which makes it the active one. Yields its id. */
+  const startRun = async (about: { ticket: string; description?: string }): Promise<string> => {
+    const workflow = shown().packs.flatMap(({ workflows }) => workflows).find(({ title }) => title === "Check");
+    await view.receive({ type: "startRun", workflowId: workflow!.id, ...about });
+    return shown().run!.id;
+  };
+
   /** Starts the Step whose Skill has the same name, and marks it as done. Yields its session. */
   const doStep = async (name: string, situation: string, expected: { newTerminals: number; session?: string; about?: string }): Promise<string> => {
     events.length = 0;
@@ -92,7 +100,7 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
     const start = shown().graph.nodes.find(({ id }) => id === name)?.actions?.[0];
     if (!start) throw new Error(`the Step ${name} can't be started`);
     await view.receive(start.message);
-    const isStart = (event: AgentEvent) => event.type === "skillStarted" && event.skill.name === name;
+    const isStart = isStartOf(name);
     await until(`the start of ${name}`, () => events.some(isStart));
     const reply = await until(`the reply to ${name}`, () =>
       events.slice(events.findIndex(isStart)).find((event) => event.type === "agentMessage" && event.endsTurn),
@@ -126,8 +134,7 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
 
   switch (phase) {
     case 1: {
-      const workflow = shown().packs.flatMap(({ workflows }) => workflows).find(({ title }) => title === "Check");
-      await view.receive({ type: "startRun", workflowId: workflow!.id, ticket: TICKET, description: DESCRIPTION });
+      await startRun({ ticket: TICKET, description: DESCRIPTION });
       // The user's own, which the Run has to leave alone.
       const other = vscode.window.createTerminal({ name: "Other", cwd: folder.fsPath });
       other.sendText("claude");
@@ -157,28 +164,18 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
       return known;
     }
     case LATE_PHASE: {
-      const workflowId = shown().packs.flatMap(({ workflows }) => workflows).find(({ title }) => title === "Check")!.id;
-      const startRun = async () => {
-        // Without a Ticket or description, Claude Code gets the command at once and runs it when it is ready.
-        await view.receive({ type: "startRun", workflowId, ticket: "" });
-        return shown().run!.id;
-      };
-      const startOf = (skill: string) => shown().graph.nodes.find(({ id }) => id === skill)!.actions![0].message;
-      const hasSession = async (runId: string) => {
-        await view.receive({ type: "selectRun", runId });
-        return startOf("alpha").type === "startSkill";
-      };
-      const late = await startRun();
-      await view.receive(startOf("alpha"));
+      // Read from the file: selecting a Run to see whether it has a session would make it the active one.
+      const links = join(folder.fsPath, ".skill-relay", "local", "sessions.json");
+      const runOf = (session: string) => (existsSync(links) ? new RegExp(`"([^"]+)"\\s*:\\s*"${session}"`).exec(readFileSync(links, "utf8"))?.[1] : undefined);
+      // Without a Ticket or description, Claude Code gets the command at once and runs it when it is ready.
+      const late = await startRun({ ticket: "" });
+      await view.receive(shown().graph.nodes.find(({ id }) => id === "alpha")!.actions![0].message);
       expect("the session is late", shown().notice?.includes("has not started yet"), true);
-      const active = await startRun();
-      const isStart = (event: AgentEvent) => event.type === "skillStarted" && event.skill.name === "alpha";
-      expect("the Skill started before the other Run was", events.some(isStart), false);
-      await until("the late start of alpha", () => events.some(isStart));
-      // Looking up the terminal takes a while.
-      for (const deadline = Date.now() + STEP_TIMEOUT_MS; Date.now() < deadline && !(await hasSession(late)) && !(await hasSession(active)); ) await sleep(200);
-      expect("the active Run has the late session", await hasSession(active), false);
-      expect("the Run it was opened for has the late session", await hasSession(late), true);
+      await startRun({ ticket: "" });
+      expect("the Skill started before the other Run was", events.some(isStartOf("alpha")), false);
+      const started = await until("the late start of alpha", () => events.find(isStartOf("alpha")));
+      const session = "session" in started ? started.session : "";
+      expect("the Run that got the late session", await until("the late session's link to a Run", () => runOf(session)), late);
       report("ok  Session shows up late, another Run active: went to its own Run");
       return undefined;
     }
