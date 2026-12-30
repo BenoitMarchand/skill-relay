@@ -109,7 +109,7 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     /** Shows the Workflows instead of a Run. */
     leaveRun: () => view.receive({ type: "selectWorkflow", workflowId: "bug-fix" }),
     question: () => shown().round?.cards[0].question,
-    /** Starts a third Run, which is shown from then on. */
+    /** Starts another Run, which is shown from then on. */
     startRun: () => view.receive({ type: "startRun", workflowId: "build-ticket", ticket: "67" }),
     /** Clicks the first button of the current Step, which starts its Skill. */
     startStep: () => view.receive(shown().graph.nodes.flatMap(({ actions }) => actions ?? [])[0].message),
@@ -525,11 +525,16 @@ describe("Starting a Workflow Run while another one is under way", () => {
   });
 
   test("doesn't warn when the other one has no session, even if one that belongs to no Run is open", async () => {
-    const { sessionsOpen, startRun, shown } = await openTwoRuns();
+    const { sessionsOpen, startRun, open, types, shown } = await openTwoRuns();
     await sessionsOpen("s2");
     await startRun();
     expect(shown().run).toBeDefined();
     expect(shown().notice).toBeUndefined();
+    // It was the missing link that made the difference.
+    await open("bug");
+    await types("s2", "diagnosing-bugs");
+    await startRun();
+    expect(shown().notice).toContain("session is open: Bug fix");
   });
 });
 

@@ -35,7 +35,7 @@ export class RunSessions {
   }
 
   /** The Runs whose session is known to be open and that still have work to do. */
-  openRuns(): string[] {
+  withOpenSession(): string[] {
     return [...this.own].flatMap(([runId, own]) => (this.open?.has(own) && this.isUnderWay(runId) ? [runId] : []));
   }
 

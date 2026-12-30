@@ -95,11 +95,11 @@ export class SkillStarts {
     this.sessions.nowOpen(sessions);
   }
 
-  /** Tells the user which other Runs, at work in their open sessions, share the files with this one that was just created. */
+  /** Tells the user which other Runs, at work in their open sessions, share the files with this new one, which has none yet. */
   warnOfSharedFiles(runId: string): void {
     const { runs, translate, notices } = this.deps;
-    const names = this.sessions.openRuns().flatMap((other) => {
-      const matched = other === runId ? undefined : runs.matched(other);
+    const names = this.sessions.withOpenSession().flatMap((other) => {
+      const matched = runs.matched(other);
       return matched?.ok ? [nameRun(matched.run, matched.workflow, translate)] : [];
     });
     if (names.length === 0) return;

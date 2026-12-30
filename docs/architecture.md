@@ -9,6 +9,10 @@ How the parts work together. The words in bold are defined in `GLOSSARY.md`.
 - **The shell** (`src/extension.ts`) connects the Core to VS Code: sidebar, messages, settings, file watchers. VS Code's own messages, such as the offer to delete a finished Run, are here.
 - **The webview** (`src/webview/main.tsx`) draws the `ViewState` that the Core posts, and sends the user's actions back as `FromView` messages. It runs in a page of its own and shares only types with the rest.
 
+## The user starts a Run
+
+The Core saves the Run and makes it the active one. When the session of another unfinished Run is open, a notice on the new Run says that they share their files (`warnOfSharedFiles` in `SkillStarts`). Nothing is started in the Agent yet.
+
 ## The user starts a Step
 
 1. The webview sends `startSkill` when the Run has a session of its own, and `startInNewSession` when it has none.
