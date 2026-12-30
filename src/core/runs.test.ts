@@ -473,6 +473,18 @@ paths: { grill: prototype }
       expect(shown().hint).toBe("This Workflow Run is finished");
     });
 
+    test("a Step from an earlier round of a loop isn't taken for the last one", async () => {
+      const loopPack = pack
+        .replace("{ id: prototype, skill: prototype, next: build }", "{ id: build, skill: tdd, afterwards: Tell the team }")
+        .replace("{ id: build, skill: tdd }", "{ id: prototype, skill: prototype, next: grill }");
+      const { repo } = memoryRepo();
+      const { send, click, steps, shown } = await open(repo, { defaultSkillPack: loopPack, allowLoops: true, translate: (message, ...args) => message.replace("{0}", String(args[0])) });
+      await send({ type: "startRun", workflowId: "feature", ticket: "" });
+      for (const label of ["Mark Done", "Needs a prototype", "Mark Done", "Mark Done", "Design is clear", "Mark Done"]) await click(label);
+      expect(steps()).toEqual({ grill: "done", prototype: "done", build: "done" });
+      expect(shown().hint).toBe("This Workflow Run is finished. Tell the team");
+    });
+
     describe("but were already past them", () => {
       const before = { grill: "done", spec: "done", tickets: "done" };
 

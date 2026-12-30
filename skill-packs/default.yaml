@@ -63,7 +63,6 @@ workflows:
         skill: to-tickets
         title: Split into tickets
         description: Claude splits the plan into small tickets, each to be built in a Workflow Run of its own.
-        # Each ticket gets a Workflow Run of its own, and so an empty conversation.
         afterwards: Go on with "Build a ticket" for each ticket
       - &implement
         id: implement

@@ -61,7 +61,7 @@ export function showProgress(
 }
 
 function actionsAt(
-  position: RunPosition,
+  position: Exclude<RunPosition, { at: "end" }>,
   runId: string,
   agent: AgentOfRun,
   translate: Translate,

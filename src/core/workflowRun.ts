@@ -1,6 +1,7 @@
 import type { Step, Workflow } from "./skillPack";
 import { ticketName } from "./ticket";
 import type { Translate } from "./translate";
+import { walkSteps } from "./walkSteps";
 import { isMapping, messageOf, parseYaml } from "./yamlText";
 
 const STEP_STATES = ["in progress", "done", "skipped"] as const;
@@ -36,7 +37,7 @@ export interface SavedAnswer {
 }
 
 /** Where a Workflow Run stands: at a Step, at a branch waiting for the user's choice, or finished after its last Step. */
-export type RunPosition = { at: "step" | "branch" | "end"; step: Step };
+export type RunPosition = { at: "step" | "branch"; step: Step } | { at: "end"; step: Step };
 
 export type LoadedRun = { ok: true; run: WorkflowRun } | { ok: false; errors: string[] };
 
@@ -92,14 +93,20 @@ export function positionOf(run: WorkflowRun, workflow: Workflow): RunPosition {
 /**
  * From the first Step along the paths chosen, up to the first branch without one or back to a Step already passed.
  * An older Run may have gone on from a Step that now ends the Workflow: its way goes on at the next Step it reached.
+ * One that leads back to the way isn't such a Step, but left from an earlier round of a loop.
  */
 export function stepsOnTheWay(run: WorkflowRun, { steps }: Workflow): Step[] {
+  const way: Step[] = [];
+  const leadsBack = (step: Step) => {
+    const { reached } = walkSteps([step, ...steps]);
+    return way.some(({ id }) => reached.has(id));
+  };
+  const reachedPastEnd = () => steps.find((step) => run.steps[step.id] && !leadsBack(step));
   const stepAfter = (step: Step): Step | undefined => {
-    if (step.next.length === 0) return steps.slice(steps.indexOf(step) + 1).find(({ id }) => run.steps[id]);
+    if (step.next.length === 0) return reachedPastEnd();
     const nextId = step.next.length === 1 ? step.next[0].step : run.paths?.[step.id];
     return steps.find(({ id }) => id === nextId);
   };
-  const way: Step[] = [];
   let step: Step | undefined = steps[0];
   while (step && !way.includes(step)) {
     way.push(step);

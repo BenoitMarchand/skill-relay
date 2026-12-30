@@ -10,7 +10,7 @@ An ordered, possibly branching, chain of **Skills** serving one goal, where the 
 
 ## Step
 
-One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is. The user finishes, skips or starts the current Step in the graph, or with a command in a **Session**: that of the Run, or one that belongs to none, for the active Run or the one that its terminal was opened for. In a Session whose Run has finished, these commands change nothing.
+One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for, and one that ends its Workflow may say how to go on from there. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is. The user finishes, skips or starts the current Step in the graph, or with a command in a **Session**: that of the Run, or one that belongs to none, for the active Run or the one that its terminal was opened for. In a Session whose Run has finished, these commands change nothing.
 
 ## Skill Pack
 
@@ -46,7 +46,7 @@ The product starts and runs the **Agent** itself, and the whole conversation hap
 
 ## Workflow Run
 
-One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, which were added or skipped on the Agent's suggestion and why, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, or one that has ended, it takes the one in which the user starts a Skill (other than the one for the **Project Setup**) or types the command that starts its current Step, unless that one runs in a new terminal opened for another Run. A Run is finished after the last Step on its path, where its Workflow may say how to go on, such as with a Run for each **Ticket** just written.
+One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, which were added or skipped on the Agent's suggestion and why, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, or one that has ended, it takes the one in which the user starts a Skill (other than the one for the **Project Setup**) or types the command that starts its current Step, unless that one runs in a new terminal opened for another Run. A Run is finished after the last Step on its path, where that Step may say how to go on, such as with a Run for each **Ticket** just written.
 
 ## Issue Tracker
 
