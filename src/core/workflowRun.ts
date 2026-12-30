@@ -64,7 +64,7 @@ export function aboutWork({ ticket, description }: WorkflowRun, { steps }: Workf
 
 const NAME_LENGTH = 40;
 
-/** What the terminal of this Run is called: its Workflow, with what tells it apart from other Runs. */
+/** What the terminal of this Run is called, and the Run itself in messages: its Workflow, with what tells it apart from other Runs. */
 export function nameRun({ ticket, description, startedAt }: WorkflowRun, { title }: Workflow, translate: Translate): string {
   if (ticket) return `${translate(title)} ${toTitleText(ticketName(ticket))}`;
   const started = new Date(startedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "medium" });

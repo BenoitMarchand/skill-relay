@@ -11,7 +11,7 @@ interface Notice {
   newSessionFor?: string;
 }
 
-/** What the user should know about something meant for the Agent, for each Workflow Run. */
+/** What the user should know about each Workflow Run, mostly about something meant for the Agent. */
 export class Notices {
   private readonly byRun = new Map<string, Notice>();
 

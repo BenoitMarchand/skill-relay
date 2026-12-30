@@ -586,6 +586,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         }
         const runId = await store.add(startRun(workflow, ticket, description.trim(), new Date()));
         activate(runId);
+        starts.warnOfSharedFiles(runId);
         viewed = { workflowId, runId };
         recommendations.clear();
       };
