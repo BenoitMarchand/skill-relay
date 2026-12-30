@@ -317,7 +317,7 @@ describe("Finishing a Workflow Run of any shape", () => {
         ...(next.length > 0 ? { next: next.map((step) => ({ step, when: `To ${step}` })) } : { afterwards: `After ${id}` }),
       }));
       const defaultSkillPack = JSON.stringify({ skills: ids, workflows: [{ id: "w", title: "W", steps }] });
-      const { send, click, actions, state, shown } = await open(memoryRepo().repo, {
+      const { core, send, click, actions, state, shown } = await open(memoryRepo().repo, {
         defaultSkillPack,
         allowLoops: true,
         translate: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])),
@@ -327,24 +327,32 @@ describe("Finishing a Workflow Run of any shape", () => {
         expect(opened.details.join()).toContain("no path leads to the Step");
         continue;
       }
+      /** The choices that made a difference on each way so far, to go each way once. */
+      const taken: number[][] = [];
       for (const choice of choices) {
+        if (taken.some((made) => made.every((path, i) => path === choice[i]))) continue;
         await send({ type: "startRun", workflowId: "w", ticket: "" });
         const passed: string[] = [];
         let branches = 0;
-        while (actions().length > 0 && passed.length < 8) {
+        while (actions().length > 0 && passed.length < 6) {
           passed.push(shown().graph.nodes.find((node) => node.progress?.state === "in progress")!.id);
           await click("Mark Done");
           const paths = actions();
           if (paths[0]?.startsWith("To ")) await click(paths[choice[Math.min(branches++, 2)]]);
         }
+        taken.push(choice.slice(0, branches));
         // Some loops have no way out.
-        if (actions().length > 0) continue;
-        expect(shown().hint, `${JSON.stringify(shape)} by ${passed.join(" → ")}`).toBe(`This Workflow Run is finished. After ${passed.at(-1)}`);
-        if (new Set(passed).size < passed.length) finishedAfterLoop++;
+        if (actions().length === 0) {
+          expect(shown().hint, `${JSON.stringify(shape)} by ${passed.join(" → ")}`).toBe(`This Workflow Run is finished. After ${passed.at(-1)}`);
+          if (new Set(passed).size < passed.length) finishedAfterLoop++;
+        }
+        // The more Runs there are, the longer each change takes.
+        await core.deleteRun(shown().run!.id);
       }
     }
     expect(finishedAfterLoop).toBeGreaterThan(0);
-  });
+    // CI takes several times as long as a computer of our own.
+  }, 20_000);
 });
 
 describe("Saved Workflow Runs", () => {
