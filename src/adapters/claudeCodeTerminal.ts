@@ -256,24 +256,26 @@ export function createTerminalSender({
 
     /**
      * The terminal with the Run's session, if Skill Relay opened it. When that session runs in none of those, the last one
-     * opened for the Run, unless another conversation has taken its place there.
+     * opened for the Run, unless another conversation has taken its place there. One that came from the Run's own by /clear
+     * hasn't, as long as the Run's own runs nowhere else.
      */
     async findTerminal(runId: string, session: string | undefined, isAnotherRuns: (session: string) => boolean): Promise<RunTerminal | undefined> {
-      /** The last one opened for the Run where no other conversation runs. */
-      const lastOpened = (opened: { terminal: Terminal; runId?: string }[], running: TerminalSession[]) => {
-        // One that is nobody's may still be the late session of a Run without any.
-        const taken = running.filter(({ sessionId }) => session !== undefined || isAnotherRuns(sessionId)).map((other) => other.terminal);
-        return opened.filter((one) => one.runId === runId && !taken.includes(one.terminal)).at(-1)?.terminal;
-      };
       const terminal = await search(async (located) => {
         const opened = await openedAmong(openedTerminals, terminals());
         const inOpened = inTerminal(located).filter((found) => opened.some(({ terminal }) => terminal === found.terminal));
         const own = inOpened.find(({ sessionId }) => sessionId === session);
-        if (own || session === undefined) return own?.terminal ?? lastOpened(opened, inOpened);
-        // The user may have typed /clear a moment ago, or while VS Code was being reloaded.
-        const others = inOpened.filter(({ sessionId }) => !isAnotherRuns(sessionId));
-        const earlier = await Promise.all(others.map(({ sessionId }) => clearedSessions(sessionId, configDir, projectDirs)));
-        return others.find((_, i) => earlier[i].includes(session))?.terminal ?? lastOpened(opened, inOpened);
+        if (own) return own.terminal;
+        const runsElsewhere = located.some(({ sessionId }) => sessionId === session);
+        const isTheRuns = async (found: string) => {
+          // One that is nobody's may be the late session of a Run without any.
+          if (session === undefined) return !isAnotherRuns(found);
+          if (runsElsewhere) return false;
+          // The user may have typed /clear a moment ago, or while VS Code was being reloaded.
+          const earlier = await clearedSessions(found, configDir, projectDirs);
+          return earlier.includes(session) && ![found, ...earlier].some(isAnotherRuns);
+        };
+        const taken = await Promise.all(inOpened.map(async (found) => ((await isTheRuns(found.sessionId)) ? undefined : found.terminal)));
+        return opened.filter((one) => one.runId === runId && !taken.includes(one.terminal)).at(-1)?.terminal;
       });
       return terminal && { close: () => terminal.dispose() };
     },

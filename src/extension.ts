@@ -133,7 +133,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const text = vscode.l10n.t("No terminal of the Workflow Run {0} was closed: it is closed already, or another session runs there by now", nameOf(run));
     void vscode.window.showInformationMessage(text);
   };
-  /** The buttons of both messages about a Run. */
+  /** What the messages about a finished Run and about deleting one offer to do. */
   const DELETE = vscode.l10n.t("Delete");
   const CLOSE = vscode.l10n.t("Close Terminal");
   const DELETE_AND_CLOSE = vscode.l10n.t("Delete and Close Terminal");
