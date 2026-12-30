@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, ContinueResult, InstalledSkill, IsFree, Work } from "./index";
+import type { AgentAdapter, AgentEvent, ContinueResult, InstalledSkill, IsFree, RunTerminal, Work } from "./index";
 import type { EventQueue } from "./eventQueue";
 import type { Notices } from "./notices";
 import { RunSessions } from "./runSessions";
@@ -139,6 +139,15 @@ export class SkillStarts {
   /** The Run's own session, even one that has ended. */
   sessionOf(runId: string): string | undefined {
     return this.sessions.of(runId);
+  }
+
+  /** The Run's terminal, if Skill Relay opened it and it is still open. */
+  findTerminal(runId: string): Promise<RunTerminal | undefined> {
+    return this.deps.adapter.findTerminal(runId, this.sessions.of(runId), (session) => {
+      // Also a finished one's: its conversation is not this Run's to end.
+      const owner = this.sessions.lastRunOf(session);
+      return owner !== undefined && owner !== runId;
+    });
   }
 
   /** Gives the session to this Run. Both lose what they were linked to before. */

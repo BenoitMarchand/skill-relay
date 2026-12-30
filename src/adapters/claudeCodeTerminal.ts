@@ -1,6 +1,7 @@
-import type { ContinueResult, IsFree, LaunchResult, SentTo, StartResult, Work } from "../core";
+import type { ContinueResult, IsFree, LaunchResult, RunTerminal, SentTo, StartResult, Work } from "../core";
 import { inProjects, liveSessions, openSessions, runningIn, type RunningSession } from "./claudeCodeRunning";
 import { clearedSessions, projectOf } from "./claudeCodeSession";
+import { openedAmong, rememberTerminal, type OpenedTerminalStore } from "./openedTerminals";
 import { listProcesses } from "./processes";
 
 /** A conversation to go on with, and the project it belongs to. */
@@ -34,6 +35,8 @@ export interface Terminal {
   /** Types the text, followed by Enter unless `execute` is false. */
   sendText(text: string, execute?: boolean): void;
   show(preserveFocus?: boolean): void;
+  /** Closes it, and ends what runs there. */
+  dispose(): void;
 }
 
 export interface Clipboard {
@@ -45,6 +48,7 @@ interface TerminalSenderOptions {
   projectDirs: string[];
   terminals: () => readonly Terminal[];
   openTerminal: (options: { name: string; cwd: string }) => Terminal;
+  openedTerminals: OpenedTerminalStore;
   /** Milliseconds a launched Claude Code gets to start a session. */
   launchTimeout: number;
   /** Whether to launch Claude Code with Remote Control, asked at each launch. */
@@ -80,6 +84,7 @@ export function createTerminalSender({
   projectDirs,
   terminals,
   openTerminal,
+  openedTerminals,
   launchTimeout,
   remoteControl,
   clipboard,
@@ -142,6 +147,8 @@ export function createTerminalSender({
     const before = ((await runningIn(configDir, projectDirs)) ?? []).map(({ pid }) => pid);
     const terminal = openTerminal({ name: work?.name ?? DEFAULT_NAME, cwd: resumed?.project ?? projectDirs[0] });
     terminal.show(true);
+    // The start doesn't depend on it: at worst, nobody is asked whether to close this terminal.
+    rememberTerminal(openedTerminals, terminal, work?.runId).catch((error) => console.error("Skill Relay could not remember a terminal that it opened:", error));
     if (resumed) resuming.set(resumed.session, terminal);
     else if (work) awaiting.set(terminal, work.runId);
     // Through the user's shell, which knows where `claude` is.
@@ -245,6 +252,32 @@ export function createTerminalSender({
       const among = terminals().filter((terminal) => awaiting.has(terminal));
       const terminal = await search((located) => reach(located, session)?.terminal, among);
       return terminal && awaiting.get(terminal);
+    },
+
+    /**
+     * The terminal with the Run's session, if Skill Relay opened it. When that session runs in none of those, the last one
+     * opened for the Run, unless another conversation has taken its place there. One that came from the Run's own by /clear
+     * hasn't, as long as the Run's own runs nowhere else.
+     */
+    async findTerminal(runId: string, session: string | undefined, isAnotherRuns: (session: string) => boolean): Promise<RunTerminal | undefined> {
+      const terminal = await search(async (located) => {
+        const opened = await openedAmong(openedTerminals, terminals());
+        const inOpened = inTerminal(located).filter((found) => opened.some(({ terminal }) => terminal === found.terminal));
+        const own = inOpened.find(({ sessionId }) => sessionId === session);
+        if (own) return own.terminal;
+        const runsElsewhere = located.some(({ sessionId }) => sessionId === session);
+        const isTheRuns = async (found: string) => {
+          if (runsElsewhere) return false;
+          // The user may have typed /clear a moment ago, or while VS Code was being reloaded.
+          const chain = [found, ...(await clearedSessions(found, configDir, projectDirs))];
+          // One that is nobody's may be the late session of a Run without any.
+          if (session === undefined) return !chain.some(isAnotherRuns);
+          return chain.includes(session) && !chain.slice(0, chain.indexOf(session)).some(isAnotherRuns);
+        };
+        const taken = await Promise.all(inOpened.map(async (found) => ((await isTheRuns(found.sessionId)) ? undefined : found.terminal)));
+        return opened.filter((one) => one.runId === runId && !taken.includes(one.terminal)).at(-1)?.terminal;
+      });
+      return terminal && { close: () => terminal.dispose() };
     },
 
     async sendToSession(text: string, session: string): Promise<SentTo> {

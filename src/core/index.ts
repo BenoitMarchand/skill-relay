@@ -76,6 +76,12 @@ export type ContinueResult = StartResult | "elsewhere" | "lost";
  */
 export type IsFree = (session: string, openedFor?: string) => boolean;
 
+/** A terminal that Skill Relay opened itself. */
+export interface RunTerminal {
+  /** Closes it, and ends the session there if it still runs. */
+  close(): void;
+}
+
 /** Skill Relay's own instructions for the Agent, in Markdown. Each Adapter installs them the way its Agent expects. */
 export interface AgentInstructions {
   /** In lower case, with hyphens. */
@@ -130,6 +136,11 @@ export interface AgentAdapter {
    * is still waiting, or has given up. Undefined for any other session, and when there is no telling.
    */
   openedFor(session: string): Promise<string | undefined>;
+  /**
+   * The Run's terminal, given its session if it has one. Only one that is still open and that Skill Relay opened itself, never
+   * the user's own or one where the session of another Run is. Undefined when there is none, and when there is no telling.
+   */
+  findTerminal(runId: string, session: string | undefined, isAnotherRuns: (session: string) => boolean): Promise<RunTerminal | undefined>;
   /**
    * Installs or updates the instructions, then hands the Agent the request to follow them for, where `startSkill` would
    * start a Skill. Unless it settles as "session", the request is on the clipboard.
@@ -694,6 +705,21 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
     /** The Workflow Runs of the repo, newest first. */
     listRuns: summariseRuns,
+
+    /** Whether Skill Relay opened a terminal for this Run that is still open, so that the user can be asked whether to close it. */
+    async hasTerminal(runId: string): Promise<boolean> {
+      return (await starts.findTerminal(runId)) !== undefined;
+    },
+
+    /**
+     * Only call it when the user asks, and before the Run is deleted. Yields false when there is nothing to close any more: the
+     * user may have closed the terminal or used it for another Run since they were asked.
+     */
+    async closeTerminal(runId: string): Promise<boolean> {
+      const terminal = await starts.findTerminal(runId);
+      terminal?.close();
+      return terminal !== undefined;
+    },
 
     /** Rejects when the Run's file can't be deleted. */
     async deleteRun(runId: string): Promise<void> {

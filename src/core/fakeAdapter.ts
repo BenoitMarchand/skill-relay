@@ -12,6 +12,7 @@ export const fakeAdapter = (given: Partial<AgentAdapter> = {}): AgentAdapter => 
   continueSession: async (session) => ({ session }),
   startNew: async () => ({ session: "new" }),
   openedFor: async () => undefined,
+  findTerminal: async () => undefined,
   ask: async () => "session",
   install: async () => {},
   commandOf: ({ name }) => `/${name}`,

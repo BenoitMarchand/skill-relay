@@ -5,6 +5,7 @@ import { followRunning, notedSessions } from "./claudeCodeRunning";
 import { followSessions } from "./claudeCodeSession";
 import { createTerminalSender, type Clipboard, type Terminal } from "./claudeCodeTerminal";
 import { ifExists, readJson } from "./files";
+import type { OpenedTerminalStore } from "./openedTerminals";
 
 export interface ClaudeCodeOptions {
   /** Claude Code's own folder, normally `~/.claude`. */
@@ -17,6 +18,8 @@ export interface ClaudeCodeOptions {
   terminals: () => readonly Terminal[];
   /** Opens an integrated terminal running the user's shell. */
   openTerminal: (options: { name: string; cwd: string }) => Terminal;
+  /** Where to remember which terminals that opened, also when VS Code is reloaded. */
+  openedTerminals: OpenedTerminalStore;
   /** Milliseconds a launched Claude Code gets to start a session. */
   launchTimeout?: number;
   /** Whether to launch Claude Code with Remote Control, asked at each launch. */
@@ -36,11 +39,12 @@ export function createClaudeCodeAdapter({
   pollInterval = 1000,
   terminals,
   openTerminal,
+  openedTerminals,
   launchTimeout = 20_000,
   remoteControl = () => false,
   clipboard,
 }: ClaudeCodeOptions): AgentAdapter {
-  const sender = createTerminalSender({ configDir, projectDirs, terminals, openTerminal, launchTimeout, remoteControl, clipboard });
+  const sender = createTerminalSender({ configDir, projectDirs, terminals, openTerminal, openedTerminals, launchTimeout, remoteControl, clipboard });
 
   /** Later settings win: the user's, then each project's shared and local ones. */
   const enabledPlugins = async (): Promise<Record<string, boolean>> => {
@@ -98,6 +102,7 @@ export function createClaudeCodeAdapter({
     continueSession: (session, skill, work) => sender.continueSession(session, commandOf(skill), work),
     startNew: (skill, work) => sender.launchNew(commandOf(skill), work),
     openedFor: sender.openedFor,
+    findTerminal: sender.findTerminal,
     commandOf,
     async findVersion() {
       const sessions = (await notedSessions(configDir)) ?? [];
