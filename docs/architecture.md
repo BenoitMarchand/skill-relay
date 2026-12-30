@@ -56,6 +56,6 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 
 - **Core:** `src/core/*.test.ts`, with a fake Adapter that emits events and a repo held in memory. Most tests belong here.
 - **Adapter:** `src/adapters/*.test.ts`, with fake terminals and processes, and recorded transcripts in `fixtures`. Which session is used in which situation is one table in `claudeCodeTerminal.test.ts`: add a row for a new situation. Only `processes.test.ts` looks up real processes.
-- **The webview's start form:** `src/webview/startForm.test.ts`, with the states that a real Core posts.
+- **The webview's start form:** `src/webview/startForm.test.ts` for what it decides, and `main.test.tsx` for the page itself, in a simulated browser (jsdom). Both use the states that a real Core posts.
 - **The rest of the webview, and the shell,** have no tests of their own, so keep decisions out of them.
 - **Sessions with the real thing:** `npm run check-vscode` runs the Core and the Adapter in a real VS Code with real Claude Code. `docs/releasing.md` says when to run it.
