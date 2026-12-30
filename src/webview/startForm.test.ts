@@ -1,31 +1,12 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { createCore, type AgentEvent, type FromView, type ViewState } from "../core";
-import { fakeAdapter } from "../core/fakeAdapter";
-import { memoryFiles } from "../core/memoryFiles";
+import type { FromView, ViewState } from "../core";
+import { holdSaving, viewOnRealCore } from "./realCore";
 import { draftAfter, withStartForm } from "./startForm";
 
-const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
-
-/** The page with this draft in its start form, on a real Core: what matters is which states that posts, and when. */
+/** The page with this draft in its start form. */
 async function openForm(draft: string) {
-  const files: Record<string, string> = {};
-  const repo = memoryFiles(files);
-  let emit!: (event: AgentEvent) => void;
-  const core = createCore({
-    adapter: fakeAdapter({ followSession: (listener) => ((emit = listener), () => {}) }),
-    translate: (message) => message,
-    defaultSkillPack,
-    allowLoops: false,
-    repo,
-    keepRunsOutOfGit: false,
-  });
-  await core.loadRuns();
-  core.followAgent((error) => {
-    throw error;
-  });
   const page = { draft, posted: [] as Extract<ViewState, { kind: "workflows" }>[] };
-  const view = core.attachView({
+  const { repo, emit, view } = await viewOnRealCore({
     post: ({ state }) => {
       if (state.kind !== "workflows") throw new Error(`Expected a graph, got ${JSON.stringify(state)}`);
       page.posted.push(state);
@@ -37,7 +18,7 @@ async function openForm(draft: string) {
     page,
     repo,
     view,
-    emit: (event: AgentEvent) => emit(event),
+    emit,
     shown: () => page.posted.at(-1)!,
     start: (ticket = "") => view.receive({ type: "startRun", workflowId: "bug-fix", ticket, description: page.draft }),
   };
@@ -71,21 +52,9 @@ describe("The draft of the description", () => {
 
   test("is kept when the state is posted while the Run is still being saved, and cleared after", async () => {
     const { page, repo, emit, shown, start } = await openForm("Login fails");
-    const { write } = repo;
-    let save!: () => void;
-    const saving = new Promise<void>((reached) => {
-      repo.write = async (path, text) => {
-        if (path.startsWith(".skill-relay/runs/")) {
-          await new Promise<void>((resolve) => {
-            save = resolve;
-            reached();
-          });
-        }
-        await write(path, text);
-      };
-    });
+    const { reached, save } = holdSaving(repo);
     const started = start();
-    await saving;
+    await reached;
     const before = page.posted.length;
     emit({ type: "running", running: true });
     expect(page.posted.length).toBeGreaterThan(before);
