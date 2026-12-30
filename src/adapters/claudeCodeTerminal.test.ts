@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AgentAdapter, AgentEvent, InstalledSkill, Work } from "../core";
 import { createClaudeCodeAdapter, type ClaudeCodeOptions } from "./claudeCode";
@@ -48,6 +48,13 @@ const running = (sessionId: string, pid = CLAUDE, cwd = projectDir(), startedAt 
 };
 /** A session that goes on without any terminal. */
 const runningInBackground = (sessionId: string, pid: number) => running(sessionId, pid, projectDir(), 0, "bg");
+const transcriptOf = (session: string) => join(configDir, "projects", projectDir().replace(/[^a-zA-Z0-9]/g, "-"), `${session}.jsonl`);
+/** What the saved transcripts tell about where the session came from. */
+const originNow = (session: string): string => {
+  const text = existsSync(transcriptOf(session)) ? readFileSync(transcriptOf(session), "utf8") : "{}";
+  const from = JSON.parse(text).sessions?.[0].id;
+  return from ? ` cleared from ${from}${originNow(from)}` : "";
+};
 /** What is really noted down and running, so that a test can check that it has reached the situation it is about. */
 const sessionsNow = (): string => {
   const folder = join(configDir, "sessions");
@@ -64,17 +71,16 @@ const sessionsNow = (): string => {
       if (found.startedAt! > startedAt) return "replaced by another program";
       return inTerminal ? "in a terminal" : "outside";
     };
-    return `${sessionId} ${place()}${cwd === projectDir() ? "" : ` in ${basename(cwd)}`}`;
+    return `${sessionId}${originNow(sessionId)} ${place()}${cwd === projectDir() ? "" : ` in ${basename(cwd)}`}`;
   });
   return [sessions.join(", ") || "none", ...(computer.lookupFails ? ["lookup fails"] : [])].join(", ");
 };
 const MINE = "3c5ae0ed-5e2b-49d4-afa3-fead2f836d03";
 /** The conversation was saved, as it is from its first message on. */
 const saveTranscript = (session = MINE, clearedFrom?: string) => {
-  const folder = join(configDir, "projects", projectDir().replace(/[^a-zA-Z0-9]/g, "-"));
-  mkdirSync(folder, { recursive: true });
+  mkdirSync(dirname(transcriptOf(session)), { recursive: true });
   const origin = clearedFrom && { type: "derived-from", sessions: [{ id: clearedFrom, via: "clear" }] };
-  writeFileSync(join(folder, `${session}.jsonl`), `${JSON.stringify(origin ?? {})}\n`);
+  writeFileSync(transcriptOf(session), `${JSON.stringify(origin ?? {})}\n`);
 };
 /** Records everything typed, with Enter as `\r` like VS Code does. */
 const fakeTerminal = (processId: number | undefined) => {
@@ -193,9 +199,9 @@ describe("Which session is used", () => {
 
     ["the known one runs in a terminal, with others around", MINE, () => (running(MINE), running("other", OTHER_CLAUDE), running("outside", OUTSIDE)), `${MINE} in a terminal, other in a terminal, outside outside`, { startSkill: "typed into other", ask: "typed into other", continueSession: `typed into ${MINE}` }],
     ["only the known one runs", MINE, () => running(MINE), `${MINE} in a terminal`, { startSkill: "launched", ask: "launched", continueSession: `typed into ${MINE}` }],
-    ["the known one was cleared, which nobody was told yet", MINE, () => (running("cleared"), saveTranscript("cleared", MINE)), "cleared in a terminal", { startSkill: "launched", ask: "launched" }],
-    ["the known one was cleared twice, which nobody was told yet", MINE, () => (running("cleared"), saveTranscript("cleared", "between"), saveTranscript("between", MINE)), "cleared in a terminal", { startSkill: "launched", ask: "launched" }],
-    ["one of nobody's was cleared", MINE, () => (running("cleared"), saveTranscript("cleared", "between")), "cleared in a terminal", { startSkill: "typed into cleared", ask: "typed into cleared" }],
+    ["the known one was cleared, which nobody was told yet", MINE, () => (running("fresh"), saveTranscript("fresh", MINE)), `fresh cleared from ${MINE} in a terminal`, { startSkill: "launched", ask: "launched" }],
+    ["the known one was cleared twice, which nobody was told yet", MINE, () => (running("fresh"), saveTranscript("fresh", "between"), saveTranscript("between", MINE)), `fresh cleared from between cleared from ${MINE} in a terminal`, { startSkill: "launched", ask: "launched" }],
+    ["one of nobody's was cleared", MINE, () => (running("fresh"), saveTranscript("fresh", "between")), "fresh cleared from between in a terminal", { startSkill: "typed into fresh", ask: "typed into fresh" }],
     ["the known one has moved to another folder, and one runs outside", MINE, () => (running(MINE, CLAUDE, join(projectDir(), "packages")), running("outside", OUTSIDE)), `${MINE} in a terminal in packages, outside outside`, { startSkill: "launched", ask: "launched", continueSession: `typed into ${MINE}` }],
     ["the known one runs outside", MINE, () => running(MINE, OUTSIDE), `${MINE} outside`, { startSkill: "launched", ask: "launched", continueSession: "clipboard (elsewhere)" }],
     ["the known one runs outside, another in a terminal", MINE, () => (running(MINE, OUTSIDE), running("other")), `other in a terminal, ${MINE} outside`, { startSkill: "typed into other", ask: "typed into other", continueSession: "clipboard (elsewhere)" }],

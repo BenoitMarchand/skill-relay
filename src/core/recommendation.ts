@@ -143,7 +143,7 @@ export class Recommendations {
     }
   }
 
-  /** The first message after the request is taken to be the request, except in the session of a Run, where it never goes. */
+  /** The first message after the request is taken to be the request, except in the session of a Run, where Skill Relay never sends it. */
   userWrote(session: string, runId: string | undefined): void {
     if (!this.waiting) {
       // An answer to a reply without a recommendation, which may still follow.

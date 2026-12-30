@@ -73,7 +73,7 @@ const CONTROL_CHARACTERS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
 /**
  * Types into the integrated terminal that runs Claude Code. Any other terminal could run the text as shell commands, so
- * without certainty it goes to the clipboard instead.
+ * without certainty it goes to the clipboard or, when any session will do, to one in a new terminal.
  */
 export function createTerminalSender({
   configDir,
