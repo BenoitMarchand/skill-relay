@@ -122,6 +122,15 @@ describe("When a Run's own session can't simply go on", () => {
     expect([shown().notice, shown().noticeAction]).toEqual([undefined, undefined]);
   });
 
+  test("the notice about a session that goes on under a new id stays until the user writes there", async () => {
+    const { click, shown, emit } = await openWithSession("elsewhere");
+    await click(START);
+    emit({ type: "sessionReplaced", from: "s1", session: "s2" });
+    expect(shown().notice).toBeDefined();
+    emit({ type: "userMessage", session: "s2" });
+    expect(shown().notice).toBeUndefined();
+  });
+
   test("the notice about one still being resumed stays until the user writes there", async () => {
     const { click, shown, emit } = await openWithSession("unconfirmed");
     await click(START);
@@ -156,6 +165,31 @@ describe("When a Run's own session can't simply go on", () => {
     await act();
     await click(START);
     expect(started.map(({ session }) => session)).toEqual(["s1", "s1"]);
+  });
+
+  test("one that goes on under a new id while a Step is started there stays the Run's under that id", async () => {
+    const { click, agent, emit, started } = await openWithSession({ session: "s1" });
+    agent.continueSession = async () => {
+      emit({ type: "sessionReplaced", from: "s1", session: "s2" });
+      return { session: "s1" };
+    };
+    await click(START);
+    agent.continueSession = async () => ({ session: "s2" });
+    await click(START);
+    expect(started.map(({ session }) => session)).toEqual(["s1", "s2"]);
+  });
+
+  test("a new session that doesn't show up is told, even when the earlier one goes on under a new id meanwhile", async () => {
+    const { click, act, action, agent, emit, shown } = await openWithSession("elsewhere");
+    agent.startNew = async () => {
+      emit({ type: "sessionReplaced", from: "s1", session: "s2" });
+      return "unconfirmed";
+    };
+    await click(START);
+    await act();
+    expect(shown().notice).toContain("has not started yet");
+    // The Run has none any more, so that it takes the new one once that shows up.
+    expect(action(NEW)).toBeDefined();
   });
 
   test("the usual button goes on with it, even when the Agent isn't running", async () => {

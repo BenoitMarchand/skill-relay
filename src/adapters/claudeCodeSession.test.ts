@@ -19,10 +19,16 @@ const recordedEvents: AgentEvent[] = [
   { type: "replyStopped", session: "session" },
 ];
 
+/** Recorded in the same way from a conversation that began with /clear, and was compacted later. */
+const recordedCleared = readFileSync(join(__dirname, "fixtures", "cleared.jsonl"), "utf8");
+
 const minutesLater = (minutes: number) => new Date(Date.parse("2026-12-22T21:10:00Z") + minutes * 60_000).toISOString();
 const entry = (type: "user" | "assistant", content: unknown, more: object = {}) =>
   `${JSON.stringify({ type, isSidechain: false, timestamp: minutesLater(30), message: { role: type, content }, ...more })}\n`;
 const says = (text: string, more?: object) => entry("assistant", [{ type: "text", text }], more);
+/** Where a conversation came from, the latest last. It has no time of its own. */
+const derivedFrom = (...sessions: unknown[]) => `${JSON.stringify({ type: "derived-from", v: 1, sessions })}\n`;
+const cleared = (id: string) => ({ type: "claude_code_session", id, via: "clear" });
 const message = (text: string, session = "session"): AgentEvent => ({ type: "agentMessage", text, endsTurn: false, session });
 
 let root: string;
@@ -87,6 +93,53 @@ describe("Following Claude Code's sessions", () => {
 
     appendFileSync(transcript("ended"), says("resumed"));
     await expectEvents(events, [message("new", "copied"), message("resumed", "ended")]);
+  });
+
+  test("a recorded session that began with /clear replaces the one before, and /compact changes nothing", async () => {
+    const { events } = follow();
+    writeFileSync(transcript("cleared"), recordedCleared);
+    await expectEvents(events, [
+      { type: "sessionReplaced", from: "session", session: "cleared" },
+      { type: "userMessage", session: "cleared" },
+      { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "diagnosing-bugs" }, startedBy: "user", session: "cleared", args: "#64" },
+      message("I'll read the ticket first.", "cleared"),
+      message("I'll go on with the fixes.", "cleared"),
+    ]);
+  });
+
+  test("sessions cleared one right after the other are reported in that order, whatever their ids", async () => {
+    writeFileSync(transcript("a"), derivedFrom(cleared("b")) + says("third", { timestamp: minutesLater(3) }));
+    writeFileSync(transcript("b"), derivedFrom(cleared("c")) + says("second", { timestamp: minutesLater(2) }));
+    writeFileSync(transcript("c"), says("first", { timestamp: minutesLater(1) }));
+    const { events } = follow();
+    await expectEvents(events, [
+      message("first", "c"),
+      { type: "sessionReplaced", from: "c", session: "b" },
+      message("second", "b"),
+      { type: "sessionReplaced", from: "b", session: "a" },
+      message("third", "a"),
+    ]);
+  });
+
+  test("a session that was cleared before is left out", async () => {
+    writeFileSync(transcript(), derivedFrom(cleared("earlier")) + says("old", { timestamp: minutesLater(-5) }) + says("new"));
+    const { events } = follow();
+    await expectEvents(events, [message("new")]);
+  });
+
+  test.each([
+    ["no earlier session", []],
+    ["a fork of a cleared one", [cleared("earlier"), { id: "forked", via: "fork" }]],
+    ["one without an id", [{ via: "clear" }]],
+    ["one that can't be read", [null]],
+  ])("a transcript that names %s replaces none", async (_, origins) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { events } = follow();
+    const unknown = `${JSON.stringify({ type: "derived-from", sessions: "changed" })}\n${JSON.stringify({ type: "derived-from" })}\n`;
+    writeFileSync(transcript(), unknown + derivedFrom(...origins) + says("one"));
+    await expectEvents(events, [message("one")]);
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
   });
 
   test("a Skill that was refused has not started", async () => {
