@@ -11,7 +11,7 @@
 1. Branch from an up-to-date `develop`.
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
 3. Run `npm run check` (lint, types and tests). Also run `npm run check-vscode` (see Releasing) when the diff touches one of these, even if the code only moved. Their tests don't count.
-   - `src/core`: `skillStarts.ts`, `runSessions.ts`, `savedSessions.ts`, `eventQueue.ts`, `workflowRun.ts`, and `handleAgentEvent` or `switchRun` in `index.ts`
+   - `src/core`: `skillStarts.ts`, `sessionCommands.ts`, `runSessions.ts`, `savedSessions.ts`, `eventQueue.ts`, `workflowRun.ts`, and `handleAgentEvent` or `switchRun` in `index.ts`
    - `src/adapters`: `claudeCode*.ts`, `processes.ts`, `files.ts`
 
    Then open the PR as a draft: `gh pr create --draft --base develop`. Write its description with the `pr` skill, and put `Closes #<n>` above its template, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
