@@ -171,7 +171,7 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
       const late = await startRun({ ticket: "" });
       await view.receive(shown().graph.nodes.find(({ id }) => id === "alpha")!.actions![0].message);
       expect("the session is late", shown().notice?.includes("has not started yet"), true);
-      await startRun({ ticket: "" });
+      expect("another Run was started", (await startRun({ ticket: "" })) !== late, true);
       expect("the Skill started before the other Run was", events.some(isStartOf("alpha")), false);
       const started = await until("the late start of alpha", () => events.find(isStartOf("alpha")));
       const session = "session" in started ? started.session : "";
