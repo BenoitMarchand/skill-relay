@@ -12,6 +12,7 @@ import { createRepoFiles } from "../../src/repoFiles";
 const TICKET = "#52";
 const DESCRIPTION = "The form has no text field.\n\nAdd one, with \"quotes\" & $(echo a command).";
 const STEP_TIMEOUT_MS = 40_000;
+const LATE_PHASE = 4;
 const UNKNOWN_SESSION = "11111111-2222-4333-8444-555555555555";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -46,6 +47,8 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
     projectDirs: [folder.fsPath],
     terminals: () => vscode.window.terminals,
     openTerminal: (options) => (opened++, vscode.window.createTerminal(options)),
+    // Too short for any session, so that it shows up late.
+    ...(phase === LATE_PHASE && { launchTimeout: 1 }),
     // The user's own is left alone.
     clipboard: { writeText: async () => {} },
   });
@@ -151,6 +154,32 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
         rmSync(transcript);
       }
       report("ok  Conversation refused by Claude Code: reported as lost");
+      return known;
+    }
+    case LATE_PHASE: {
+      const workflowId = shown().packs.flatMap(({ workflows }) => workflows).find(({ title }) => title === "Check")!.id;
+      const startRun = async () => {
+        // Without a Ticket or description, Claude Code gets the command at once and runs it when it is ready.
+        await view.receive({ type: "startRun", workflowId, ticket: "" });
+        return shown().run!.id;
+      };
+      const startOf = (skill: string) => shown().graph.nodes.find(({ id }) => id === skill)!.actions![0].message;
+      const hasSession = async (runId: string) => {
+        await view.receive({ type: "selectRun", runId });
+        return startOf("alpha").type === "startSkill";
+      };
+      const late = await startRun();
+      await view.receive(startOf("alpha"));
+      expect("the session is late", shown().notice?.includes("has not started yet"), true);
+      const active = await startRun();
+      const isStart = (event: AgentEvent) => event.type === "skillStarted" && event.skill.name === "alpha";
+      expect("the Skill started before the other Run was", events.some(isStart), false);
+      await until("the late start of alpha", () => events.some(isStart));
+      // Looking up the terminal takes a while.
+      for (const deadline = Date.now() + STEP_TIMEOUT_MS; Date.now() < deadline && !(await hasSession(late)) && !(await hasSession(active)); ) await sleep(200);
+      expect("the active Run has the late session", await hasSession(active), false);
+      expect("the Run it was opened for has the late session", await hasSession(late), true);
+      report("ok  Session shows up late, another Run active: went to its own Run");
       return undefined;
     }
     default:

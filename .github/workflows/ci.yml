@@ -21,8 +21,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
+      # Lint, types and tests.
+      - run: npm run check
       # Builds the extension first.
       - run: npm run package

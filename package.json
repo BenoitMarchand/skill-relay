@@ -154,6 +154,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "check": "node scripts/check.mjs",
     "version": "node scripts/stamp-changelog.mjs && git add CHANGELOG.md",
     "package": "vsce package --no-dependencies",
     "check-resume": "node scripts/check-resume.mjs",
