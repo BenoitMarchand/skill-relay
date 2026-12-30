@@ -37,7 +37,7 @@ interface Reply {
   toStart?: { runId: string; stepId: string };
 }
 
-/** Follows the commands that the user types in the Agent's sessions, after the one that shows their progress. */
+/** Does what the user types after the command that shows their progress, such as `done`, and has the Agent tell what became of it. */
 export class SessionCommands {
   /** By session: the replies that aren't over yet. */
   private readonly replies = new Map<string, Reply>();
@@ -87,11 +87,11 @@ export class SessionCommands {
     if (startedBy !== "user" || !args) return;
     const command = readStepCommand(args);
     if (!command) return this.deps.runs.switchRun(args, session);
-    await this.answer(reply, session, (runId) => (command === "start" ? this.planStart(reply, runId, session) : this.endStep(runId, command)));
+    await this.carryOut(reply, session, (runId) => (command === "start" ? this.planStart(reply, runId, session) : this.endStep(runId, command)));
   }
 
   /** Does what the user typed for the session's Run, or else for the active one, and has the Agent tell what `act` says of it. */
-  private async answer(reply: Reply, session: string, act: (runId: string) => Promise<string | undefined>): Promise<void> {
+  private async carryOut(reply: Reply, session: string, act: (runId: string) => Promise<string | undefined>): Promise<void> {
     const { translate, events, starts, runs, onAnswersChange } = this.deps;
     // What happens next, such as the next Step's start, comes after it.
     const release = events.hold();
