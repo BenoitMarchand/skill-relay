@@ -95,6 +95,22 @@ export class SkillStarts {
     this.sessions.nowOpen(sessions);
   }
 
+  /** Tells the user which other Runs, at work in their open sessions, share the files with this one that was just created. */
+  warnOfSharedFiles(runId: string): void {
+    const { runs, translate, notices } = this.deps;
+    const names = this.sessions.openRuns().flatMap((other) => {
+      const matched = other === runId ? undefined : runs.matched(other);
+      return matched?.ok ? [nameRun(matched.run, matched.workflow, translate)] : [];
+    });
+    if (names.length === 0) return;
+    const text = translate(
+      "This Workflow Run shares its files and Git branch with others whose session is open: {0}. If they write code at the same time, they can overwrite each other's work",
+      names.join(", "),
+    );
+    // What the user writes in the other sessions doesn't settle it.
+    notices.set(runId, text, { until: "session" });
+  }
+
   /** The Run that this session belongs to. */
   runOf(session: string): string | undefined {
     return this.sessions.runOf(session);

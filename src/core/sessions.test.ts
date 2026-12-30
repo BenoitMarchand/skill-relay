@@ -109,6 +109,8 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     /** Shows the Workflows instead of a Run. */
     leaveRun: () => view.receive({ type: "selectWorkflow", workflowId: "bug-fix" }),
     question: () => shown().round?.cards[0].question,
+    /** Starts a third Run, which is shown from then on. */
+    startRun: () => view.receive({ type: "startRun", workflowId: "build-ticket", ticket: "67" }),
     /** Clicks the first button of the current Step, which starts its Skill. */
     startStep: () => view.receive(shown().graph.nodes.flatMap(({ actions }) => actions ?? [])[0].message),
     finish: async (id: string, ...steps: string[]) => {
@@ -457,6 +459,77 @@ describe("A session that goes on under a new id", () => {
     expect(question()).toBeUndefined();
     await asks("s3", "Which version?");
     expect(question()).toBe("Which version?");
+  });
+});
+
+describe("Starting a Workflow Run while another one is under way", () => {
+  /** `bug` has the session `s2`. */
+  const openLinkedBug = async () => {
+    const runs = await openTwoRuns({ workflow: "bug-fix", ticket: "#52", steps: { diagnose: "in progress" } });
+    await runs.open("bug");
+    await runs.types("s2", "diagnosing-bugs");
+    return runs;
+  };
+
+  test("warns that they share files when the other one's session is open, and starts all the same", async () => {
+    const { sessionsOpen, startRun, startStep, starts, shown } = await openLinkedBug();
+    await sessionsOpen("s2");
+    await startRun();
+    expect(shown().notice).toBe(
+      "This Workflow Run shares its files and Git branch with others whose session is open: Bug fix #52. If they write code at the same time, they can overwrite each other's work",
+    );
+    await startStep();
+    expect(starts).toEqual(["implement"]);
+    expect(shown().notice).toBeUndefined();
+  });
+
+  test("names each of them when there are several", async () => {
+    const { open, types, sessionsOpen, startRun, shown } = await openLinkedBug();
+    await sessionsOpen("s1", "s2");
+    await startRun();
+    await types("s1", "implement");
+    await open("ticket");
+    await startRun();
+    expect(shown().notice).toContain("session is open: Bug fix #52, Build a ticket #67. If");
+  });
+
+  test("keeps the warning while the user writes in the other session, until the first Step is done", async () => {
+    const { sessionsOpen, startRun, writes, finish, shown } = await openLinkedBug();
+    await sessionsOpen("s2");
+    await startRun();
+    await writes("s2");
+    expect(shown().notice).toContain("Bug fix #52");
+    await finish(shown().run!.id, "implement");
+    expect(shown().notice).toBeUndefined();
+  });
+
+  type Runs = Awaited<ReturnType<typeof openLinkedBug>>;
+  test.each<[string, (runs: Runs) => Promise<void>]>([
+    ["is finished", async ({ core, types, finish }) => {
+      await types("s2", "code-review");
+      await types("s2", "retro");
+      await finish("bug", "retro");
+      expect(core.listRuns().find(({ id }) => id === "bug")?.state).toBe("finished");
+    }],
+    ["has a session that isn't open any more", ({ sessionsOpen }) => sessionsOpen("s1")],
+    ["is deleted", ({ core }) => core.deleteRun("bug")],
+  ])("doesn't warn once the other one %s", async (_, change) => {
+    const runs = await openLinkedBug();
+    await runs.sessionsOpen("s2");
+    await runs.startRun();
+    expect(runs.shown().notice).toContain("Bug fix #52");
+    await change(runs);
+    await runs.startRun();
+    expect(runs.shown().run).toBeDefined();
+    expect(runs.shown().notice).toBeUndefined();
+  });
+
+  test("doesn't warn when the other one has no session, even if one that belongs to no Run is open", async () => {
+    const { sessionsOpen, startRun, shown } = await openTwoRuns();
+    await sessionsOpen("s2");
+    await startRun();
+    expect(shown().run).toBeDefined();
+    expect(shown().notice).toBeUndefined();
   });
 });
 
