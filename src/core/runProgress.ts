@@ -85,6 +85,7 @@ function actionsAt(
 /** What the user should know or do there. */
 export function hintAt(position: RunPosition, translate: Translate): string | undefined {
   if (position.at === "branch") return translate("Choose the path to take after {0}", stepName(position.step, translate));
-  if (position.at === "end") return translate("This Workflow Run is finished");
-  return undefined;
+  if (position.at === "step") return undefined;
+  const { afterwards } = position.step;
+  return afterwards ? translate("This Workflow Run is finished. {0}", translate(afterwards)) : translate("This Workflow Run is finished");
 }

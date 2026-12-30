@@ -8,6 +8,9 @@ export interface Loop {
   trail: string[];
 }
 
+/** The ids of the Steps that can come after this one, and its own. */
+export const reachableFrom = (step: Step, steps: Step[]): Set<string> => walkSteps([step, ...steps]).reached;
+
 /** Follows every path from the first Step. */
 export function walkSteps(steps: Step[]): {
   reached: Set<string>;

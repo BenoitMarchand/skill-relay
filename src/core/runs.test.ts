@@ -437,6 +437,141 @@ paths: { grill: prototype }
     });
   });
 
+  describe("that end at their tickets in the Default Skill Pack", () => {
+    const defaultSkillPack = readFileSync("skill-packs/default.yaml", "utf8");
+    const next = 'This Workflow Run is finished. Go on with "Build a ticket" for each ticket';
+    const openSaved = async (workflow: string, steps: object, paths: object) => {
+      const { files, repo } = memoryRepo({ [file("a")]: JSON.stringify({ workflow, startedAt: "2026-12-01T00:00:00Z", steps, paths }) });
+      const opened = await open(repo, { defaultSkillPack });
+      await opened.send({ type: "selectRun", runId: "a" });
+      opened.linkSession();
+      return {
+        ...opened,
+        saved: () => parse(files[file("a")]),
+        /** What the Agent shows, without its first line and the time. */
+        list: () => files[".skill-relay/local/progress.md"].split("\n\n").slice(1, -1).join("\n\n"),
+      };
+    };
+
+    test.each([
+      ["new-feature", {}],
+      ["refactor", { "find-improvement": "done" }],
+    ])("%s is finished after them, and tells how to go on", async (workflow, before) => {
+      const { core, click, shown, list } = await openSaved(workflow, { ...before, grill: "done", spec: "done", tickets: "in progress" }, { grill: "spec" });
+      expect(shown().hint).toBeUndefined();
+
+      await click("Mark Done");
+
+      expect(core.listRuns()).toMatchObject([{ state: "finished" }]);
+      expect(shown().hint).toBe(next);
+      await vi.waitFor(() => expect(list()).toMatch(new RegExp(`${next}$`)));
+    });
+
+    describe("when a Skill is started at them", () => {
+      const atTickets = async () => {
+        const opened = await openSaved("new-feature", { grill: "done", spec: "done", tickets: "in progress" }, { grill: "spec" });
+        expect(opened.core.listRuns()).toMatchObject([{ status: "Split into tickets" }]);
+        return opened;
+      };
+
+      test("the user going on to the code finishes the Run, which keeps its progress", async () => {
+        const { startSkill, core, saved, shown } = await atTickets();
+        await startSkill("mattpocock-skills:implement", "user");
+        expect(saved()).toMatchObject({ steps: { grill: "done", spec: "done", tickets: "done" }, paths: { grill: "spec" } });
+        expect(saved().steps).not.toHaveProperty("implement");
+        expect(core.listRuns()).toMatchObject([{ state: "finished" }]);
+        expect(shown().hint).toBe(next);
+      });
+
+      test("the Agent going on to the code changes nothing", async () => {
+        const { startSkill, saved } = await atTickets();
+        await startSkill("mattpocock-skills:implement", "agent");
+        expect(saved().steps).toEqual({ grill: "done", spec: "done", tickets: "in progress" });
+      });
+
+      test.each([
+        ["prototype", { grill: "done", prototype: "in progress" }],
+        ["to-spec", { grill: "done", spec: "in progress" }],
+        ["grill-with-docs", { grill: "in progress" }],
+      ])("the user can still go back with %s", async (skill, steps) => {
+        const { startSkill, saved } = await atTickets();
+        await startSkill(`mattpocock-skills:${skill}`, "user");
+        expect(saved().steps).toEqual(steps);
+      });
+
+      test("a Skill that several Steps run doesn't finish the Run when one of them leads back", async () => {
+        const manifest = `
+skills: [grill, tdd, review]
+workflows:
+  - id: feature
+    title: New feature
+    steps:
+      - id: grill
+        skill: grill
+        next: [{ step: quick, when: Small }, { step: deep, when: Large }, { step: split, when: Clear }]
+      - { id: quick, skill: tdd }
+      - { id: deep, skill: tdd, next: split }
+      - { id: split, skill: review, afterwards: Tell the team }
+`;
+        const { files, repo } = memoryRepo({
+          [file("a")]: JSON.stringify({ workflow: "feature", startedAt: "2026-12-01T00:00:00Z", steps: { grill: "done", split: "in progress" }, paths: { grill: "split" } }),
+        });
+        const { send, startSkill, linkSession, steps } = await open(repo, { defaultSkillPack: manifest, translate: (message) => message });
+        await send({ type: "selectRun", runId: "a" });
+        linkSession();
+        expect(steps()).toMatchObject({ split: "in progress" });
+        await startSkill("tdd", "user");
+        expect(parse(files[file("a")]).steps).toEqual({ grill: "done", quick: "in progress" });
+      });
+    });
+
+    test("one that went straight to the code only says that it is finished", async () => {
+      const { click, shown } = await openSaved("new-feature", { grill: "done", implement: "done", pr: "done", retro: "in progress" }, { grill: "implement" });
+      await click("Mark Done");
+      expect(shown().hint).toBe("This Workflow Run is finished");
+    });
+
+    test("a Step from an earlier round of a loop isn't taken for the last one", async () => {
+      const loopPack = pack
+        .replace("{ id: prototype, skill: prototype, next: build }", "{ id: build, skill: tdd, afterwards: Tell the team }")
+        .replace("{ id: build, skill: tdd }", "{ id: prototype, skill: prototype, next: grill }");
+      const { repo } = memoryRepo();
+      const { send, click, steps, shown } = await open(repo, { defaultSkillPack: loopPack, allowLoops: true, translate: (message, ...args) => message.replace("{0}", String(args[0])) });
+      await send({ type: "startRun", workflowId: "feature", ticket: "" });
+      for (const label of ["Mark Done", "Needs a prototype", "Mark Done", "Mark Done", "Design is clear", "Mark Done"]) await click(label);
+      expect(steps()).toEqual({ grill: "done", prototype: "done", build: "done" });
+      expect(shown().hint).toBe("This Workflow Run is finished. Tell the team");
+    });
+
+    describe("but were already past them", () => {
+      const before = { grill: "done", spec: "done", tickets: "done" };
+
+      test("keep their progress and can be finished", async () => {
+        const { core, click, shown, steps, list } = await openSaved("new-feature", { ...before, implement: "in progress" }, { grill: "spec" });
+        expect(steps()).toEqual({ ...before, prototype: undefined, implement: "in progress", pr: undefined, retro: undefined });
+        await vi.waitFor(() => expect(list()).toBe(`- ✅ Clarify the idea
+- ✅ Write the spec
+- ✅ Split into tickets
+- ▶️ **Write the code**
+- ⬜ Write the pull request
+- ⬜ Learn from the session`));
+
+        for (let i = 0; i < 3; i++) await click("Mark Done");
+
+        expect(core.listRuns()).toMatchObject([{ state: "finished" }]);
+        expect(steps()).toEqual({ ...before, prototype: undefined, implement: "done", pr: "done", retro: "done" });
+        expect(shown().hint).toBe("This Workflow Run is finished");
+      });
+
+      test("keep it too when an earlier Step's Skill is started again", async () => {
+        const { startSkill, saved } = await openSaved("new-feature", { ...before, implement: "done", pr: "in progress" }, { grill: "spec" });
+        await startSkill("mattpocock-skills:implement", "user");
+        expect(saved()).toMatchObject({ steps: { ...before, implement: "in progress" }, paths: { grill: "spec" } });
+        expect(saved().steps).not.toHaveProperty("pr");
+      });
+    });
+  });
+
   test("are still listed when the Skill Pack can't be loaded", async () => {
     const { repo } = memoryRepo({ [file("a")]: older });
     const { core } = await open(repo, { defaultSkillPack: "" });

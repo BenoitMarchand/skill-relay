@@ -16,6 +16,11 @@ export interface Step {
   title?: string;
   /** What happens in this Step. */
   description?: string;
+  /**
+   * How the user can go on once the Workflow has ended here. Only at a Step without `next`. The user also finishes the Run
+   * there by starting a Skill of another path (`moveToSkill`).
+   */
+  afterwards?: string;
   next: NextStep[];
 }
 
@@ -141,14 +146,18 @@ class ManifestReader {
 
     const steps = this.list(value, path).map((item, i): Step => {
       const stepPath = `${path}[${i}]`;
-      const step = this.mapping(item, stepPath, ["id", "skill", "title", "description", "next"]);
+      const step = this.mapping(item, stepPath, ["id", "skill", "title", "description", "afterwards", "next"]);
       const id = this.uniqueText(step.id, `${stepPath}.id`, ids);
       const skill = this.skill(step.skill, `${stepPath}.skill`, skills);
+      if (step.afterwards !== undefined && step.next !== undefined) {
+        this.error('"{0}" is only for a Step without "next"', `${stepPath}.afterwards`);
+      }
       return {
         id,
         skill,
         ...(step.title !== undefined && { title: this.text(step.title, `${stepPath}.title`) }),
         ...(step.description !== undefined && { description: this.text(step.description, `${stepPath}.description`) }),
+        ...(step.afterwards !== undefined && { afterwards: this.text(step.afterwards, `${stepPath}.afterwards`) }),
         next: this.next(step.next, `${stepPath}.next`, targets),
       };
     });

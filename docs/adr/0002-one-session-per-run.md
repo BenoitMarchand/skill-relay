@@ -15,7 +15,7 @@ Until now, Skill Relay followed one Run at a time: a Skill started in any Sessio
 
 Starting a **Step** of a Run that has no Session opens a new terminal with a new Session, and the Run's later Steps go to that Session. That is normally its first Step, but also a later one, such as in a teammate's Run. A Session moves only its own Run.
 
-A Run ends where the conversation is no longer needed. That is why New feature and Refactor end once the tickets are written, and each **Ticket** is built in a Run of its own.
+A Run ends where the conversation is no longer needed. That is why New feature and Refactor end once the tickets are written, and each **Ticket** is built in a Run of its own. The finished Run says so, in a text from its **Skill Pack**. When the user starts to write the code in the session that wrote the tickets, that finishes the Run too, instead of taking the path for small work, which would forget the spec and the tickets. A Run that was already past its tickets when this changed goes on to its last Step.
 
 A Session that the user opened themselves joins the active Run when they start a Skill in it, if that Run has none yet or its own has ended. A **Skill Pack**'s setup Skill doesn't do that, even when it is also a Step, since it may have been started for no Run. A Session that shows up late in a terminal that Skill Relay opened for a Run joins that Run instead, whichever is active.
 

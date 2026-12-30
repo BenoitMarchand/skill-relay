@@ -1,7 +1,7 @@
 # The Default Skill Pack, built on the open-source mattpocock-skills (https://github.com/mattpocock/skills).
 # Not affiliated with or endorsed by Matt Pocock.
 #
-# Titles, descriptions and `when` texts are shown to the user: add each one to l10n/bundle.l10n.json. Write them for
+# Titles, descriptions, `when` and `afterwards` texts are shown to the user: add each one to l10n/bundle.l10n.json. Write them for
 # someone who doesn't know the Skills.
 
 # Skills count as installed under their plain name or as `<namespace>:<name>`, the way a plugin's Skills are named.
@@ -24,7 +24,7 @@ skills:
   - to-tickets
 
 # A Workflow starts at its first Step. `next` is the id of the following Step, or a list of paths when the user has to
-# choose (a branch). A Step without `next` ends the Workflow.
+# choose (a branch). A Step without `next` ends the Workflow, and its `afterwards` tells the user how to go on from there.
 # Paths may only lead back to an earlier Step when the user turns on the "Allow Loops" setting.
 # `&name` marks a part that `*name` repeats further down.
 #
@@ -62,8 +62,8 @@ workflows:
         id: tickets
         skill: to-tickets
         title: Split into tickets
-        description: Claude splits the plan into small tickets. Build the first one here, the others with "Build a ticket".
-        next: implement
+        description: Claude splits the plan into small tickets, each to be built in a Workflow Run of its own.
+        afterwards: Go on with "Build a ticket" for each ticket
       - &implement
         id: implement
         skill: implement
