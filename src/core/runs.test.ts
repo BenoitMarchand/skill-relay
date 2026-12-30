@@ -297,6 +297,64 @@ describe("Moving through a Workflow Run", () => {
   });
 });
 
+describe("Finishing a Workflow Run of any shape", () => {
+  const ids = ["a", "b", "c"];
+  /** Every way to lead on from a Step to the others, none included. */
+  const waysOn = (from: string) => {
+    const [x, y] = ids.filter((id) => id !== from);
+    return [[], [x], [y], [x, y]];
+  };
+  const shapes = waysOn("a").flatMap((a) => waysOn("b").flatMap((b) => waysOn("c").map((c) => ({ a, b, c }))));
+  /** Which path to take at each branch, the last one again and again. */
+  const choices = Array.from({ length: 8 }, (_, bits) => [bits & 1, (bits >> 1) & 1, (bits >> 2) & 1]);
+
+  test("tells how to go on from the Step it ended at, whatever branches and loops came before", async () => {
+    let finishedAfterLoop = 0;
+    for (const shape of shapes) {
+      const steps = Object.entries(shape).map(([id, next]) => ({
+        id,
+        skill: id,
+        ...(next.length > 0 ? { next: next.map((step) => ({ step, when: `To ${step}` })) } : { afterwards: `After ${id}` }),
+      }));
+      const defaultSkillPack = JSON.stringify({ skills: ids, workflows: [{ id: "w", title: "W", steps }] });
+      const { core, send, click, actions, state, shown } = await open(memoryRepo().repo, {
+        defaultSkillPack,
+        allowLoops: true,
+        translate: (message, ...args) => message.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])),
+      });
+      const opened = state();
+      if (opened?.kind === "error") {
+        expect(opened.details.join()).toContain("no path leads to the Step");
+        continue;
+      }
+      /** The choices that made a difference on each way so far, to go each way once. */
+      const taken: number[][] = [];
+      for (const choice of choices) {
+        if (taken.some((made) => made.every((path, i) => path === choice[i]))) continue;
+        await send({ type: "startRun", workflowId: "w", ticket: "" });
+        const passed: string[] = [];
+        let branches = 0;
+        while (actions().length > 0 && passed.length < 6) {
+          passed.push(shown().graph.nodes.find((node) => node.progress?.state === "in progress")!.id);
+          await click("Mark Done");
+          const paths = actions();
+          if (paths[0]?.startsWith("To ")) await click(paths[choice[Math.min(branches++, 2)]]);
+        }
+        taken.push(choice.slice(0, branches));
+        // Some loops have no way out.
+        if (actions().length === 0) {
+          expect(shown().hint, `${JSON.stringify(shape)} by ${passed.join(" → ")}`).toBe(`This Workflow Run is finished. After ${passed.at(-1)}`);
+          if (new Set(passed).size < passed.length) finishedAfterLoop++;
+        }
+        // The more Runs there are, the longer each change takes.
+        await core.deleteRun(shown().run!.id);
+      }
+    }
+    expect(finishedAfterLoop).toBeGreaterThan(0);
+    // CI takes several times as long as a computer of our own.
+  }, 20_000);
+});
+
 describe("Saved Workflow Runs", () => {
   const file = (name: string) => `.skill-relay/runs/${name}.yaml`;
   const older = `
