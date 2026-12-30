@@ -25,14 +25,14 @@ interface Deps {
   events: EventQueue;
   starts: SkillStarts;
   runs: Runs;
-  /** Called whenever `answers` may have changed. */
-  onAnswersChange(): void;
+  /** Called whenever `outcomes` may have changed. */
+  onOutcomesChange(): void;
 }
 
 /** A reply of the Agent with what Skill Relay has to say, which is no part of its work. */
 interface Reply {
   /** What became of the command about the current Step. */
-  answer?: string;
+  outcome?: string;
   /** The Step to start once the reply is over. */
   toStart?: { runId: string; stepId: string };
 }
@@ -45,14 +45,14 @@ export class SessionCommands {
   constructor(private readonly deps: Deps) {}
 
   /** By session: what the Agent is to reply there. */
-  answers(): Map<string, string> {
-    return new Map([...this.replies].flatMap(([session, { answer }]) => (answer === undefined ? [] : [[session, answer]])));
+  outcomes(): Map<string, string> {
+    return new Map([...this.replies].flatMap(([session, { outcome }]) => (outcome === undefined ? [] : [[session, outcome]])));
   }
 
   /** Forgets every reply that isn't over yet. */
   clear(): void {
     this.replies.clear();
-    this.deps.onAnswersChange();
+    this.deps.onOutcomesChange();
   }
 
   /** Takes in what happened in a session. Undefined when it is part of the Agent's work, and so still to be dealt with. */
@@ -92,13 +92,13 @@ export class SessionCommands {
 
   /** Does what the user typed for the session's Run, or else for the active one, and has the Agent tell what `act` says of it. */
   private async carryOut(reply: Reply, session: string, act: (runId: string) => Promise<string | undefined>): Promise<void> {
-    const { translate, events, starts, runs, onAnswersChange } = this.deps;
+    const { translate, events, starts, runs, onOutcomesChange } = this.deps;
     // What happens next, such as the next Step's start, comes after it.
     const release = events.hold();
     let runId: string | undefined;
-    const tell = (outcome: string) => {
-      reply.answer = `${outcome}\n\n${runs.tellProgress(runId)}`;
-      onAnswersChange();
+    const tell = (text: string) => {
+      reply.outcome = `${text}\n\n${runs.tellProgress(runId)}`;
+      onOutcomesChange();
     };
     try {
       runId = await starts.runForCommand(session);
@@ -150,10 +150,10 @@ export class SessionCommands {
     return translate(text, stepName(step, translate));
   }
 
-  /** What waited for the reply goes with it: the next command must not be answered with it. */
+  /** What waited for the reply goes with it: the next command must not get its outcome. */
   private replyIsOver(session: string): void {
     const reply = this.replies.get(session);
     this.replies.delete(session);
-    if (reply?.answer !== undefined) this.deps.onAnswersChange();
+    if (reply?.outcome !== undefined) this.deps.onOutcomesChange();
   }
 }

@@ -57,8 +57,8 @@ export const readStepCommand = (args: string): StepCommand | undefined => STEP_C
 export const tellEnded = (step: Step, state: EndState, translate: Translate): string =>
   `${MARKS[state]} ${stepName(step, translate)}: ${translate(STATE_LABELS[state])}`;
 
-/** What the Agent finds in the file with the answers: each below the id of the session that it is for. */
-export const listAnswers = (bySession: Map<string, string>): string => [...bySession].map(([session, text]) => `## ${session}\n\n${text}`).join("\n\n");
+/** What the Agent finds in the file with the outcomes of commands: each below the id of the session that it is for. */
+export const listOutcomes = (bySession: Map<string, string>): string => [...bySession].map(([session, text]) => `## ${session}\n\n${text}`).join("\n\n");
 
 /** The unfinished Runs with their numbers, as short Markdown for the Agent's session. */
 export function listUnfinished(runs: RunSummary[], activeRunId: string | undefined, command: string, translate: Translate): string {
