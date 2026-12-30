@@ -40,6 +40,7 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 
 - **Text from the user never goes on a shell's command line**, since a shell could run parts of it. It is typed only once Claude Code runs in that terminal, or it goes to the clipboard. The name of a Run's terminal may hold such text too: it is only given to VS Code.
 - **Claude Code's transcripts and notes are its own format** and may change without notice. Only the Adapter reads them, and it has to cope with anything missing. A session's note may outlive its process, whose id another program may then get. So a session only counts as open while a process with that id runs that is no younger than the note. `npm run check-resume` checks with real Claude Code that sessions can be resumed.
+- **A handler that waits before it changes a Run holds the `EventQueue` until the change is made**, or the next event gets there first.
 - **The Core posts the state often**, also while something is still being saved. A view can't take a new state to mean that its last action succeeded.
 
 ## Where to test
