@@ -21,6 +21,7 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 - Running a Skill Pack's setup launches Claude Code in a new terminal when the session to use runs outside VS Code, instead of leaving the command on the clipboard (#51)
 - The first Step's Skill now gets the Workflow Run's Ticket and description, instead of starting without knowing what the work is about (#52)
 - A Workflow Run whose session has ended moves along again when you open Claude Code yourself and start one of its Skills there (#63)
+- The graph no longer disappears, leaving only the current Step's buttons, for example after "Mark Done" (#82)
 
 ## [0.4.0] - 2026-12-28
 
