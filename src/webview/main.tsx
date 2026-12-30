@@ -4,6 +4,7 @@ import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Positi
 import "@xyflow/react/dist/style.css";
 import "./main.css";
 import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
+import { draftAfter, withStartForm } from "./startForm";
 
 /** Texts being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
 type Drafts = Record<RoundView["id"] | typeof REQUEST | typeof DESCRIPTION, string[]>;
@@ -47,11 +48,9 @@ function App() {
   useEffect(() => {
     if (shownRun) setTicket("");
   }, [shownRun?.id]);
-  const described = shownRun?.description;
   useEffect(() => {
-    // The draft is in a Run now, so it isn't for the next one.
-    if (described !== undefined && described === descriptionDraft().trim()) keepDescriptionDraft("");
-  }, [described]);
+    if (state) keepDescriptionDraft(draftAfter(state, descriptionDraft()));
+  }, [state]);
 
   if (!state) return null;
 
@@ -208,12 +207,6 @@ function Request({ request, ticket }: { request: RequestView; ticket: string }) 
   );
 }
 
-/** What the user typed in the start form goes before what the recommendation would start the Run with. */
-const withStartForm = (message: FromView, ticket: string): FromView =>
-  message.type === "startRun"
-    ? { ...message, ticket: ticket.trim() || message.ticket, description: descriptionDraft().trim() || message.description }
-    : message;
-
 function Recommendation({ recommendation, ticket }: { recommendation: RecommendationView; ticket: string }) {
   if ("raw" in recommendation) {
     return (
@@ -233,7 +226,7 @@ function Recommendation({ recommendation, ticket }: { recommendation: Recommenda
           <p className="text">{reason}</p>
           <div className="submit">
             {actions.map(({ label, message }) => (
-              <button key={label} onClick={() => vscode.postMessage(withStartForm(message, ticket))}>
+              <button key={label} onClick={() => vscode.postMessage(withStartForm(message, { ticket, description: descriptionDraft() }))}>
                 {label}
               </button>
             ))}
