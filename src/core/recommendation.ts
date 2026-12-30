@@ -114,6 +114,8 @@ export class Recommendations {
   private wroteSince = false;
   /** The session that deals with the request, once known. */
   private session?: string;
+  /** Those that the user wrote to while waiting, in that order: one of them has the request. */
+  private readonly wrote = new Set<string>();
   private notice?: string;
   private error?: string;
   private reply?: { choices: Choice[] } | { raw: string };
@@ -147,7 +149,6 @@ export class Recommendations {
 
   /** The first message after the request is taken to be the request, except in the session of a Run. */
   userWrote(session: string): void {
-    this.leaveRun();
     if (!this.waiting) {
       // An answer to a reply without a recommendation, which may still follow.
       if (this.session === session && this.reply && "raw" in this.reply && !this.isOfRun(session)) this.waiting = true;
@@ -155,21 +156,21 @@ export class Recommendations {
       return;
     }
     if (this.isOfRun(session)) return;
+    this.wrote.add(session);
     this.session ??= session;
     this.notice = undefined;
   }
 
-  /** A new session may only become a Run's after its first message, which was then taken for the request. */
-  private leaveRun(): void {
+  /** Call when a Run has got a session. That may only happen after its first message, which was then taken for the request. */
+  runGotSession(): void {
     if (!this.waiting || this.session === undefined || !this.isOfRun(this.session)) return;
-    this.session = undefined;
+    this.session = [...this.wrote].find((session) => !this.isOfRun(session));
     // With a reply there already, that message was a follow-up, not the request.
     this.waiting = this.reply === undefined;
   }
 
   /** Whether the message is a reply to the request. */
   agentWrote({ text, endsTurn, session }: Extract<AgentEvent, { type: "agentMessage" }>, workflows: Workflow[]): boolean {
-    this.leaveRun();
     const choices = readChoices(text, workflows);
     if (choices === undefined) {
       if (!this.waiting || this.session !== session) return false;
@@ -189,6 +190,7 @@ export class Recommendations {
     this.wroteSince = false;
     this.waiting = false;
     this.session = undefined;
+    this.wrote.clear();
     this.notice = undefined;
     this.error = undefined;
     this.reply = undefined;

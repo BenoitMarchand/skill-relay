@@ -279,7 +279,10 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       followSkill: (runId, skill, startedBy) => followSkill(runId, skill, startedBy),
     },
     onSessionLost: (runId) => openRounds.drop(runId),
-    onChange: () => refreshAll(),
+    onChange: () => {
+      recommendations.runGotSession();
+      refreshAll();
+    },
   });
   const commands = new SessionCommands({
     translate,

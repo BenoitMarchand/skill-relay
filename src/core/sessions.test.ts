@@ -622,7 +622,7 @@ describe("Reading a recommendation while Runs go on", () => {
     const { forNoRun, types, writes, asks, open, leaveRun, shown, question } = await openTwoRuns();
     await leaveRun();
     await forNoRun["a recommendation"]();
-    // Both messages come before the Skill's start, which gives the Run its session.
+    // The message comes before the Skill's start, which gives the Run its session.
     await types("s1", "implement");
     await writes("s3");
     await asks("s1", "Which one?");
@@ -633,6 +633,17 @@ describe("Reading a recommendation while Runs go on", () => {
     expect(question()).toBe("Which one?");
   });
 
+  test("when the session taken for the one with the request becomes a Run's, the next one that was written to is", async () => {
+    const { forNoRun, types, writes, asks, leaveRun, shown } = await openTwoRuns();
+    await leaveRun();
+    await forNoRun["a recommendation"]();
+    await writes("s1");
+    await writes("s3");
+    await types("s1", "implement");
+    await asks("s3", "What is broken?");
+    expect(shown().request).toMatchObject({ recommendation: { raw: "What is broken?" } });
+  });
+
   test("a session that has become a Run's after its reply isn't waited for any more", async () => {
     const { forNoRun, types, writes, asks, leaveRun, shown } = await openTwoRuns();
     await leaveRun();
@@ -640,7 +651,7 @@ describe("Reading a recommendation while Runs go on", () => {
     await writes("s3");
     await asks("s3", "What is broken?");
     await types("s3", "implement");
-    await writes("s3");
+    expect(shown().request?.status).toBeUndefined();
     await asks("s3", "Done.");
     expect(shown().request).toMatchObject({ recommendation: { raw: "What is broken?" } });
     expect(shown().request?.status).toBeUndefined();
