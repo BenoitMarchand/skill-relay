@@ -10,7 +10,7 @@ import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
 import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
 import { ANSWER_FILE, numberedFile, PROGRESS_FILE, ProgressFiles, RUNS_FILE } from "./progressFiles";
-import { listAnswers, listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions } from "./progressList";
+import { listOutcomes, listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions } from "./progressList";
 import { listRuns, type RunSummary } from "./runList";
 import { RunStore, type RepoFiles } from "./runStore";
 import { showProgress, type RunProgress } from "./runProgress";
@@ -292,7 +292,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       },
       switchRun: (args, session) => switchRun(args, session),
     },
-    onAnswersChange: () => publishProgress(),
+    onOutcomesChange: () => publishProgress(),
   });
   /** Until the Runs and their sessions were read, there is no telling whom an event concerns. */
   const runsAreRead = store && events.hold();
@@ -355,8 +355,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     } else if (unfinished.length > 0) {
       texts.set(PROGRESS_FILE, withoutActiveRun(unfinished));
     }
-    const answers = commands.answers();
-    if (answers.size > 0) texts.set(ANSWER_FILE, listAnswers(answers));
+    const outcomes = commands.outcomes();
+    if (outcomes.size > 0) texts.set(ANSWER_FILE, listOutcomes(outcomes));
     progressFiles?.show(texts, (path) => {
       if (path === PROGRESS_FILE) return withoutActiveRun([]);
       if (path === ANSWER_FILE) {
@@ -671,7 +671,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
     /** Call when VS Code closes: nothing follows the Agent from then on. */
     async close(): Promise<void> {
-      // Nobody would take an answer away once the Agent has shown it.
+      // Nobody would take an outcome away once the Agent has shown it.
       commands.clear();
       await progressFiles?.close(translate("Skill Relay is not running in VS Code, so this may be out of date"));
     },
