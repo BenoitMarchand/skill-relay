@@ -18,7 +18,7 @@ Ticket branches start from `develop` and merge back into it; `main` holds releas
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues for `BenoitMarchand/skill-relay`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues for `BenoitMarchand/skill-relay`, via the `gh` CLI. Read a ticket with `gh issue view <n> --json title,body,labels,comments`. For anything else, see `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
