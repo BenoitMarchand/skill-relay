@@ -409,7 +409,8 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
 
   const container = useRef<HTMLDivElement>(null);
   const [flow, setFlow] = useState<ReactFlowInstance<StepNodeType | Node, RoutedEdgeType>>();
-  const currentColumn = (graph.nodes.find(({ actions }) => actions) ?? graph.nodes[0]).column;
+  const current = graph.nodes.find(({ progress }) => progress?.state === "in progress") ?? graph.nodes.find(({ actions }) => actions) ?? graph.nodes[0];
+  const currentColumn = current.column;
   const lastColumn = Math.max(...graph.nodes.map(({ column }) => column));
 
   // A graph too wide to be readable as a whole is shown from the Step before the current one, as far as it fits.

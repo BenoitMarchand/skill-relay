@@ -4,7 +4,9 @@
  * and the state to display goes out to views.
  */
 
+import { AgentFinishes } from "./agentFinishes";
 import { EventQueue } from "./eventQueue";
+import { isAbout, readNextStep } from "./nextStep";
 import { Notices } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
@@ -19,11 +21,11 @@ import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
 import type { QuestionRoundPattern, SkillPack, Workflow } from "./skillPack";
 import { findInstalled, isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
 import { SkillStarts } from "./skillStarts";
-import { moveToSkill, type SkillStarter } from "./stepDetection";
+import type { SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type StepAction, type WorkflowGraph } from "./workflowGraph";
-import { choosePath, finishStep, matchRun, positionOf, startRun, type EndState, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
+import { choosePath, matchRun, positionOf, startRun, type EndState, type LoadedRun, type MatchedRun, type WorkflowRun } from "./workflowRun";
 import { messageOf } from "./yamlText";
 
 export { RUNS_FOLDER, type RepoFiles } from "./runStore";
@@ -48,7 +50,7 @@ export type AgentEvent =
   /** Text the Agent wrote to the user. When it ends the Agent's turn, the Agent now waits for the user. */
   | { type: "agentMessage"; text: string; endsTurn: boolean; session: string }
   /** The user wrote to the Agent, whether by hand or through `sendAnswers`. */
-  | { type: "userMessage"; session: string }
+  | { type: "userMessage"; session: string; /** The message is a Skill's command: the next event tells which. */ startsSkill?: true }
   /** The reply under way won't go on: the user interrupted it, or the Agent now replies to something the user didn't write. */
   | { type: "replyStopped"; session: string }
   /** The user emptied the conversation `from`: the Agent goes on in its place, under this new id. */
@@ -98,6 +100,8 @@ export interface Work {
   name: string;
   /** What to tell the Skill about it, if anything. */
   about?: string;
+  /** What to tell the Agent when a session is launched or resumed for it: how to report the end of a Step. In Markdown. */
+  instructions: string;
 }
 
 /** How the Core reaches one specific Agent, whether the user runs it (Observer Mode) or the product does (Host Mode). */
@@ -213,6 +217,8 @@ export type FromView =
   /** What the user wants to do, to have a Workflow recommended for it. */
   | { type: "requestWorkflow"; text: string }
   | { type: "finishStep"; runId: string; stepId: string; state: EndState }
+  /** Puts a Step that the Agent has reported as finished back in progress. */
+  | { type: "reopenStep"; runId: string; stepId: string }
   /** In the Run's own session, or in a new one if it has none. */
   | { type: "startSkill"; runId: string; stepId: string }
   /** Like `startSkill`, but gives the Run a new session, whatever became of the one it has. */
@@ -273,6 +279,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   );
   const recommendations = new Recommendations(translate, adapter.name, (session) => starts.runOf(session) !== undefined, () => refreshAll());
   const events = new EventQueue();
+  const finishes: AgentFinishes = new AgentFinishes((runId) => starts.sessionOf(runId));
   const starts = new SkillStarts({
     adapter,
     translate,
@@ -283,9 +290,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     runs: {
       active: () => activeRunId,
       isUnderWay: (runId) => !!store?.runs.has(runId) && !isFinished(runId),
-      matched: (runId) => {
-        const run = store?.runs.get(runId);
-        return run && match(run);
+      matched: (runId) => matchedRun(runId),
+      reopensIn: (session) => {
+        const runId = finishes.runToReopen(session);
+        const matched = runId === undefined ? undefined : matchedRun(runId);
+        return runId !== undefined && !!matched?.ok && finishes.reopenable(runId, matched.run, matched.workflow) !== undefined;
       },
       followSkill: (runId, skill, startedBy) => followSkill(runId, skill, startedBy),
     },
@@ -300,6 +309,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     notices,
     events,
     starts,
+    finishes,
     runs: {
       update: (runId, change) => updateRun(runId, change),
       tellProgress: (runId) => {
@@ -327,6 +337,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     publishProgress();
   };
   const match = (run: LoadedRun): MatchedRun => matchRun(run, packs.workflows, translate);
+  /** Undefined when there is no such Run. */
+  const matchedRun = (runId: string): MatchedRun | undefined => {
+    const run = store?.runs.get(runId);
+    return run && match(run);
+  };
   /** The Skill Pack of the Workflow this Run follows. */
   const packOf = (runId: string): UsablePack | undefined => {
     const run = store?.runs.get(runId);
@@ -432,19 +447,55 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
   };
 
   const isFinished = (id: string): boolean => {
-    const run = store?.runs.get(id);
-    const matched = run && match(run);
+    const matched = matchedRun(id);
     return !!matched?.ok && positionOf(matched.run, matched.workflow).at === "end";
+  };
+
+  /** Lets what happens next in the Agent wait until the Run is changed. */
+  const beforeNextEvent = async (change: () => Promise<void>): Promise<void> => {
+    const release = events.hold();
+    try {
+      await change();
+    } finally {
+      release();
+    }
+  };
+
+  /** Finishes the Step in progress if the Agent says so in this message. */
+  const followReport = async (runId: string, { text, endsTurn, session }: Extract<AgentEvent, { type: "agentMessage" }>): Promise<void> => {
+    const matched = matchedRun(runId);
+    const pack = packOf(runId);
+    const report = endsTurn && matched?.ok && pack && readNextStep(text, matched.workflow, pack);
+    if (!report) return;
+    await beforeNextEvent(() =>
+      updateRun(runId, (run, workflow) => finishes.finish(runId, run, workflow, session, (step) => isAbout(report, step, workflow, pack))),
+    );
+  };
+
+  /** Puts the Step that the Agent has reported as finished back in progress. */
+  const reopen = (runId: string, stepId?: string): Promise<void> =>
+    beforeNextEvent(() =>
+      updateRun(runId, (run, workflow) => {
+        const reopened = finishes.reopen(runId, run, workflow, stepId);
+        if (reopened !== run) heldSkills.delete(runId);
+        return reopened;
+      }),
+    );
+
+  /** The user has written in this session, and not to start a Skill. */
+  const reopenIn = async (session: string): Promise<void> => {
+    const runId = finishes.runToReopen(session);
+    if (runId !== undefined) await reopen(runId);
   };
 
   /** Moves a Run to the Step of a Skill that was started in its session. */
   const followSkill = async (runId: string, started: InstalledSkill, startedBy: SkillStarter): Promise<void> => {
     const pack = packOf(runId);
     const skill = pack && listedName(started, pack);
-    if (skill === undefined) return;
+    if (skill === undefined && startedBy === "agent") return;
     await updateRun(runId, (run, workflow) => {
-      const moved = moveToSkill(run, workflow, skill, startedBy);
-      if (positionOf(moved, workflow).at === "branch") heldSkills.set(runId, [...(heldSkills.get(runId) ?? []), skill]);
+      const moved = finishes.followSkill(runId, run, workflow, skill, startedBy);
+      if (skill !== undefined && positionOf(moved, workflow).at === "branch") heldSkills.set(runId, [...(heldSkills.get(runId) ?? []), skill]);
       else heldSkills.delete(runId);
       return moved;
     });
@@ -494,11 +545,13 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       case "userMessage":
         notices.userWrote(session);
         recommendations.userWrote(session);
-        return openRounds.userWrote(session);
+        openRounds.userWrote(session);
+        return event.startsSkill ? undefined : reopenIn(session);
       case "agentMessage":
         if (recommendations.agentWrote(event, packs.workflows)) return refreshAll();
         if (runId === undefined) return;
-        return openRounds.agentWrote(runId, event, packOf(runId)?.questionRound ?? packs.default?.questionRound ?? NO_QUESTIONS);
+        openRounds.agentWrote(runId, event, packOf(runId)?.questionRound ?? packs.default?.questionRound ?? NO_QUESTIONS);
+        return followReport(runId, event);
     }
   };
 
@@ -559,7 +612,14 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           return {
             kind: "workflows",
             ...summaries,
-            ...showProgress(graph, viewed.runId!, run, workflow, { name: adapter.name, hasSession: starts.sessionOf(viewed.runId!) !== undefined }, translate),
+            ...showProgress(
+              graph,
+              viewed.runId!,
+              run,
+              workflow,
+              { name: adapter.name, hasSession: starts.sessionOf(viewed.runId!) !== undefined, finished: finishes.reopenable(viewed.runId!, run, workflow)?.id },
+              translate,
+            ),
             ...(round && { round }),
             ...(notice && { notice: notice.text }),
             ...(noticeAction && { noticeAction }),
@@ -629,8 +689,10 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           case "finishStep":
             notices.needsNoSession(message.runId);
             return updateRun(message.runId, (run, workflow) =>
-              finishStep(run, workflow, message.stepId, message.state),
+              finishes.endByUser(message.runId, run, workflow, message.stepId, message.state),
             );
+          case "reopenStep":
+            return reopen(message.runId, message.stepId);
           case "startSkill":
             return starts.startSkill(message.runId, message.stepId, { anew: false });
           case "startInNewSession":
@@ -643,7 +705,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
               if (chosen === run) return run;
               const held = heldSkills.get(message.runId) ?? [];
               heldSkills.delete(message.runId);
-              return held.reduce((moved, skill) => moveToSkill(moved, workflow, skill, "agent"), chosen);
+              return held.reduce((moved, skill) => finishes.followSkill(message.runId, moved, workflow, skill, "agent"), chosen);
             });
         }
       };
@@ -725,6 +787,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     async deleteRun(runId: string): Promise<void> {
       await store?.delete(runId);
       starts.unlink(runId);
+      finishes.settle(runId);
       if (activeRunId === runId) activeRunId = undefined;
     },
 

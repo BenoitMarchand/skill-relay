@@ -11,6 +11,7 @@ Notable changes to Skill Relay, newest first. Format: [Keep a Changelog](https:/
 - `/skill-relay start` starts the current Step's Skill, as "Start in Claude Code" does, once Claude has replied. With `done` or `skip` before it, you can go through a Workflow Run from your phone (#55)
 - Starting a Workflow Run while the Claude Code session of another unfinished one is open shows a warning that names that Run, since both work on the same files and Git branch. It starts all the same (#67)
 - When a Workflow Run ends, the message that offers to delete it also offers to close its terminal, and so does deleting a Run whose terminal is still open. Only terminals that Skill Relay opened are offered, and none is closed unless you ask (#69)
+- A Step is marked as finished when Claude says so at the end of a reply, and a Workflow Run ends after its last one. Nothing starts by itself. Until the next Step starts, writing in the session or "Not finished yet" puts the Step back in progress, also when the Run has ended. `/skill-relay done` confirms it instead, and so does `/clear`. A Step that you marked yourself stays done. This works in sessions that Skill Relay launches: Claude Code gets an instruction for it, kept in `skill-relay` in its own folder. After VS Code was reloaded, a finished Step stays finished (#77)
 
 ### Changed
 
