@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type InstalledSkill, type IsFree, type StartResult, type ViewState } from "./index";
@@ -12,6 +12,10 @@ const pathOf = (id: string) => `.skill-relay/runs/${id}.yaml`;
 
 /** What a second Run that follows the same Workflow as `ticket` looks like. */
 const ANOTHER_TICKET = { workflow: "build-ticket", steps: { implement: "in progress" } };
+
+/** What went wrong while the Agent was followed. */
+const errors: unknown[] = [];
+afterEach(() => expect(errors.splice(0)).toEqual([]));
 
 /** Opens VS Code on a repo with two Runs: `ticket` is number 1 and `bug` number 2. The user opens `ticket`. */
 async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diagnose: "in progress" } }, saved: Record<string, string> = {}, early: AgentEvent[] = [], manifest = defaultSkillPack) {
@@ -58,7 +62,6 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
     repo,
     keepRunsOutOfGit: false,
   });
-  const errors: unknown[] = [];
   core.followAgent((error) => errors.push(error));
   for (const event of early) emit(event);
   await core.loadRuns();
@@ -79,7 +82,6 @@ async function openTwoRuns(second: object = { workflow: "bug-fix", steps: { diag
   return {
     core,
     files,
-    errors,
     agent,
     openedFor,
     terminals,
@@ -232,7 +234,7 @@ describe("A session that belongs to no Workflow Run", () => {
   });
 
   test("is left alone when the active Run can't be opened", async () => {
-    const { core, files, types, errors } = await openTwoRuns();
+    const { core, files, types } = await openTwoRuns();
     files[pathOf("ticket")] = JSON.stringify({ workflow: "gone", startedAt: "2026-12-01T10:00:00Z", steps: { implement: "in progress" } });
     await core.loadRuns();
     await types("s1", "implement");
