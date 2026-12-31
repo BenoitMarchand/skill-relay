@@ -11,6 +11,7 @@ import ts from "typescript";
 const FILES = [
   "src/core/agentFinishes.ts",
   "src/core/eventQueue.ts",
+  "src/core/extraSteps.ts",
   "src/core/runSessions.ts",
   "src/core/savedSessions.ts",
   "src/core/sessionCommands.ts",

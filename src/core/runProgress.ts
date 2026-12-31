@@ -1,10 +1,11 @@
 import type { SuggestedStep } from "./agentFinishes";
 import type { RecommendedOption } from "./recommendation";
-import { stepName, type Workflow } from "./skillPack";
+import { isExtra, withExtraSteps } from "./extraSteps";
+import type { Workflow } from "./skillPack";
 import { ticketUrl } from "./ticket";
 import type { Translate } from "./translate";
-import type { StepAction, WorkflowGraph } from "./workflowGraph";
-import { positionOf, type RunPosition, type StepState, type WorkflowRun } from "./workflowRun";
+import { layOutWorkflow, type StepAction, type WorkflowGraph } from "./workflowGraph";
+import { nameInRun, positionOf, type RunPosition, type StepState, type WorkflowRun } from "./workflowRun";
 
 export interface RunProgress {
   id: string;
@@ -24,17 +25,24 @@ interface AgentOfRun {
 
 export const STATE_LABELS: Record<StepState, string> = { "in progress": "In progress", done: "Done", skipped: "Skipped" };
 
-/** Adds a Workflow Run's progress, and what the user can do next, to the graph of its Workflow. */
+/** The graph of a Workflow Run: its Workflow with its extra Steps, its progress, and what the user can do next. */
 export function showProgress(
-  graph: WorkflowGraph,
   runId: string,
-  run: WorkflowRun,
-  workflow: Workflow,
+  given: WorkflowRun,
+  givenWorkflow: Workflow,
   agent: AgentOfRun,
   translate: Translate,
 ): { graph: WorkflowGraph; run: RunProgress; hint?: string; suggestion?: RecommendedOption } {
+  const { run, workflow } = withExtraSteps(given, givenWorkflow);
+  const graph = layOutWorkflow(workflow, translate);
   const position = positionOf(run, workflow);
-  const hint = hintAt(position, translate);
+  const hint = hintAt(run, workflow, translate);
+  const titleOf = (id: string, title?: string) => {
+    const step = workflow.steps.find((one) => one.id === id)!;
+    const name = nameInRun(step, run, workflow, translate);
+    // Without a title, the view shows the Skill.
+    return name === step.skill ? title : name;
+  };
   const nextOf = new Map(workflow.steps.map(({ id, next }) => [id, next]));
 
   return {
@@ -46,8 +54,10 @@ export function showProgress(
           ...(position.at !== "end" && position.step.id === node.id ? actionsAt(position, runId, agent, translate) : []),
           ...(agent.finished === node.id ? [{ label: translate("Not finished yet"), message: { type: "reopenStep", runId, stepId: node.id } } as const] : []),
         ];
+        const title = titleOf(node.id, node.title);
         return {
           ...node,
+          ...(title && { title }),
           ...(state && { progress: { state, label: translate(STATE_LABELS[state]) } }),
           ...(actions.length > 0 && { actions }),
         };
@@ -65,15 +75,15 @@ export function showProgress(
       ...(run.description && { description: run.description }),
     },
     ...(hint && { hint }),
-    ...(agent.suggested && { suggestion: showSuggestion(agent.suggested, runId, agent, translate) }),
+    ...(agent.suggested && { suggestion: showSuggestion(agent.suggested, runId, givenWorkflow, agent, translate) }),
   };
 }
 
-function showSuggestion({ step, reason }: SuggestedStep, runId: string, agent: AgentOfRun, translate: Translate): RecommendedOption {
+function showSuggestion({ step, reason, accepted }: SuggestedStep, runId: string, workflow: Workflow, agent: AgentOfRun, translate: Translate): RecommendedOption {
   return {
-    title: stepName(step, translate),
+    title: nameInRun(step, accepted, workflow, translate),
     reason,
-    badge: translate("Recommended"),
+    badge: isExtra(accepted, step.id) ? translate("Recommended extra Step, for this Workflow Run only") : translate("Recommended"),
     actions: [{ label: startLabel(agent, translate), message: { type: "followSuggestion", runId, stepId: step.id } }],
   };
 }
@@ -102,8 +112,9 @@ function actionsAt(
 }
 
 /** What the user should know or do there. */
-export function hintAt(position: RunPosition, translate: Translate): string | undefined {
-  if (position.at === "branch") return translate("Choose the path to take after {0}", stepName(position.step, translate));
+export function hintAt(run: WorkflowRun, workflow: Workflow, translate: Translate): string | undefined {
+  const position = positionOf(run, workflow);
+  if (position.at === "branch") return translate("Choose the path to take after {0}", nameInRun(position.step, run, workflow, translate));
   if (position.at === "step") return undefined;
   const { afterwards } = position.step;
   return afterwards ? translate("This Workflow Run is finished. {0}", translate(afterwards)) : translate("This Workflow Run is finished");

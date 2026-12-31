@@ -3,10 +3,10 @@ import type { EventQueue } from "./eventQueue";
 import type { AgentEvent } from "./index";
 import type { Notices } from "./notices";
 import { PROGRESS_SKILL, readStepCommand, tellEnded } from "./progressList";
-import { stepName, type Step, type Workflow } from "./skillPack";
+import type { Step, Workflow } from "./skillPack";
 import type { SkillStarts } from "./skillStarts";
 import type { Translate } from "./translate";
-import { positionOf, type EndState, type WorkflowRun } from "./workflowRun";
+import { nameInRun, positionOf, type EndState, type WorkflowRun } from "./workflowRun";
 import { messageOf } from "./yamlText";
 
 /** What the commands need of the Workflow Runs. */
@@ -121,40 +121,40 @@ export class SessionCommands {
     await runs.update(runId, (run, workflow) => {
       const confirmed = state === "done" && finishes.confirm(runId, run, workflow);
       if (confirmed) {
-        outcome = tellEnded(confirmed, state, translate);
+        outcome = tellEnded(nameInRun(confirmed, run, workflow, translate), state, translate);
         return run;
       }
       const position = positionOf(run, workflow);
       if (position.at !== "step") return run;
-      outcome = tellEnded(position.step, state, translate);
+      outcome = tellEnded(nameInRun(position.step, run, workflow, translate), state, translate);
       return finishes.endByUser(runId, run, workflow, position.step.id, state);
     });
     return outcome;
   }
 
   /** As the Run's file says now. */
-  private async stepInProgress(runId: string): Promise<Step | undefined> {
-    let step = undefined as Step | undefined;
+  private async stepInProgress(runId: string): Promise<{ step: Step; name: string } | undefined> {
+    let found = undefined as { step: Step; name: string } | undefined;
     await this.deps.runs.update(runId, (run, workflow) => {
       const position = positionOf(run, workflow);
-      if (position.at === "step") step = position.step;
+      if (position.at === "step") found = { step: position.step, name: nameInRun(position.step, run, workflow, this.deps.translate) };
       return run;
     });
-    return step;
+    return found;
   }
 
   /** Has the current Step started once the Agent has replied: what is typed there before could get in the way of the reply. */
   private async planStart(reply: Reply, runId: string, session: string): Promise<string | undefined> {
     const { translate, starts } = this.deps;
-    const step = await this.stepInProgress(runId);
-    if (!step) return undefined;
+    const found = await this.stepInProgress(runId);
+    if (!found) return undefined;
     starts.offerSession(runId, session);
-    reply.toStart = { runId, stepId: step.id };
+    reply.toStart = { runId, stepId: found.step.id };
     const text =
       starts.sessionOf(runId) === session
         ? "Skill Relay starts {0} once this reply is over. If nothing happens, look at Skill Relay in VS Code"
         : "Skill Relay starts {0} in the Workflow Run's own session once this reply is over. If nothing happens, look at Skill Relay in VS Code";
-    return translate(text, stepName(step, translate));
+    return translate(text, found.name);
   }
 
   /** What waited for the reply goes with it: the next command must not get its outcome. */

@@ -1,3 +1,4 @@
+import { isExtra, withExtraSteps, withoutExtraSteps } from "./extraSteps";
 import type { Step, Workflow } from "./skillPack";
 import { reachableFrom } from "./walkSteps";
 import { enterStep, finishStep, positionOf, stepsOnTheWay, withoutPath, type WorkflowRun } from "./workflowRun";
@@ -12,8 +13,25 @@ export type SkillStarter = "user" | "agent";
  * where it waits, and never undoes a choice.
  * When the Workflow ends here but tells how to go on, the user starting a Skill that is only on another path and never
  * leads back here is going on with the work: the Run is finished instead of taking that path.
+ * No Skill Pack has seen to it that an extra Step's Skill doesn't run those of the Steps around it. So one that the Agent starts
+ * counts as a part of the extra Step, and never leads back to one.
  */
 export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string, startedBy: SkillStarter): WorkflowRun {
+  const planned = withExtraSteps(run, workflow);
+  const position = positionOf(run, workflow);
+  if (startedBy === "agent" && position.at === "step" && isExtra(run, position.step.id)) return run;
+  const canEnter = (step: Step) => startedBy === "user" || !isExtra(run, step.id);
+  const moved = move(planned.run, planned.workflow, skill, startedBy, canEnter);
+  return moved === planned.run ? run : withoutExtraSteps(moved, run, workflow);
+}
+
+function move(
+  run: WorkflowRun,
+  workflow: Workflow,
+  skill: string,
+  startedBy: SkillStarter,
+  canEnter: (step: Step) => boolean,
+): WorkflowRun {
   const position = positionOf(run, workflow);
   if (position.at === "end") return run;
   if (position.at === "step" && position.step.skill === skill) return run;
@@ -21,7 +39,7 @@ export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string,
   const trail = trailTo(position.step, run, workflow);
   for (let i = trail.length - 1; i >= 0; i--) {
     const route = findRoute(trail[i], skill, workflow);
-    if (!route) continue;
+    if (!route || !canEnter(route[route.length - 1])) continue;
     if (i === trail.length - 1) return advanceAlong(run, route, startedBy);
     // Going back and then on again takes another path than the one chosen.
     if (route.length > 1 && startedBy === "agent") continue;

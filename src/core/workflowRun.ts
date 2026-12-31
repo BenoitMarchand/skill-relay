@@ -1,4 +1,5 @@
-import type { Step, Workflow } from "./skillPack";
+import { endExtraStep, isExtra, plannedStep, withExtraSteps, type ExtraStep } from "./extraSteps";
+import { stepName, type Step, type Workflow } from "./skillPack";
 import { ticketName } from "./ticket";
 import type { Translate } from "./translate";
 import { reachableFrom } from "./walkSteps";
@@ -18,10 +19,12 @@ export interface WorkflowRun {
   /** What the work is about, in the user's words. */
   description?: string;
   startedAt: string;
-  /** By Step id. A Step that isn't listed has not been reached. */
+  /** By Step id, only the Workflow's own. A Step that isn't listed has not been reached. */
   steps: Record<string, StepState>;
   /** The path chosen at each branch: from Step id to Step id. */
   paths?: Record<string, string>;
+  /** The Steps added to this Run only. */
+  extraSteps?: ExtraStep[];
   /** What the user answered to the Agent's Question Rounds, oldest first. */
   answers?: SavedAnswer[];
 }
@@ -36,7 +39,7 @@ export interface SavedAnswer {
   answer: string;
 }
 
-/** Where a Workflow Run stands: at a Step, at a branch waiting for the user's choice, or finished after its last Step. */
+/** Where a Workflow Run stands, extra Steps included: at a Step, at a branch waiting for the user's choice, or finished after its last Step. */
 export type RunPosition = { at: "step" | "branch"; step: Step } | { at: "end"; step: Step };
 
 export type LoadedRun = { ok: true; run: WorkflowRun } | { ok: false; errors: string[] };
@@ -82,7 +85,8 @@ function toTitleText(text: string): string {
   return characters.length > NAME_LENGTH ? `${characters.slice(0, NAME_LENGTH - 1).join("")}…` : characters.join("");
 }
 
-export function positionOf(run: WorkflowRun, workflow: Workflow): RunPosition {
+export function positionOf(given: WorkflowRun, givenWorkflow: Workflow): RunPosition {
+  const { run, workflow } = withExtraSteps(given, givenWorkflow);
   const { steps } = workflow;
   const inProgress = steps.find(({ id }) => run.steps[id] === "in progress");
   if (inProgress) return { at: "step", step: inProgress };
@@ -95,7 +99,9 @@ export function positionOf(run: WorkflowRun, workflow: Workflow): RunPosition {
  * An older Run may have gone on from a Step that now ends the Workflow: its way goes on at the next Step it reached.
  * One that leads back to the way isn't such a Step, but left from an earlier round of a loop.
  */
-export function stepsOnTheWay(run: WorkflowRun, { steps }: Workflow): Step[] {
+export function stepsOnTheWay(given: WorkflowRun, givenWorkflow: Workflow): Step[] {
+  const { run, workflow } = withExtraSteps(given, givenWorkflow);
+  const { steps } = workflow;
   const way: Step[] = [];
   const leadsBack = (step: Step) => {
     const reached = reachableFrom(step, steps);
@@ -115,12 +121,35 @@ export function stepsOnTheWay(run: WorkflowRun, { steps }: Workflow): Step[] {
   return way;
 }
 
+/** The Steps that the Run has reached or that are still to come on its way, in that order. */
+export function stepsInOrder(given: WorkflowRun, givenWorkflow: Workflow): Step[] {
+  const { run, workflow } = withExtraSteps(given, givenWorkflow);
+  const way = stepsOnTheWay(run, workflow);
+  // A loop may have led back to before Steps that are done.
+  return [...workflow.steps.filter((step) => run.steps[step.id] && !way.includes(step)), ...way];
+}
+
+/** What to call a Step of this Run: with how many times its Skill has run by then, from the second time on. */
+export function nameInRun({ id }: Step, given: WorkflowRun, givenWorkflow: Workflow, translate: Translate): string {
+  const { run, workflow } = withExtraSteps(given, givenWorkflow);
+  const step = workflow.steps.find((one) => one.id === id)!;
+  const name = stepName(step, translate);
+  const ran = stepsInOrder(run, workflow).filter(({ id, skill }) => skill === step.skill && (run.steps[id] === "done" || run.steps[id] === "in progress"));
+  const times = ran.findIndex((one) => one.id === id) + 1;
+  if (times < 2) return name;
+  // The whole text, since a language may put the number elsewhere.
+  const texts: Partial<Record<Intl.LDMLPluralRule, string>> = { one: "{0} ({1}st time)", two: "{0} ({1}nd time)", few: "{0} ({1}rd time)" };
+  return translate(texts[new Intl.PluralRules("en", { type: "ordinal" }).select(times)] ?? "{0} ({1}th time)", name, String(times));
+}
+
 /** Ends a Step and starts the next one, unless the user has to choose it. Changes nothing if it isn't in progress. */
 export function finishStep(run: WorkflowRun, workflow: Workflow, stepId: string, state: EndState): WorkflowRun {
   const position = positionOf(run, workflow);
   if (position.at !== "step" || position.step.id !== stepId) return run;
+  // The planned Steps already stand where the Run goes on.
+  if (isExtra(run, stepId)) return endExtraStep(run, stepId, state);
   const finished = { ...run, steps: { ...run.steps, [stepId]: state } };
-  const { next } = position.step;
+  const { next } = workflow.steps.find(({ id }) => id === stepId)!;
   return next.length === 1 ? enterStep(finished, next[0].step) : finished;
 }
 
@@ -129,7 +158,7 @@ export function choosePath(run: WorkflowRun, workflow: Workflow, from: string, t
   const position = positionOf(run, workflow);
   if (position.at !== "branch" || position.step.id !== from) return run;
   if (!position.step.next.some(({ step }) => step === to)) return run;
-  return enterStep({ ...run, paths: { ...run.paths, [from]: to } }, to);
+  return enterStep({ ...run, paths: { ...run.paths, [plannedStep(run, from)]: to } }, to);
 }
 
 /** A loop may enter a Step again: the path once chosen there no longer counts. */
@@ -157,8 +186,12 @@ export function readRun(text: string, translate: Translate): LoadedRun {
   if (!isMapping(root)) return { ok: false, errors: [translate("The Run file must be a mapping")] };
 
   const errors: string[] = [];
-  const { workflow, ticket, description, startedAt, steps, paths = {}, answers = [] } = root;
+  const { workflow, ticket, description, startedAt, steps, paths = {}, extraSteps = [], answers = [] } = root;
   const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
+  const checkState = (path: string, state: unknown) => {
+    if (STEP_STATES.some((known) => known === state)) return;
+    errors.push(translate('"{0}" must be one of: {1}', path, STEP_STATES.join(", ")));
+  };
 
   if (!isText(workflow)) errors.push(translate('"{0}" must be non-empty text', "workflow"));
   if (ticket !== undefined && !isText(ticket)) errors.push(translate('"{0}" must be non-empty text', "ticket"));
@@ -169,16 +202,28 @@ export function readRun(text: string, translate: Translate): LoadedRun {
   if (!isMapping(steps) || Object.keys(steps).length === 0) {
     errors.push(translate('"{0}" must be a non-empty mapping', "steps"));
   } else {
-    for (const [id, state] of Object.entries(steps)) {
-      if (STEP_STATES.some((known) => known === state)) continue;
-      errors.push(translate('"{0}" must be one of: {1}', `steps.${id}`, STEP_STATES.join(", ")));
-    }
+    for (const [id, state] of Object.entries(steps)) checkState(`steps.${id}`, state);
   }
   if (!isMapping(paths)) {
     errors.push(translate('"{0}" must be a mapping', "paths"));
   } else {
     for (const [id, to] of Object.entries(paths)) {
       if (!isText(to)) errors.push(translate('"{0}" must be non-empty text', `paths.${id}`));
+    }
+  }
+  if (!Array.isArray(extraSteps)) {
+    errors.push(translate('"{0}" must be a list', "extraSteps"));
+  } else {
+    for (const [i, extra] of extraSteps.entries()) {
+      const path = `extraSteps[${i}]`;
+      if (!isMapping(extra)) {
+        errors.push(translate('"{0}" must be a mapping', path));
+        continue;
+      }
+      for (const key of ["id", "skill", "after", "reason"]) {
+        if (!isText(extra[key])) errors.push(translate('"{0}" must be non-empty text', `${path}.${key}`));
+      }
+      checkState(`${path}.state`, extra.state);
     }
   }
   // Only ever added to, so what each one holds doesn't matter here.
@@ -203,6 +248,7 @@ export function matchRun(loaded: LoadedRun, workflows: Workflow[], translate: Tr
 function findMismatches(run: WorkflowRun, { steps }: Workflow, translate: Translate): string[] {
   const noSuchStep = (path: string, id: string) => translate('"{0}": there is no Step "{1}" in this Workflow', path, id);
   const byId = new Map(steps.map((step) => [step.id, step]));
+  const ids = new Set(byId.keys());
   return [
     ...Object.keys(run.steps).flatMap((id) => (byId.has(id) ? [] : [noSuchStep(`steps.${id}`, id)])),
     ...Object.entries(run.paths ?? {}).flatMap(([from, to]) => {
@@ -211,6 +257,14 @@ function findMismatches(run: WorkflowRun, { steps }: Workflow, translate: Transl
       if (!step) return [noSuchStep(path, from)];
       if (step.next.some((next) => next.step === to)) return [];
       return [translate('"{0}": no path leads to the Step "{1}"', path, to)];
+    }),
+    ...(run.extraSteps ?? []).flatMap(({ id, after }, i) => {
+      const isTaken = ids.has(id);
+      ids.add(id);
+      return [
+        ...(isTaken ? [translate('"{0}": "{1}" is already used', `extraSteps[${i}].id`, id)] : []),
+        ...(byId.has(after) ? [] : [noSuchStep(`extraSteps[${i}].after`, after)]),
+      ];
     }),
   ];
 }

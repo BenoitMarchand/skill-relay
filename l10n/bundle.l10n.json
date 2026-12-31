@@ -1,5 +1,10 @@
 {
   "Skill Relay: Workflow": "Skill Relay: Workflow",
+  "Recommended extra Step, for this Workflow Run only": "Recommended extra Step, for this Workflow Run only",
+  "{0} ({1}st time)": "{0} ({1}st time)",
+  "{0} ({1}nd time)": "{0} ({1}nd time)",
+  "{0} ({1}rd time)": "{0} ({1}rd time)",
+  "{0} ({1}th time)": "{0} ({1}th time)",
   "Loading…": "Loading…",
   "The Default Skill Pack can't be loaded": "The Default Skill Pack can't be loaded",
   "Default Skill Pack": "Default Skill Pack",
