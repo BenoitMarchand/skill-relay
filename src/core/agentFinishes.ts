@@ -19,7 +19,8 @@ export interface SuggestedStep {
 
 /**
  * The Step finished last in each Run, until the next one starts, with what the Agent suggests to go on with. One that is
- * finished only because the Agent said so can go back in progress. Kept in memory only. What the user writes while VS Code is closed isn't seen, so one kept for later could reopen the wrong Step.
+ * finished only because the Agent said so can go back in progress. Kept in memory only: what the user writes while VS Code is
+ * closed isn't seen, so one kept for later could reopen the wrong Step.
  */
 export class AgentFinishes {
   /** By Run id. */
