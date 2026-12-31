@@ -77,6 +77,11 @@ describe("Reading the report of a finished Step", () => {
     expect(readNextStep(`Before:\n\n${report("diagnose")}\n\nNow:\n\n${report("code-review")}`, bugFix, pack)?.finished).toBe("code-review");
   });
 
+  test("the block's name within a line starts no report", () => {
+    const named = "It now ends with ```skill-relay-step as asked.";
+    expect(read({ finished: "diagnose", next: "code-review", reason: named })).toEqual({ finished: "diagnose", advice: { goOn: { step: "code-review" }, reason: named } });
+  });
+
   test("a report that never ends can't be used, and a reply without one is no report", () => {
     expect(readNextStep('```skill-relay-step\n{ "finished": "diagnose" }', bugFix, pack)).toBeNull();
     expect(readNextStep("Done. Review the code next.", bugFix, pack)).toBeUndefined();

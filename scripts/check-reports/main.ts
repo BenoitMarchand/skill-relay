@@ -128,9 +128,14 @@ export function summarize(attempts: Attempt[], only: string): { good: boolean; s
   const problems = attempts.flatMap(({ example, outcomes: all }) =>
     all.flatMap(({ turn, verdict, detail }) => (verdict === "correct" ? [] : [`- ${example.title}, after "${turn.says}": ${verdict} (${detail})`])),
   );
-  const enough = due > 0 && correct / due >= ENOUGH_CORRECT && early + earlyInDue <= MOST_TOO_EARLY * (due + goingOn);
+  const isEnough = (correctOnes: number, dueOnes: number, replies: number) =>
+    dueOnes > 0 && correctOnes / dueOnes >= ENOUGH_CORRECT && early + earlyInDue <= MOST_TOO_EARLY * replies;
+  const enough = isEnough(correct, due, due + goingOn);
+  // As if all that wasn't reached had gone well.
+  const dueNotReached = attempts.flatMap(({ example }) => example.turns).filter((turn) => turn.due).length - due;
+  const couldBeEnough = isEnough(correct + dueNotReached, due + dueNotReached, planned);
   // An example that broke off says nothing about the replies it never got to.
-  const isWhole = due > 0 && only === "" && (notReached === 0 || !enough);
+  const isWhole = due > 0 && only === "" && (notReached === 0 || !couldBeEnough);
   const good = enough && isWhole;
   const models = [...new Set(outcomes.flatMap(({ reply }) => (reply ? [reply.model] : [])))];
   const lines = [
@@ -153,5 +158,5 @@ export function summarize(attempts: Attempt[], only: string): { good: boolean; s
 const describe = ({ example, outcomes }: Attempt): string =>
   [
     `# ${example.title}`,
-    ...outcomes.map(({ turn, verdict, detail, reply }) => `## ${turn.says}\n\n**${verdict}** (${detail})\n\n${reply?.texts.join("\n\n---\n\n") ?? ""}`),
+    ...outcomes.map(({ turn, verdict, detail, reply }) => `## ${turn.says}\n\n**${verdict}** (${detail})${reply ? `, ${reply.tokens} tokens` : ""}\n\n${reply?.texts.join("\n\n---\n\n") ?? ""}`),
   ].join("\n\n");

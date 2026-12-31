@@ -70,7 +70,8 @@ First say in plain words, in a sentence or two, that the Step is finished, what 
 /** Reads the Next Step Suggestion at the end of a reply. Undefined without one, null when it doesn't tell which Step is finished. */
 export function readNextStep(message: string, { steps }: Workflow, pack: SkillPack): NextStepSuggestion | null | undefined {
   // The last one, since the reply ends with it.
-  const content = findBlock(message.slice(Math.max(0, message.lastIndexOf(`\`\`\`${BLOCK}`))), BLOCK);
+  const start = [...message.matchAll(new RegExp(`^ {0,3}\`\`\`${BLOCK}`, "gm"))].at(-1)?.index ?? 0;
+  const content = findBlock(message.slice(start), BLOCK);
   if (typeof content !== "string") return content;
   let root: unknown;
   try {
