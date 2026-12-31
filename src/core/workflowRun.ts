@@ -1,4 +1,4 @@
-import { endExtraStep, isExtra, plannedStep, withExtraSteps, type ExtraStep } from "./extraSteps";
+import { isExtra, plannedStep, setState, withExtraSteps, type ExtraStep } from "./extraSteps";
 import { stepName, type Step, type Workflow } from "./skillPack";
 import { ticketName } from "./ticket";
 import type { Translate } from "./translate";
@@ -129,7 +129,10 @@ export function stepsInOrder(given: WorkflowRun, givenWorkflow: Workflow): Step[
   return [...workflow.steps.filter((step) => run.steps[step.id] && !way.includes(step)), ...way];
 }
 
-/** What to call a Step of this Run: with how many times its Skill has run by then, from the second time on. */
+/**
+ * What to call a Step of this Run: with how many times its Skill has run by then, from the second time on. That counts the Steps
+ * which the Run shows: one that it went back to counts once, since what came before isn't kept.
+ */
 export function nameInRun({ id }: Step, given: WorkflowRun, givenWorkflow: Workflow, translate: Translate): string {
   const { run, workflow } = withExtraSteps(given, givenWorkflow);
   const step = workflow.steps.find((one) => one.id === id)!;
@@ -146,9 +149,9 @@ export function nameInRun({ id }: Step, given: WorkflowRun, givenWorkflow: Workf
 export function finishStep(run: WorkflowRun, workflow: Workflow, stepId: string, state: EndState): WorkflowRun {
   const position = positionOf(run, workflow);
   if (position.at !== "step" || position.step.id !== stepId) return run;
+  const finished = setState(run, stepId, state);
   // The planned Steps already stand where the Run goes on.
-  if (isExtra(run, stepId)) return endExtraStep(run, stepId, state);
-  const finished = { ...run, steps: { ...run.steps, [stepId]: state } };
+  if (isExtra(run, stepId)) return finished;
   const { next } = workflow.steps.find(({ id }) => id === stepId)!;
   return next.length === 1 ? enterStep(finished, next[0].step) : finished;
 }

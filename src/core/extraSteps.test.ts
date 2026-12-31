@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import type { ViewState } from "./index";
+import type { StartResult, ViewState } from "./index";
 import { NOT_FINISHED, openRun, pathOf, reportOf } from "./openRun";
 
 /*
@@ -436,6 +436,72 @@ describe("Another Skill around an extra Step", () => {
   });
 });
 
+test("the Agent running the Skill of a finished extra Step doesn't go back past it to a planned one either", async () => {
+  const run = await openRun({ run: AT_REVIEW });
+  await run.says(reportOf("code-review", { extra: "code-review", reason: "Much was fixed." }));
+  await run.accept();
+  await run.types("code-review");
+  await run.says(reportOf("code-review"));
+  await run.types("pr");
+  await run.agentStarts("code-review");
+  expect(run.steps()).toEqual({ diagnose: "done", "code-review": "done", pr: "in progress" });
+  expect(extrasIn(run)).toMatchObject([{ state: "done" }]);
+});
+
+describe("Whose session it is", () => {
+  const LAST = { workflow: "build-ticket", steps: { implement: "done", pr: "done", retro: "in progress" } };
+  const OTHER = { workflow: "build-ticket", steps: { implement: "in progress" } };
+  const ended = async () => {
+    const run = await openRun({ run: LAST, other: OTHER });
+    await run.click("retro", "Mark Done");
+    expect(run.shown().hint).toBe("This Workflow Run is finished");
+    return run;
+  };
+
+  test("after /clear, a late report on an ended Run counts once the new session is known, and only as long as it is this Run's", async () => {
+    const run = await ended();
+    // Nobody has told yet that s2 has come from s1.
+    await run.says(reportOf("retro", REVIEW), "s2");
+    expect(run.shown().suggestion).toBeUndefined();
+    await run.clears("s1", "s2");
+    await run.says(reportOf("retro", REVIEW), "s2");
+    expect(run.shown().suggestion?.title).toBe("Review the code");
+
+    const taken = await ended();
+    await taken.clears("s1", "s2");
+    await taken.open("other");
+    await taken.types("implement", "s2");
+    await taken.says(reportOf("retro", REVIEW), "s2");
+    await taken.open("run");
+    expect(taken.shown().suggestion).toBeUndefined();
+  });
+
+  test("a session where the user types the extra Step's Skill becomes the Run's while its start is still under way", async () => {
+    for (const call of ["startNew", "continueSession"] as const) {
+      const run = await underWay();
+      // Its session has ended.
+      await run.send({ type: "openSessions", sessions: ["s2"] });
+      if (call === "startNew") {
+        await run.open("run");
+        run.agent.continueSession = async () => "lost" as never;
+        await run.click(idOf(run), "Start in Fake Agent");
+      }
+      let done!: (result: StartResult) => void;
+      run.agent[call] = () => new Promise((resolve) => (done = resolve));
+      const starting =
+        call === "startNew"
+          ? run.view.receive({ type: "startInNewSession", runId: "run", stepId: idOf(run) })
+          : run.click(idOf(run), "Start in Fake Agent");
+      await new Promise((resolve) => setTimeout(resolve));
+      await run.types("code-review", "s2");
+      done("unconfirmed");
+      await starting;
+      await run.says(reportOf("code-review"), "s2");
+      expect(states(run)).toEqual(["done", "done", "in progress", undefined]);
+    }
+  });
+});
+
 describe("The Run's file", () => {
   test("keeps the extra Step's Skill, place, state and reason, apart from the planned Steps", async () => {
     const run = await underWay();
@@ -466,6 +532,17 @@ describe("The Run's file", () => {
     expect([states(on), on.shown().hint]).toEqual([["done", "done", "done", "done"], "This Workflow Run is finished"]);
     const back = await openRun({ run: { workflow: "build-ticket", steps: { implement: "in progress" }, extraSteps: [extra] } });
     expect(states(back)).toEqual(["in progress", undefined, undefined]);
+  });
+
+  test("an older version may have gone back to the very Step that the extra one follows, which then comes first", async () => {
+    const extra = { id: "code-review-extra-1", skill: "code-review", after: "implement", state: "in progress", reason: "It is large." };
+    const run = await openRun({ run: { workflow: "build-ticket", steps: { implement: "in progress" }, extraSteps: [extra] } });
+    expect(states(run)).toEqual(["in progress", undefined, undefined]);
+    await run.says(reportOf("implement"));
+    expect(states(run)).toEqual(["done", "in progress", undefined, undefined]);
+    await run.types("code-review");
+    await run.says(reportOf("code-review"));
+    expect(states(run)).toEqual(["done", "done", "in progress", undefined]);
   });
 
   test.each([

@@ -1,5 +1,5 @@
 import type { Step, Workflow } from "./skillPack";
-import type { StepState, WorkflowRun } from "./workflowRun";
+import type { EndState, StepState, WorkflowRun } from "./workflowRun";
 
 /**
  * A Step added to one Workflow Run. The planned Steps are saved as if it weren't there, so that an older version, which doesn't
@@ -25,13 +25,14 @@ export const plannedStep = (run: WorkflowRun, stepId: string): string => extraSt
 
 /**
  * The same Run and Workflow, as if the extra Steps had been planned: each in its place, where the last one after a Step leads on
- * as that Step did. All that only reads where a Run stands can work with these. Changes are made with `withoutExtraSteps`.
+ * as that Step did. For all that only reads where a Run stands. These can be given again: that changes nothing. What is
+ * changed in this Run has to go through `withoutExtraSteps` before it is saved.
  */
 export function withExtraSteps(run: WorkflowRun, workflow: Workflow): { run: WorkflowRun; workflow: Workflow } {
   const { extraSteps, ...planned } = run;
   if (!extraSteps) return { run, workflow };
-  // An older version may have taken the Run back to before its place.
-  const extras = extraSteps.filter(({ after }) => run.steps[after]);
+  // An older version may have taken the Run back to before its place, or to the Step that it follows, which then comes first.
+  const extras = extraSteps.filter(({ after, state }) => run.steps[after] && !(state === "in progress" && run.steps[after] === "in progress"));
 
   const steps = workflow.steps.flatMap(({ next, afterwards, ...step }): Step[] => {
     const chain = [step, ...extras.filter(({ after }) => after === step.id).map(({ id, skill }) => ({ id, skill, ...workflow.skillTexts.get(skill) }))];
@@ -82,7 +83,8 @@ export function addExtraStep(run: WorkflowRun, workflow: Workflow, afterId: stri
   return { ...run, extraSteps: [...extraSteps, added] };
 }
 
-/** Ends an extra Step. */
-export function endExtraStep(run: WorkflowRun, stepId: string, state: StepState): WorkflowRun {
+/** Gives a Step this state, whether it is an extra one or not, and changes nothing else. */
+export function setState(run: WorkflowRun, stepId: string, state: EndState): WorkflowRun {
+  if (!isExtra(run, stepId)) return { ...run, steps: { ...run.steps, [stepId]: state } };
   return { ...run, extraSteps: run.extraSteps?.map((extra) => (extra.id === stepId ? { ...extra, state } : extra)) };
 }

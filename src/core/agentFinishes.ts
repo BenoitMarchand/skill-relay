@@ -1,4 +1,4 @@
-import { addExtraStep, endExtraStep, isExtra, plannedStep, withExtraSteps } from "./extraSteps";
+import { addExtraStep, isExtra, plannedStep, setState, withExtraSteps } from "./extraSteps";
 import type { NextStepSuggestion } from "./nextStep";
 import type { Step, Workflow } from "./skillPack";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
@@ -166,7 +166,7 @@ export class AgentFinishes {
     // After the end of the Run, another Step's Skill is for other work.
     if (position.at === "end") return run;
     // It only counted as in progress because the one before was finished.
-    if (notStarted === undefined || withExtraSteps(moved, workflow).run.steps[notStarted] !== "done") return moved;
-    return isExtra(moved, notStarted) ? endExtraStep(moved, notStarted, "skipped") : { ...moved, steps: { ...moved.steps, [notStarted]: "skipped" } };
+    const isJumpedOver = notStarted !== undefined && withExtraSteps(moved, workflow).run.steps[notStarted] === "done";
+    return isJumpedOver ? setState(moved, notStarted, "skipped") : moved;
   }
 }

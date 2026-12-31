@@ -14,7 +14,7 @@ export type SkillStarter = "user" | "agent";
  * When the Workflow ends here but tells how to go on, the user starting a Skill that is only on another path and never
  * leads back here is going on with the work: the Run is finished instead of taking that path.
  * No Skill Pack has seen to it that an extra Step's Skill doesn't run those of the Steps around it. So one that the Agent starts
- * counts as a part of the extra Step, and never leads back to one.
+ * counts as a part of the extra Step, and one that ran last as an extra Step moves nothing.
  */
 export function moveToSkill(run: WorkflowRun, workflow: Workflow, skill: string, startedBy: SkillStarter): WorkflowRun {
   const planned = withExtraSteps(run, workflow);
@@ -39,7 +39,8 @@ function move(
   const trail = trailTo(position.step, run, workflow);
   for (let i = trail.length - 1; i >= 0; i--) {
     const route = findRoute(trail[i], skill, workflow);
-    if (!route || !canEnter(route[route.length - 1])) continue;
+    if (!route) continue;
+    if (!canEnter(route[route.length - 1])) return run;
     if (i === trail.length - 1) return advanceAlong(run, route, startedBy);
     // Going back and then on again takes another path than the one chosen.
     if (route.length > 1 && startedBy === "agent") continue;
