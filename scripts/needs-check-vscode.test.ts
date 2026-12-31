@@ -5,9 +5,10 @@ import { missingFromList, reasonsToCheck } from "./needs-check-vscode.mjs";
 const index = (handle = "return 1;", other = "return 2;") => `
 export function createCore() {
   const switchRun = (args: string): void => { args.trim(); };
+  const followSkill = (): void => {};
   const handleAgentEvent = async (): Promise<number> => { ${handle} };
   const other = () => { ${other} };
-  return { handleAgentEvent, switchRun, other };
+  return { followSkill, handleAgentEvent, switchRun, other };
 }`;
 
 test.each([

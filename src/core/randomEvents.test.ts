@@ -17,8 +17,8 @@ const TIMEOUT_MS = 30_000;
 
 /** Branches within branches, whose paths come together again. Each Step has its id as its Skill. */
 const NEXT: Record<string, string[]> = { a: ["b", "c"], b: ["c", "d"], c: ["d"], d: ["e"], e: [] };
-/** The Steps that can still come after each one. */
-const AHEAD: Record<string, string[]> = { a: ["b", "c", "d", "e"], b: ["c", "d", "e"], c: ["d", "e"], d: ["e"], e: [] };
+/** Whether a Step can still come after this one. */
+const isAhead = (step: string, from: string): boolean => NEXT[from].some((next) => next === step || isAhead(step, next));
 const STEPS = Object.keys(NEXT);
 const PACK = {
   namespace: "own",
@@ -100,9 +100,9 @@ const typed = (name: string, session: string, args?: string): AgentEvent[] => [
   { type: "skillStarted", skill: args ? { name } : { name, namespace: "own" }, startedBy: "user", session, ...(args && { args }) },
 ];
 
-test("whatever happens in a Run, a suggestion can be followed, and only a click starts something", async () => {
+test("whatever happens in a Run, a suggestion can be followed, and only a click or a command starts something", async () => {
   /** How often each case came up, so that the test can't pass without having reached it. */
-  const reached = { shown: 0, accepted: 0, acceptedAtBranch: 0, lateReport: 0, agentWentAhead: 0, startButton: 0 };
+  const reached = { shown: 0, accepted: 0, acceptedAtBranch: 0, lateReport: 0, reportWithMessage: 0, agentWentAhead: 0, startButton: 0, startCommand: 0, startedAfterClear: 0 };
 
   for (let seed = 1; seed <= RUNS; seed++) {
     const random = numbersFrom(seed);
@@ -117,10 +117,6 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
     const check = (what: string, holds: boolean) => {
       if (!holds) expect.fail(`${what}\nRun ${seed}: ${happened.join(" | ")}\nSteps: ${JSON.stringify(run.steps())}\nSuggestion: ${JSON.stringify(run.suggestion())}`);
     };
-    /** What a click starts: this Skill, once, in the Run's own session. */
-    const checkStarted = (before: number, skill: string) => {
-      check(`Only ${skill} is started, in the Run's session`, JSON.stringify(run.started.slice(before)) === JSON.stringify([{ skill, session }]));
-    };
 
     for (let i = 0; i < EVENTS; i++) {
       const before = run.steps();
@@ -129,16 +125,20 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
       const suggested = run.suggestion()?.actions[0].message;
       const marked = justMarked;
       justMarked = undefined;
-      let starts = false;
+      /** The Skill that a click or a command starts. */
+      let toStart: string | undefined;
 
       // A report that comes right after the user's click is rare otherwise.
-      switch (marked && random(2) ? "report" : pick(["report", "report", "report", "accept", "accept", "write", "type", "agent starts", "command", "clear", "click", "click", "click"])) {
+      switch (marked && random(2) ? "report" : pick(["report", "report", "report", "accept", "accept", "write", "type", "agent starts", "agent starts", "command", "command", "clear", "click", "click", "click"])) {
         case "report": {
           const finished = random(4) ? (marked ?? current ?? pick(STEPS)) : pick(STEPS);
           const next = random(4) && NEXT[finished].length ? pick(NEXT[finished]) : pick(STEPS);
-          happened.push(`report ${finished}, next ${next}`);
+          // Sometimes the user's message is still being dealt with.
+          const message: AgentEvent[] = random(4) ? [] : [{ type: "userMessage", session }];
+          if (message.length > 0) reached.reportWithMessage++;
+          happened.push(`${message.length > 0 ? "write and " : ""}report ${finished}, next ${next}`);
           const text = `Done.\n\n\`\`\`skill-relay-step\n${JSON.stringify({ finished, next, reason: `Reason ${i}` })}\n\`\`\``;
-          await run.send({ type: "agentMessage", text, endsTurn: true, session });
+          await run.send(...message, { type: "agentMessage", text, endsTurn: true, session });
           const isLate = finished === marked;
           const counts = isLate || (before[finished] === "in progress" && run.steps()[finished] === "done");
           if (counts && NEXT[finished].includes(next)) {
@@ -152,11 +152,10 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
           if (suggested?.type !== "followSuggestion") continue;
           const { stepId } = suggested;
           happened.push(`accept ${stepId}`);
-          starts = true;
+          toStart = stepId;
           reached.accepted++;
           if (!current) reached.acceptedAtBranch++;
           await run.receive(suggested);
-          checkStarted(startedBefore, stepId);
           check("Accepting only puts the suggested Step in progress", STEPS.every((id) => run.steps()[id] === (id === stepId ? "in progress" : before[id])));
           await run.send(...typed(stepId, session));
           check("The suggestion is gone once its Step has started", run.suggestion() === undefined && run.steps()[stepId] === "in progress");
@@ -178,16 +177,21 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
           // At a branch, no Step is in progress. The one before it is the last that is done.
           const last = STEPS.filter((id) => before[id] === "done").at(-1);
           await run.send({ type: "skillStarted", skill: { name: skill, namespace: "own" }, startedBy: "agent", session });
-          if (!current && last && AHEAD[last].includes(skill)) {
+          if (!current && last && isAhead(skill, last)) {
             if (suggested) reached.agentWentAhead++;
             check("The suggestion is gone once the Agent has started a Step ahead", run.suggestion() === undefined);
           }
           break;
         }
         case "command": {
-          const args = pick(["done", "skip"]);
+          const args = pick(["done", "skip", "start"]);
           happened.push(`/skill-relay ${args}`);
           await run.send(...typed("skill-relay", session, args), { type: "agentMessage", text: "Noted.", endsTurn: true, session });
+          if (args === "start" && current) {
+            toStart = current;
+            reached.startCommand++;
+            await run.send(...typed(current, session));
+          }
           break;
         }
         case "clear": {
@@ -204,16 +208,19 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
           happened.push(`click ${JSON.stringify(message)}`);
           await run.receive(message);
           if (message.type === "startSkill") {
-            starts = true;
+            toStart = message.stepId;
             reached.startButton++;
-            checkStarted(startedBefore, message.stepId);
             await run.send(...typed(message.stepId, session));
           }
           if (message.type === "finishStep" && message.state === "done") justMarked = message.stepId;
         }
       }
 
-      if (!starts) check("Nothing starts by itself", run.started.length === startedBefore);
+      if (toStart && cleared > 0) reached.startedAfterClear++;
+      check(
+        toStart ? `Only ${toStart} is started, once, in the Run's session` : "Nothing starts by itself",
+        JSON.stringify(run.started.slice(startedBefore)) === JSON.stringify(toStart ? [{ skill: toStart, session }] : []),
+      );
       const suggestion = run.suggestion()?.actions[0].message;
       if (suggestion?.type === "followSuggestion") {
         reached.shown++;

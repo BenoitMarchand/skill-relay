@@ -15,6 +15,7 @@ const FILES = [
   "src/core/savedSessions.ts",
   "src/core/sessionCommands.ts",
   "src/core/skillStarts.ts",
+  "src/core/stepDetection.ts",
   "src/core/workflowRun.ts",
   "src/adapters/claudeCode*.ts",
   "src/adapters/files.ts",
@@ -23,7 +24,7 @@ const FILES = [
 ];
 /** Of this file, only these functions. */
 const INDEX = "src/core/index.ts";
-const FUNCTIONS = ["handleAgentEvent", "switchRun"];
+const FUNCTIONS = ["followSkill", "handleAgentEvent", "switchRun"];
 
 const isTest = (path) => /\.test\.tsx?$/.test(path);
 const matches = (path, listed) => {
@@ -70,7 +71,7 @@ export function missingFromList(paths, index) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1e8 });
+  const git = (...args) => execFileSync("git", ["-c", "core.quotePath=false", ...args], { encoding: "utf8", maxBuffer: 1e8 });
   const lines = (text) => text.split("\n").filter(Boolean);
   const untracked = lines(git("ls-files", "--others", "--exclude-standard"));
   const paths = [...lines(git("ls-files")), ...untracked].filter((path) => existsSync(path));
