@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BaseEdge, getBezierPath, getSmoothStepPath, Handle, NodeToolbar, Position, ReactFlow, type Edge, type EdgeProps, type Node, type NodeProps, type OnNodesChange, type ReactFlowInstance } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./main.css";
-import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
+import type { FromView, GraphEdge, GraphNode, GridPosition, QuestionCard, RecommendationView, RecommendedOption, RequestView, RoundView, StartForm, ToView, ViewState, WorkflowGraph, PackProblem, PackSummary } from "../core";
 import { draftAfter, withStartForm } from "./startForm";
 
 /** Texts being written. VS Code keeps them while the panel is hidden, when everything else here is lost. */
@@ -64,7 +64,7 @@ function App() {
     );
   }
 
-  const { packs, problems, graph, run, start, request, hint, round, notice, noticeAction } = state;
+  const { packs, problems, graph, run, start, request, hint, suggestion, round, notice, noticeAction } = state;
   const key = run?.id ?? graph.workflowId;
   return (
     <div className="app">
@@ -83,10 +83,15 @@ function App() {
         <span className="notice" role="status">{notice}</span>
         {noticeAction && <button onClick={() => vscode.postMessage(noticeAction.message)}>{noticeAction.label}</button>}
       </header>
+      {suggestion && (
+        <div className="suggestion">
+          <Option option={suggestion} onAction={(message) => vscode.postMessage(message)} />
+        </div>
+      )}
       {round && <Round key={round.id} round={round} />}
       <div className="graph">
-        {/* Remounted for each Workflow and each Run, and when cards or a recommendation take or free up room, so that it is fitted to the view again. */}
-        <Graph key={`${key} ${round !== undefined} ${request?.recommendation !== undefined}`} graph={graph} />
+        {/* Remounted for each Workflow and each Run, and when cards, a suggestion or a recommendation take or free up room, so that it is fitted to the view again. */}
+        <Graph key={`${key} ${round !== undefined} ${suggestion !== undefined} ${request?.recommendation !== undefined}`} graph={graph} />
       </div>
     </div>
   );
@@ -218,22 +223,33 @@ function Recommendation({ recommendation, ticket }: { recommendation: Recommenda
   }
   return (
     <div className="options">
-      {recommendation.options.map(({ title, pack, reason, badge, actions }, i) => (
-        <section key={i} className={badge ? "card recommended" : "card"}>
-          {badge && <strong>{badge}</strong>}
-          <h3>{title}</h3>
-          {pack && <div className="pack">{pack}</div>}
-          <p className="text">{reason}</p>
-          <div className="submit">
-            {actions.map(({ label, message }) => (
-              <button key={label} onClick={() => vscode.postMessage(withStartForm(message, { ticket, description: descriptionDraft() }))}>
-                {label}
-              </button>
-            ))}
-          </div>
-        </section>
+      {recommendation.options.map((option, i) => (
+        <Option
+          key={i}
+          option={option}
+          onAction={(message) => vscode.postMessage(withStartForm(message, { ticket, description: descriptionDraft() }))}
+        />
       ))}
     </div>
+  );
+}
+
+/** A way to go on, which stands out when it is the recommended one. */
+function Option({ option: { title, pack, reason, badge, actions }, onAction }: { option: RecommendedOption; onAction: (message: FromView) => void }) {
+  return (
+    <section className={badge ? "card recommended" : "card"}>
+      {badge && <strong>{badge}</strong>}
+      <h3>{title}</h3>
+      {pack && <div className="pack">{pack}</div>}
+      <p className="text">{reason}</p>
+      <div className="submit">
+        {actions.map(({ label, message }) => (
+          <button key={label} onClick={() => onAction(message)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 

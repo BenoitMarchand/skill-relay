@@ -139,6 +139,18 @@ header form button,
   display: none;
 }
 
+.suggestion {
+  max-height: 40%;
+  overflow-y: auto;
+  flex-shrink: 0;
+  padding: 0 16px 12px;
+}
+
+.suggestion .card {
+  max-width: 60em;
+  margin-bottom: 0;
+}
+
 .round {
   max-height: 65%;
   overflow-y: auto;
