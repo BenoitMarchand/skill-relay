@@ -1,4 +1,4 @@
-import { readNextStep, type GoOn, type NextStepSuggestion } from "../../src/core/nextStep";
+import { BLOCK, readNextStep, type GoOn, type NextStepSuggestion } from "../../src/core/nextStep";
 import type { SkillPack, Workflow } from "../../src/core/skillPack";
 
 /** A report that is due at the end of a reply. */
@@ -11,7 +11,7 @@ export interface Due {
 
 export type Verdict = "correct" | "missing" | "too early" | "wrong";
 
-const BLOCK = /^ {0,3}```[^]*?^ {0,3}```/gm;
+const FENCED = /^ {0,3}```[^]*?^ {0,3}```/gm;
 
 /**
  * Compares what the Agent wrote in one reply, text by text, with the report that is due there, if any. `unfinished` tells what
@@ -31,10 +31,10 @@ export function judge(texts: string[], due: Due | undefined, workflow: Workflow,
   if (report === null) return result("wrong", "unreadable");
   if (isAhead(report.finished, due.finished, workflow)) return result("too early", "that Step hasn't started");
 
-  const words = text.replace(BLOCK, "");
+  const words = text.replace(FENCED, "");
   // A request without a question mark, such as "tell me which", goes unnoticed: read the log.
   if (/\?[*_"')]*(\s|$)/.test(words.replace(/`[^`\n]*`/g, ""))) return result("too early", "it asks something");
-  if (!text.trimEnd().endsWith("```") || text.split("```skill-relay-step").length > 2) return result("wrong", "it doesn't end with one block");
+  if (!text.trimEnd().endsWith("```") || text.split(`\`\`\`${BLOCK}`).length > 2) return result("wrong", "it doesn't end with one block");
   if (!fits(report, due)) return result("wrong");
   return namesNext(words, report.advice!.goOn, workflow) ? result("correct") : result("wrong", "the plain words don't say what comes next");
 }

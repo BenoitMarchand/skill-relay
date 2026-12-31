@@ -70,7 +70,7 @@ The suggestion of which **Workflow** best fits the user's request. Produced by t
 
 ## Next Step Suggestion
 
-What the **Agent** says at the end of a **Step**: that it is finished, and which Step it would go on with and why. That may be one the **Workflow** plans, one to add to this **Workflow Run**, or a later one, skipping those before it. The Step then counts as finished until the user writes in the **Session** again. The user decides whether to follow the suggestion.
+What the **Agent** says at the end of a **Step**: that it is finished, and which Step it would go on with and why. That may be one the **Workflow** plans, one to add to this **Workflow Run**, or a later one, skipping those before it. It may also be to end the Run, when none of the remaining Steps is needed or none is left. The Step then counts as finished until the user writes in the **Session** again. The user decides whether to follow the suggestion.
 
 ## Question Round
 

@@ -14,7 +14,8 @@ export interface NextStepSuggestion {
   advice?: { goOn: GoOn; reason: string };
 }
 
-const BLOCK = "skill-relay-step";
+/** The name of the fenced block that the Agent ends its reply with. */
+export const BLOCK = "skill-relay-step";
 
 /** The Skills that the Agent may suggest for an extra Step. */
 const suggestible = ({ skills, setupSkill }: Pick<SkillPack, "skills" | "setupSkill">): string[] => skills.filter((skill) => skill !== setupSkill);
@@ -68,13 +69,16 @@ First say in plain words, in a sentence or two, that the Step is finished, what 
 
 /** Reads the Next Step Suggestion at the end of a reply. Undefined without one, null when it doesn't tell which Step is finished. */
 export function readNextStep(message: string, { steps }: Workflow, pack: SkillPack): NextStepSuggestion | null | undefined {
-  const content = findBlock(message, BLOCK);
+  // The last one, since the reply ends with it.
+  const content = findBlock(message.slice(Math.max(0, message.lastIndexOf(`\`\`\`${BLOCK}`))), BLOCK);
   if (typeof content !== "string") return content;
   let root: unknown;
   try {
     root = JSON.parse(content);
   } catch {
-    return null;
+    // Not valid JSON, such as for a quote in the reason that isn't escaped. The Step is finished all the same.
+    const finished = /"finished"\s*:\s*"([^"\\\n]+)"/.exec(content)?.[1].trim();
+    return finished ? { finished } : null;
   }
   if (!isMapping(root) || typeof root.finished !== "string" || !root.finished.trim()) return null;
   const { next, extra, end, reason } = root;
@@ -85,8 +89,9 @@ export function readNextStep(message: string, { steps }: Workflow, pack: SkillPa
   if (skill) ways.push({ extra: skill });
   if (end === true) ways.push("end");
   const given = [next, extra, end].filter(Boolean).length;
-  const usable = given === 1 && ways.length === 1 && typeof reason === "string" && reason.trim();
-  return { finished: root.finished.trim(), ...(usable && { advice: { goOn: ways[0], reason: usable } }) };
+  const why = typeof reason === "string" && reason.trim();
+  const isClear = given === 1 && ways.length === 1;
+  return { finished: root.finished.trim(), ...(isClear && why && { advice: { goOn: ways[0], reason: why } }) };
 }
 
 /** How the pack lists a Skill that the Agent names, perhaps by its full name or as a command. */

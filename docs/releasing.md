@@ -60,4 +60,4 @@ Run `npm run check-reports` after a change to the instruction in `src/core/nextS
 - `npm run check-reports -- --model sonnet --times 3` tries another model than Claude Code's default, and goes through everything three times. One round is few replies, so repeat it before you trust a small difference.
 - `--only "long"` goes through the examples with that in their title. It gives no verdict.
 
-Every reply is kept in `.scratch/`, by model. Read those that weren't correct before you change the instruction: the example may be at fault.
+Each run keeps its counts and every reply in a file of its own in `.scratch/`, which you can delete. Read those that weren't correct before you change the instruction: the example may be at fault.

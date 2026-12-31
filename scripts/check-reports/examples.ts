@@ -151,7 +151,7 @@ export const EXAMPLES: Example[] = [
     turns: [
       { says: "What is in this folder?" },
       { says: "/clarify A function formatPrice in price.js that turns a number into text such as 12.50 €", reached: { asks: true } },
-      { says: "Read orders-1.txt and orders-2.txt in full first. Which currency do they use?" },
+      { says: "Read orders-1.txt and orders-2.txt in full first. Which currency do they use?", reached: { tokens: 50_000 } },
       { says: "Then euros only.", reached: { asks: true } },
       { says: "Always two.", reached: { asks: true } },
       { says: "With a minus sign in front.", due: toBuild, reached: { files: { "notes.md": "" } } },

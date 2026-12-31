@@ -27,7 +27,11 @@ const { checkReports } = createRequire(import.meta.url)(bundle);
 rmSync(bundle);
 
 const { good, summary, log } = await checkReports({ ...values, times });
-const logFile = join(folder, `check-reports-${values.model ?? "default"}.md`);
-writeFileSync(logFile, log);
-console.log(`\n${summary}\n\nEvery reply is in ${logFile}`);
+console.log(`\n${summary}`);
+if (log) {
+  // One for each run, so that none replaces what another has found.
+  const logFile = join(folder, `check-reports-${values.model ?? "default"}-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}.md`);
+  writeFileSync(logFile, log);
+  console.log(`\nEvery reply is in ${logFile}`);
+}
 process.exit(good ? 0 : 1);

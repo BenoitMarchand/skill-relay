@@ -56,7 +56,8 @@ export function startAgent({ project, instructions, model, refusesCommands, resu
   ];
   // Through a shell, which finds `claude` whether it is a program or a script. The model's name comes from the user: `check-reports.mjs` only
   // lets harmless characters through.
-  const child = spawn(`claude ${args.join(" ")}`, { cwd: project, env: claudeEnv, shell: true });
+  // Elsewhere than on Windows it takes the shell's place, so that stopping the one stops the other.
+  const child = spawn(`${process.platform === "win32" ? "" : "exec "}claude ${args.join(" ")}`, { cwd: project, env: claudeEnv, shell: true });
   let errors = "";
   child.stderr.setEncoding("utf8").on("data", (text: string) => (errors += text));
   // Told once it has ended, which is why writing to it fails.
@@ -66,7 +67,14 @@ export function startAgent({ project, instructions, model, refusesCommands, resu
   let onLine: (line: Line) => void = () => {};
   createInterface({ input: child.stdout }).on("line", (text) => {
     if (!text.startsWith("{")) return;
-    const line = JSON.parse(text) as Line;
+    let line: Line;
+    try {
+      line = JSON.parse(text) as Line;
+    } catch {
+      // Cut off when it was stopped or crashed.
+      errors += `Unreadable output: ${text.slice(0, 200)}\n`;
+      return;
+    }
     session = line.session_id ?? session;
     onLine(line);
   });

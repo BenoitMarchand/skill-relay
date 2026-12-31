@@ -64,6 +64,19 @@ describe("Reading the report of a finished Step", () => {
     expect(read(content)).toBeNull();
   });
 
+  test.each([
+    ["quotes that aren't escaped", '{ "finished": "diagnose", "next": "code-review", "reason": "The "login" bug is fixed." }'],
+    ["a line break in the reason", '{ "finished": "diagnose", "next": "code-review", "reason": "It is\nfixed." }'],
+    ["a comma too many", '{ "finished": "diagnose", "next": "code-review", "reason": "Fixed.", }'],
+  ])("a report with %s still finishes the Step", (_, content) => {
+    expect(read(content)).toEqual({ finished: "diagnose" });
+  });
+
+  test("the last of several reports counts, since the reply ends with it", () => {
+    const report = (finished: string) => `\`\`\`skill-relay-step\n${JSON.stringify({ finished, next: "pr", reason })}\n\`\`\``;
+    expect(readNextStep(`Before:\n\n${report("diagnose")}\n\nNow:\n\n${report("code-review")}`, bugFix, pack)?.finished).toBe("code-review");
+  });
+
   test("a report that never ends can't be used, and a reply without one is no report", () => {
     expect(readNextStep('```skill-relay-step\n{ "finished": "diagnose" }', bugFix, pack)).toBeNull();
     expect(readNextStep("Done. Review the code next.", bugFix, pack)).toBeUndefined();

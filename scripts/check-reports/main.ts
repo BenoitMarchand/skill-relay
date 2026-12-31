@@ -21,7 +21,7 @@ interface Outcome {
   reply?: Reply;
 }
 
-interface Attempt {
+export interface Attempt {
   example: Example;
   outcomes: Outcome[];
 }
@@ -107,10 +107,11 @@ export async function checkReports({ model, times, only }: { model?: string; tim
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, work));
-  return { ...summarize(attempts, only), log: attempts.map(describe).join("\n\n") };
+  const result = summarize(attempts, only);
+  return { ...result, log: `${result.summary}\n\n${attempts.map(describe).join("\n\n")}` };
 }
 
-function summarize(attempts: Attempt[], only: string): { good: boolean; summary: string } {
+export function summarize(attempts: Attempt[], only: string): { good: boolean; summary: string } {
   const outcomes = attempts.flatMap((one) => one.outcomes);
   const count = (due: boolean, verdict: Outcome["verdict"]) => outcomes.filter((one) => Boolean(one.turn.due) === due && one.verdict === verdict).length;
   const correct = count(true, "correct");
@@ -129,7 +130,8 @@ function summarize(attempts: Attempt[], only: string): { good: boolean; summary:
   );
   const enough = due > 0 && correct / due >= ENOUGH_CORRECT && early + earlyInDue <= MOST_TOO_EARLY * (due + goingOn);
   // An example that broke off says nothing about the replies it never got to.
-  const good = enough && notReached === 0 && only === "";
+  const isWhole = due > 0 && only === "" && (notReached === 0 || !enough);
+  const good = enough && isWhole;
   const models = [...new Set(outcomes.flatMap(({ reply }) => (reply ? [reply.model] : [])))];
   const lines = [
     `Model: ${models.join(", ") || "unknown"}`,
@@ -141,8 +143,8 @@ function summarize(attempts: Attempt[], only: string): { good: boolean; summary:
     "",
     good
       ? "GOOD ENOUGH: Claude Code reports the end of a Step at the right moment."
-      : enough
-        ? "NO VERDICT: the counts are fine, but not all examples were gone through."
+      : !isWhole
+        ? "NO VERDICT: not all examples were gone through."
         : "NOT GOOD ENOUGH: see docs/adr/0003-agent-reports-end-of-step.md.",
   ];
   return { good, summary: lines.join("\n") };
