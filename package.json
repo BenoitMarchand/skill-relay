@@ -160,6 +160,7 @@
     "check-reports": "node scripts/check-reports.mjs",
     "check-resume": "node scripts/check-resume.mjs",
     "check-vscode": "node scripts/check-vscode.mjs",
+    "needs-check-vscode": "node scripts/needs-check-vscode.mjs",
     "install-local": "node scripts/install-local.mjs",
     "vscode:prepublish": "npm run build"
   },

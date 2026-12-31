@@ -13,9 +13,7 @@
 3. Run `npm run check` (lint, types and tests). Then open the PR as a draft: `gh pr create --draft --base develop`. Write its description with the `pr` skill, and put `Closes #<n>` above its template, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
 4. Review against `develop`, by `CODING_STANDARDS.md`. Review the commits that fix its findings too, against the commit reviewed before. For one that only renames or rewords, reading its diff is enough. When the fixes change how the code decides something, review the whole diff against `develop` once more.
 
-   Once the last review leaves nothing to fix, run `npm run check-vscode` (see Releasing) when the diff against `develop` touches one of these, even if the code only moved. Their tests don't count.
-   - `src/core`: `skillStarts.ts`, `sessionCommands.ts`, `runSessions.ts`, `savedSessions.ts`, `eventQueue.ts`, `workflowRun.ts`, and `handleAgentEvent` or `switchRun` in `index.ts`
-   - `src/adapters`: `claudeCode*.ts`, `openedTerminals.ts`, `processes.ts`, `files.ts`
+   Once the last review leaves nothing to fix, run `npm run needs-check-vscode`. When it says so, run `npm run check-vscode` (see Releasing), even if the code only moved. A new file that decides which Session, terminal or Step something belongs to goes on the list in `scripts/needs-check-vscode.mjs`.
 
    To retry only its last phase, such as after a mistake in the check itself, run `npm run check-vscode -- 4`. Only a full run counts.
 
