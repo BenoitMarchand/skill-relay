@@ -1,4 +1,4 @@
-// What the checks with real Claude Code share.
+// What the checks with real Claude Code share, and `show-view` for its temporary folder.
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";

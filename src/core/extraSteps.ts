@@ -80,7 +80,8 @@ export function addExtraStep(run: WorkflowRun, workflow: Workflow, afterId: stri
   let number = 1;
   while (isTaken(`${skill}-extra-${number}`)) number++;
   const added: ExtraStep = { id: `${skill}-extra-${number}`, skill, after: plannedStep(run, afterId), state: "in progress", reason };
-  return { ...run, extraSteps: [...extraSteps, added] };
+  // One still in progress is out of sight, since an older version took the Run back past it. It must not come back later.
+  return { ...run, extraSteps: [...extraSteps.filter(({ state }) => state !== "in progress"), added] };
 }
 
 /** Gives a Step this state, whether it is an extra one or not, and changes nothing else. */

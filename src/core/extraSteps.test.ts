@@ -534,6 +534,14 @@ describe("The Run's file", () => {
     expect(states(back)).toEqual(["in progress", undefined, undefined]);
   });
 
+  test("an extra Step that an older version went back past is given up once another is added", async () => {
+    const extra = { id: "code-review-extra-1", skill: "code-review", after: "pr", state: "in progress", reason: "It is large." };
+    const run = await openRun({ run: { workflow: "build-ticket", steps: { implement: "in progress" }, extraSteps: [extra] } });
+    await run.says(reportOf("implement", { extra: "tdd", reason: "A test is missing." }));
+    await run.accept();
+    expect(extrasIn(run)).toMatchObject([{ skill: "tdd", state: "in progress" }]);
+  });
+
   test("an older version may have gone back to the very Step that the extra one follows, which then comes first", async () => {
     const extra = { id: "code-review-extra-1", skill: "code-review", after: "implement", state: "in progress", reason: "It is large." };
     const run = await openRun({ run: { workflow: "build-ticket", steps: { implement: "in progress" }, extraSteps: [extra] } });
