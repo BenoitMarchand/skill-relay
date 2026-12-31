@@ -11,7 +11,7 @@
 1. Branch from an up-to-date `develop`. Before the first test, list what the user can do at the point that changes, such as starting another Skill by hand. Ask about each outcome that the ticket leaves open and the change makes different. When the ticket names an earlier bug, read the commit that fixed it first, and check that the planned tests reach the code where the bug was.
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
 3. Run `npm run check` (lint, types and tests). Then open the PR as a draft: `gh pr create --draft --base develop`. Write its description with the `pr` skill, and put `Closes #<n>` above its template, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
-4. Review against `develop`, by `CODING_STANDARDS.md`. Review the commits that fix its findings too, against the commit reviewed before. For one that only renames or rewords, reading its diff is enough.
+4. Review against `develop`, by `CODING_STANDARDS.md`. Review the commits that fix its findings too, against the commit reviewed before. For one that only renames or rewords, reading its diff is enough. When the fixes change how the code decides something, review the whole diff against `develop` once more.
 
    Once the fixes are in, run `npm run check-vscode` (see Releasing) when the diff against `develop` touches one of these, even if the code only moved. Their tests don't count.
    - `src/core`: `skillStarts.ts`, `sessionCommands.ts`, `runSessions.ts`, `savedSessions.ts`, `eventQueue.ts`, `workflowRun.ts`, and `handleAgentEvent` or `switchRun` in `index.ts`
@@ -61,3 +61,5 @@ Run `npm run check-reports` after a change to the instruction in `src/core/nextS
 - `--only "long"` goes through the examples with that in their title. It gives no verdict.
 
 Each run keeps its counts and every reply in a file of its own in `.scratch/`, which you can delete. Read those that weren't correct before you change the instruction: the example may be at fault.
+
+After a change to the script itself, try it with one round and have it reviewed. Only then measure, and post the results.
