@@ -91,12 +91,16 @@ export class AgentFinishes {
       this.settle(runId);
       return run;
     }
+    const notStarted = position.at === "step" && this.reopenable(runId, run, workflow) ? position.step.id : undefined;
     const isMessage = startedBy === "user" && this.reopenableByMessage(runId, run, workflow);
     const from = isMessage ? this.reopen(runId, run, workflow) : run;
     const moved = skill === undefined ? from : moveToSkill(from, workflow, skill, startedBy);
     if (moved === from) return from;
     this.settle(runId);
     // After the end of the Run, another Step's Skill is for other work.
-    return position.at === "end" ? run : moved;
+    if (position.at === "end") return run;
+    // It only counted as in progress because the one before was finished.
+    const isJumpedOver = notStarted !== undefined && moved.steps[notStarted] === "done";
+    return isJumpedOver ? { ...moved, steps: { ...moved.steps, [notStarted]: "skipped" } } : moved;
   }
 }

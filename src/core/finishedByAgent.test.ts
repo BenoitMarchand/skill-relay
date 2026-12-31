@@ -321,6 +321,26 @@ describe("A Step that the Agent has finished", () => {
     expect(steps()).toEqual({ implement: "done", pr: "done", retro: "in progress" });
   });
 
+  test("the next Step counts as skipped when it is jumped over before it started, also after /clear or by the Agent", async () => {
+    const jumped = { implement: "done", pr: "skipped", retro: "in progress" };
+    const cleared = await finished();
+    await cleared.clears("s1", "s2");
+    await cleared.types("retro", "s2");
+    expect(cleared.steps()).toEqual(jumped);
+    const byAgent = await finished();
+    await byAgent.agentStarts("retro");
+    expect(byAgent.steps()).toEqual(jumped);
+  });
+
+  test("an Answer to a question that came with the report is kept with that Step", async () => {
+    for (const [run, step] of [[undefined, "implement"], [AT_LAST, "retro"]] as const) {
+      const { says, shown, view, files } = await openRun(run && { run });
+      await says(`Shall I also fix the title?\n\n${reportOf(step)}`);
+      await view.receive({ type: "sendAnswers", roundId: shown().round!.id, answers: ["Yes"] });
+      expect(parse(files[pathOf("run")]).answers).toMatchObject([{ step, answer: "Yes" }]);
+    }
+  });
+
   test("after /clear, /skill-relay done ends the next Step", async () => {
     const { clears, command, steps } = await finished();
     await clears("s1", "s2");

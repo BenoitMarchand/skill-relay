@@ -676,7 +676,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         if (!round) return;
         await updateRun(runId, (run, workflow) => {
           const position = positionOf(run, workflow);
-          const step = position.at === "end" ? undefined : position.step.id;
+          // The Answers are a message that reopens a finished Step.
+          const reopened = finishes.reopenableByMessage(runId, run, workflow);
+          const step = reopened?.id ?? (position.at === "end" ? undefined : position.step.id);
           return { ...run, answers: [...(run.answers ?? []), ...toSavedAnswers(round, answers, step, new Date())] };
         });
       };
