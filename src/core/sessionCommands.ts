@@ -119,9 +119,8 @@ export class SessionCommands {
     let outcome: string | undefined;
     notices.needsNoSession(runId);
     await runs.update(runId, (run, workflow) => {
-      const confirmed = state === "done" ? finishes.reopenable(runId, run, workflow) : undefined;
+      const confirmed = state === "done" && finishes.confirm(runId, run, workflow);
       if (confirmed) {
-        finishes.settle(runId);
         outcome = tellEnded(confirmed, state, translate);
         return run;
       }

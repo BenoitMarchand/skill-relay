@@ -10,7 +10,7 @@ An ordered, possibly branching, chain of **Skills** serving one goal, where the 
 
 ## Step
 
-One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for, and one that ends its Workflow may say how to go on from there. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is. The user finishes, skips or starts the current Step in the graph, or with a command in a **Session**: that of the Run, or one that belongs to none, for the active Run or the one that its terminal was opened for. In a Session whose Run has finished, these commands change nothing. A Step that the **Agent** has reported as finished isn't final yet: until the next one starts, it is in progress again when the user writes in the Session or says that it isn't finished. The command that finishes a Step then confirms this one, and clearing the Session leaves it finished. A Step that the user has finished or skipped stays so.
+One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for, and one that ends its Workflow may say how to go on from there. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is. The user finishes, skips or starts the current Step in the graph, or with a command in a **Session**: that of the Run, or one that belongs to none, for the active Run or the one that its terminal was opened for. In a Session whose Run has finished, these commands change nothing. A Step that the **Agent** has reported as finished isn't final yet: until the next one starts, it is in progress again when the user writes in the Session or says that it isn't finished. The command that finishes a Step then confirms this one, and after the Session was cleared, a message no longer reopens it. A Step that the user has finished or skipped stays so.
 
 ## Skill Pack
 
@@ -34,7 +34,7 @@ One conversation with the **Agent**, normally in one terminal. It belongs to at 
 
 ## Agent Adapter
 
-The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, start a Skill when the user asks for it, launching the Agent if need be, and install the product's own instructions: for the Workflow Recommendation, and for showing the unfinished **Workflow Runs** and their progress. One Adapter per supported Agent.
+The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, start a Skill when the user asks for it, launching the Agent if need be, tell it at launch how to report the end of a **Step**, and install the product's own instructions: for the Workflow Recommendation, and for showing the unfinished **Workflow Runs** and their progress. One Adapter per supported Agent.
 
 ## Observer Mode
 

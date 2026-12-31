@@ -291,11 +291,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       active: () => activeRunId,
       isUnderWay: (runId) => !!store?.runs.has(runId) && !isFinished(runId),
       matched: (runId) => matchedRun(runId),
-      reopensIn: (session) => {
-        const runId = finishes.runToReopen(session);
-        const matched = runId === undefined ? undefined : matchedRun(runId);
-        return runId !== undefined && !!matched?.ok && finishes.reopenable(runId, matched.run, matched.workflow) !== undefined;
-      },
+      canReopen: (runId) => canReopen(runId),
       followSkill: (runId, skill, startedBy) => followSkill(runId, skill, startedBy),
     },
     onSessionLost: (runId) => openRounds.drop(runId),
@@ -472,6 +468,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     );
   };
 
+  /** Whether a message from the user in the Run's session puts a Step back in progress. */
+  const canReopen = (runId: string): boolean => {
+    const matched = matchedRun(runId);
+    return !!matched?.ok && finishes.reopenableByMessage(runId, matched.run, matched.workflow) !== undefined;
+  };
+
   /** Puts the Step that the Agent has reported as finished back in progress. */
   const reopen = (runId: string, stepId?: string): Promise<void> =>
     beforeNextEvent(() =>
@@ -484,8 +486,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
 
   /** The user has written in this session, and not to start a Skill. */
   const reopenIn = async (session: string): Promise<void> => {
-    const runId = finishes.runToReopen(session);
-    if (runId !== undefined) await reopen(runId);
+    const runId = starts.lastRunOf(session);
+    if (runId !== undefined && canReopen(runId)) await reopen(runId);
   };
 
   /** Moves a Run to the Step of a Skill that was started in its session. */
@@ -495,8 +497,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     if (skill === undefined && startedBy === "agent") return;
     await updateRun(runId, (run, workflow) => {
       const moved = finishes.followSkill(runId, run, workflow, skill, startedBy);
-      if (skill !== undefined && positionOf(moved, workflow).at === "branch") heldSkills.set(runId, [...(heldSkills.get(runId) ?? []), skill]);
-      else heldSkills.delete(runId);
+      if (positionOf(moved, workflow).at !== "branch") heldSkills.delete(runId);
+      else if (skill !== undefined) heldSkills.set(runId, [...(heldSkills.get(runId) ?? []), skill]);
       return moved;
     });
   };

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
 import { createCore, type AgentEvent, type InstalledSkill, type IsFree, type StartResult, type ViewState, type Work } from "./index";
@@ -12,6 +12,10 @@ const NOT_FINISHED = "Not finished yet";
 
 const block = (content: string) => `The Step is finished.\n\n\`\`\`skill-relay-step\n${content}\n\`\`\``;
 const reportOf = (finished: string, more: object = { next: "pr", reason: "The tests pass." }) => block(JSON.stringify({ finished, ...more }));
+
+/** What went wrong while the Agent was followed. */
+const errors: unknown[] = [];
+afterEach(() => expect(errors.splice(0)).toEqual([]));
 
 /**
  * Opens VS Code on a repo with the Runs `run` and, when given, `other`. The user opens `run`, whose session is `s1` unless
@@ -35,7 +39,6 @@ async function openRun({
   const started: { name: string; work: Work; session?: string }[] = [];
   let isFree!: IsFree;
   let emit!: (event: AgentEvent) => void;
-  const errors: unknown[] = [];
   const load = async () => {
     const core = createCore({
       adapter: fakeAdapter({
@@ -80,7 +83,6 @@ async function openRun({
   return {
     core,
     files,
-    errors,
     agent,
     started,
     /** The Runs that were told to be finished, one for each time. */
@@ -156,8 +158,12 @@ describe("The Agent reports the end of a Step", () => {
     ["missing", "All done.", "s1", true],
   ])("a report %s changes nothing", async (_, text, session, endsTurn) => {
     const { says, steps } = await openRun();
+    expect(steps()).toEqual(AT_START);
     await says(text, session, endsTurn);
     expect(steps()).toEqual(AT_START);
+    // Reports do count here.
+    await says(reportOf("implement"));
+    expect(steps()).toEqual(AFTER_IMPLEMENT);
   });
 
   test("it moves the Run that owns the session, not the active one", async () => {
@@ -306,11 +312,39 @@ describe("A Step that the Agent has finished", () => {
     expect(steps()).toEqual(AT_START);
   });
 
+  test("after /clear, a Skill of no Step doesn't reopen it either, and what comes next is about the next Step", async () => {
+    const { clears, types, says, steps } = await finished();
+    await clears("s1", "s2");
+    await types("some-other-skill", "s2");
+    expect(steps()).toEqual(AFTER_IMPLEMENT);
+    await says(reportOf("pr"), "s2");
+    expect(steps()).toEqual({ implement: "done", pr: "done", retro: "in progress" });
+  });
+
+  test("after /clear, /skill-relay done ends the next Step", async () => {
+    const { clears, command, steps } = await finished();
+    await clears("s1", "s2");
+    await command("done", "s2");
+    expect(steps()).toEqual({ implement: "done", pr: "done", retro: "in progress" });
+  });
+
+  test("a Skill of no Step doesn't make a Run at a branch forget what the Agent has started", async () => {
+    const { click, agentStarts, types, steps } = await openRun({ run: BUG_FIX });
+    await click("diagnose", "Mark Done");
+    await agentStarts("tdd");
+    await types("some-other-skill");
+    await click("diagnose", "Code is too hard to test");
+    expect(steps()).toEqual({ diagnose: "done", "improve-architecture": "done", tdd: "in progress" });
+  });
+
   test("stays finished after VS Code was reloaded", async () => {
-    const { reload, writes, steps } = await finished();
+    const { reload, writes, says, steps } = await finished();
     await reload();
     await writes();
     expect(steps()).toEqual(AFTER_IMPLEMENT);
+    // The session is still the Run's.
+    await says(reportOf("pr"));
+    expect(steps()).toEqual({ implement: "done", pr: "done", retro: "in progress" });
   });
 
   test("isn't reopened when a teammate has taken the Run further", async () => {
@@ -429,10 +463,13 @@ describe("The Agent finishes the last Step", () => {
   });
 
   test("it stays ended after /clear, also when nobody was told of that", async () => {
-    const { clears, writes, buttonsOf, steps } = await ended();
+    const { clears, writes, types, freeSessions, buttonsOf, steps } = await ended();
     await writes("s2");
     await clears("s1", "s2");
     await writes("s2");
+    // Such as a setup, which may go there now.
+    expect(await freeSessions("s2")).toEqual(["s2"]);
+    await types("setup-matt-pocock-skills", "s2");
     expect(steps()).toEqual(ALL_DONE);
     expect(buttonsOf("retro")).toEqual([NOT_FINISHED]);
   });

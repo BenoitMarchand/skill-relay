@@ -20,8 +20,8 @@ interface Runs {
   isUnderWay(runId: string): boolean;
   /** Undefined when there is no such Run. */
   matched(runId: string): MatchedRun | undefined;
-  /** Whether a message in this session puts a Step back in progress, even one of a finished Run. */
-  reopensIn(session: string): boolean;
+  /** Whether a message from the user in the Run's session puts a Step back in progress, even when the Run is finished. */
+  canReopen(runId: string): boolean;
   /** Moves the Run along with a Skill that was started in its session. */
   followSkill(runId: string, skill: InstalledSkill, startedBy: SkillStarter): Promise<void>;
 }
@@ -119,10 +119,17 @@ export class SkillStarts {
     return this.sessions.runOf(session);
   }
 
+  /** Like `runOf`, but also finds a Run that is finished, as long as no other one has taken the session. */
+  lastRunOf(session: string): string | undefined {
+    return this.sessions.lastRunOf(session);
+  }
+
   /** Tells whether a session may be used for something that is no Run's. */
   readonly isFree: IsFree = (session, openedFor) => {
     const awaited = this.awaitedRun(openedFor);
-    return this.sessions.runOf(session) === undefined && !this.deps.runs.reopensIn(session) && !(awaited !== undefined && this.takesNewSession(awaited));
+    const last = this.sessions.lastRunOf(session);
+    if (last !== undefined && this.deps.runs.canReopen(last)) return false;
+    return this.sessions.runOf(session) === undefined && !(awaited !== undefined && this.takesNewSession(awaited));
   };
 
   /** The Run that a command typed in this session is about: its own, the one its terminal was opened for, or else the active one. */

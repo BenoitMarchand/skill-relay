@@ -26,7 +26,7 @@ export class AgentFinishes {
   finish(runId: string, run: WorkflowRun, workflow: Workflow, session: string, isReported: (step: Step) => boolean): WorkflowRun {
     const position = positionOf(run, workflow);
     // The Step after one that can still be reopened hasn't started.
-    if (position.at !== "step" || !isReported(position.step) || this.reopenable(runId, run, workflow)) return run;
+    if (position.at !== "step" || !isReported(position.step) || this.reopenableByMessage(runId, run, workflow)) return run;
     this.finishes.set(runId, { stepId: position.step.id, session, before: run });
     return finishStep(run, workflow, position.step.id, "done");
   }
@@ -38,7 +38,14 @@ export class AgentFinishes {
     return ended;
   }
 
-  /** The Step that can go back in progress. Undefined when there is none, also because the Run has gone on in another way. */
+  /** The user agrees that the Step is finished. Yields it, unless a message couldn't reopen it anyway. */
+  confirm(runId: string, run: WorkflowRun, workflow: Workflow): Step | undefined {
+    const step = this.reopenableByMessage(runId, run, workflow);
+    if (step) this.settle(runId);
+    return step;
+  }
+
+  /** The Step that can go back in progress, at least by its button. Undefined when there is none, also because the Run has gone on in another way. */
   reopenable(runId: string, run: WorkflowRun, workflow: Workflow): Step | undefined {
     const step = workflow.steps.find(({ id }) => id === this.finishes.get(runId)?.stepId);
     if (!step || run.steps[step.id] !== "done") return undefined;
@@ -49,9 +56,13 @@ export class AgentFinishes {
     return isNext || position.step.id === step.id ? step : undefined;
   }
 
-  /** The Run with a Step that a message in this session puts back in progress. Not one after `/clear`: it is about something else. */
-  runToReopen(session: string): string | undefined {
-    return [...this.finishes].find(([runId, finish]) => finish.session === session && this.sessionOf(runId) === session)?.[0];
+  /**
+   * The Step that a message from the user puts back in progress. None once the Run has another session, such as after `/clear`:
+   * what is written there is about something else.
+   */
+  reopenableByMessage(runId: string, run: WorkflowRun, workflow: Workflow): Step | undefined {
+    const session = this.finishes.get(runId)?.session;
+    return session !== undefined && session === this.sessionOf(runId) ? this.reopenable(runId, run, workflow) : undefined;
   }
 
   /** Puts the Step back in progress, if it is this one when one is given. */
@@ -80,7 +91,8 @@ export class AgentFinishes {
       this.settle(runId);
       return run;
     }
-    const from = startedBy === "user" ? this.reopen(runId, run, workflow) : run;
+    const isMessage = startedBy === "user" && this.reopenableByMessage(runId, run, workflow);
+    const from = isMessage ? this.reopen(runId, run, workflow) : run;
     const moved = skill === undefined ? from : moveToSkill(from, workflow, skill, startedBy);
     if (moved === from) return from;
     this.settle(runId);

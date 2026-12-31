@@ -161,7 +161,14 @@ export function activate(context: vscode.ExtensionContext): void {
         )
       : vscode.l10n.t("The Workflow Run {0} is finished. Do you want to delete it, with the Answers saved in it?", nameOf(run));
     const buttons = [...(hasTerminal ? [DELETE_AND_CLOSE, CLOSE] : []), DELETE, vscode.l10n.t("Keep")];
-    await tidyUp(run, await vscode.window.showInformationMessage(question, ...buttons));
+    const choice = await vscode.window.showInformationMessage(question, ...buttons);
+    // The message may have stayed open for long.
+    if ((choice === DELETE || choice === CLOSE || choice === DELETE_AND_CLOSE) && core.listRuns().some(({ id, state }) => id === run.id && state === "unfinished")) {
+      const text = vscode.l10n.t("The Workflow Run {0} is in progress again, so nothing was deleted or closed", nameOf(run));
+      void vscode.window.showInformationMessage(text);
+      return;
+    }
+    await tidyUp(run, choice);
   };
   const setupSection = vscode.window.createTreeView("skillRelay.setup", { treeDataProvider: setupTree });
   const sections = [
