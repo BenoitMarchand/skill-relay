@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
@@ -10,10 +10,13 @@ import { memoryFiles } from "./memoryFiles";
  * time, so a failure can be repeated: its message says what happened until then.
  */
 
-const RUNS = 150;
+/** `npm run check-random` sets these, to go through more. */
+const { RANDOM_FIRST = "1", RANDOM_RUNS = "150", RANDOM_REACHED } = process.env;
+const FIRST = Number(RANDOM_FIRST);
+const RUNS = Number(RANDOM_RUNS);
 const EVENTS = 12;
 /** It takes about a second, but CI on Windows is several times slower. */
-const TIMEOUT_MS = 30_000;
+const TIMEOUT_MS = Math.max(30_000, RUNS * 100);
 
 /** Branches within branches, whose paths come together again. Each Step has its id as its Skill. */
 const NEXT: Record<string, string[]> = { a: ["b", "c"], b: ["c", "d"], c: ["d"], d: ["e"], e: [] };
@@ -107,7 +110,7 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
   /** How often each case came up, so that the test can't pass without having reached it. */
   const reached = { shown: 0, accepted: 0, acceptedAtBranch: 0, lateReport: 0, reportWithMessage: 0, agentWentAhead: 0, startButton: 0, startCommand: 0, startedAfterClear: 0, extraAdded: 0, extraAfterExtra: 0, extraAtBranch: 0, extraEnded: 0 };
 
-  for (let seed = 1; seed <= RUNS; seed++) {
+  for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
     const random = numbersFrom(seed);
     const pick = <T>(from: T[]): T => from[random(from.length)];
     const run = await openRun();
@@ -263,5 +266,7 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
       if (run.errors.length > 0) check(`No error: ${String(run.errors[0])}`, false);
     }
   }
-  for (const [name, times] of Object.entries(reached)) expect(times, name).toBeGreaterThan(4);
+  // `npm run check-random` adds them up over its processes.
+  if (RANDOM_REACHED) writeFileSync(RANDOM_REACHED, JSON.stringify(reached));
+  else for (const [name, times] of Object.entries(reached)) expect(times, name).toBeGreaterThan(4);
 }, TIMEOUT_MS);

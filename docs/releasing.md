@@ -8,20 +8,30 @@
 
 ## Working on a ticket
 
-1. Branch from an up-to-date `develop`. Before the first test, write a table as a comment in its file: one row for each thing that the user, the Agent or VS Code can do at the point that changes, such as starting another Skill by hand, and one column for each state it can happen in, such as after `/clear` or once the Run has ended. Each cell names its test or says "as today". A rule that is decided later gets a column of its own. Ask about each outcome that the ticket leaves open and the change makes different. When the ticket names an earlier bug, read the commit that fixed it first, and check that the planned tests reach the code where the bug was.
+1. Branch from an up-to-date `develop`. Go through the acceptance criteria before the first test, and tell the user at once about each one that the planned design meets only partly. Then write a table as a comment in its file: one row for each thing that the user, the Agent or VS Code can do at the point that changes, such as starting another Skill by hand, and one column for each state it can happen in, such as after `/clear` or once the Run has ended. Each cell names its test or says "as today". A rule that is decided later gets a column of its own. Ask about each outcome that the ticket leaves open and the change makes different. When the ticket names an earlier bug, read the commit that fixed it first, and check that the planned tests reach the code where the bug was.
 2. Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice, ending with the ticket number. Skip internal-only changes.
-3. Run `npm run check` (lint, types and tests). Then open the PR as a draft: `gh pr create --draft --base develop`. Write its description with the `pr` skill, and put `Closes #<n>` above its template, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
+3. Run `npm run check` (lint, types and tests). Then open the PR as a draft: `gh pr create --draft --base develop`. Write its description with the `pr` skill (see Evidence for a PR), and put `Closes #<n>` above its template, once per ticket. Describe the PR by its pushed diff against `develop`, and read the description again after the last push.
 4. Review against `develop`, by `CODING_STANDARDS.md`. Review the commits that fix its findings too, against the commit reviewed before. For one that only renames or rewords, reading its diff is enough. When the fixes change how the code decides something, review the whole diff against `develop` once more.
 
    Once the last review leaves nothing to fix, run `npm run needs-check-vscode`. When it says so, run `npm run check-vscode` (see Releasing). A new file that decides which Session, terminal or Step something belongs to goes on the list in `scripts/needs-check-vscode.mjs`.
 
-   To retry only its last phase, such as after a mistake in the check itself, run `npm run check-vscode -- 4`. Only a full run counts.
+   - When it lists a file in `src/core`, run `npm run check-random` too: 5000 random Runs, where `npm test` goes through 150.
+   - When the change touches what a Run's file holds or how it is read, run `npm run check-older`: the last release and this version take turns with the files of random Runs. `npm run check-older -- origin/develop` does so with another version. One that knows extra Steps itself is checked by what it shows.
+
+   To retry only the last phase of `check-vscode`, such as after a mistake in the check itself, run `npm run check-vscode -- 4`. Only a full run counts.
 
    Mark the PR ready (`gh pr ready`) once the review, and `check-vscode` if needed, cover its last code change.
 5. Merging closes those tickets (`.github/workflows/close-tickets.yml`). Check that it did, since tickets blocked by an open one stay blocked. If not: `gh issue close <n> --comment "Merged into develop in #<pr>"`.
 6. Pull into your local `develop`. The hook in `.githooks/post-merge` builds and installs the extension (see Packaging). Then reload the VS Code window.
 
 Do not change the version in a ticket branch.
+
+## Evidence for a PR
+
+- `npm run test-on-develop -- <test files and new helpers>` runs this branch's tests on the code of `develop`, to show that they fail there.
+- `npm run show-view -- <scene>` saves a picture of the view, as Chrome or Edge draws it with what a real Core posts, and prints its path. With `--ref origin/develop` it draws the version before. Look at it after any change to what the view shows. The scenes are in `scripts/show-view/scenes.ts`: add one for your change. Pictures can't be uploaded with `gh`, so say in the PR what they show, or ask the user to add them.
+
+These, and `check-older`, check the other version out in `.scratch/` and take it away afterwards. If one was killed, `git worktree list` shows what is left.
 
 ## Versions
 
