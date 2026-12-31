@@ -85,7 +85,7 @@ function App() {
       </header>
       {suggestion && (
         <div className="suggestion">
-          <Option option={suggestion} onAction={(message) => vscode.postMessage(message)} />
+          <OptionCard option={suggestion} onAction={(message) => vscode.postMessage(message)} />
         </div>
       )}
       {round && <Round key={round.id} round={round} />}
@@ -224,7 +224,7 @@ function Recommendation({ recommendation, ticket }: { recommendation: Recommenda
   return (
     <div className="options">
       {recommendation.options.map((option, i) => (
-        <Option
+        <OptionCard
           key={i}
           option={option}
           onAction={(message) => vscode.postMessage(withStartForm(message, { ticket, description: descriptionDraft() }))}
@@ -235,7 +235,7 @@ function Recommendation({ recommendation, ticket }: { recommendation: Recommenda
 }
 
 /** A way to go on, which stands out when it is the recommended one. */
-function Option({ option: { title, pack, reason, badge, actions }, onAction }: { option: RecommendedOption; onAction: (message: FromView) => void }) {
+function OptionCard({ option: { title, pack, reason, badge, actions }, onAction }: { option: RecommendedOption; onAction: (message: FromView) => void }) {
   return (
     <section className={badge ? "card recommended" : "card"}>
       {badge && <strong>{badge}</strong>}

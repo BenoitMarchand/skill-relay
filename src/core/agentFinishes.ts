@@ -1,16 +1,14 @@
 import type { NextStepSuggestion } from "./nextStep";
 import type { Step, Workflow } from "./skillPack";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
+import { reachableFrom } from "./walkSteps";
 import { choosePath, finishStep, positionOf, type EndState, type WorkflowRun } from "./workflowRun";
 
 interface Finish {
   stepId: string;
-  /** Where the Agent said so. */
-  session: string;
-  before: WorkflowRun;
+  /** The session where the Agent said so, and the Run before. Missing once the user says so too: nothing undoes that. */
+  undo?: { session: string; before: WorkflowRun };
   advice?: NextStepSuggestion["advice"];
-  /** The user agrees, so nothing puts the Step back in progress. */
-  confirmed?: true;
 }
 
 /** The Step that the Agent would go on with, now that the one before is finished. */
@@ -20,8 +18,8 @@ export interface SuggestedStep {
 }
 
 /**
- * The Steps that count as finished because the Agent said so, until the next one starts: each can go back in progress, unless the
- * user has confirmed it, and comes with what the Agent suggests to go on with. Kept in memory only. What the user writes while VS Code is closed isn't seen, so one kept for later could reopen the wrong Step.
+ * The Step finished last in each Run, until the next one starts, with what the Agent suggests to go on with. One that is
+ * finished only because the Agent said so can go back in progress. Kept in memory only. What the user writes while VS Code is closed isn't seen, so one kept for later could reopen the wrong Step.
  */
 export class AgentFinishes {
   /** By Run id. */
@@ -48,33 +46,33 @@ export class AgentFinishes {
       if (last && isReported(last)) this.finishes.get(runId)!.advice = advice;
       return run;
     }
-    this.finishes.set(runId, { stepId: position.step.id, session, before: run, advice });
+    this.finishes.set(runId, { stepId: position.step.id, undo: { session, before: run }, advice });
     return finishStep(run, workflow, position.step.id, "done");
   }
 
-  /** Ends the Step in progress because the user says so, which nothing they write undoes. */
+  /** Ends the Step in progress because the user says so, which nothing they write undoes. The Agent may still suggest how to go on. */
   endByUser(runId: string, run: WorkflowRun, workflow: Workflow, stepId: string, state: EndState): WorkflowRun {
     const ended = finishStep(run, workflow, stepId, state);
-    if (ended !== run) this.settle(runId);
+    if (ended !== run) this.finishes.set(runId, { stepId });
     return ended;
   }
 
   /** The user agrees that the Step is finished. Yields it, unless a message couldn't reopen it anyway. */
   confirm(runId: string, run: WorkflowRun, workflow: Workflow): Step | undefined {
     const step = this.reopenableByMessage(runId, run, workflow);
-    if (step) this.finishes.get(runId)!.confirmed = true;
+    if (step) delete this.finishes.get(runId)!.undo;
     return step;
   }
 
   /** The Step that can go back in progress, at least by its button. Undefined when there is none, also because the Run has gone on in another way. */
   reopenable(runId: string, run: WorkflowRun, workflow: Workflow): Step | undefined {
-    if (this.finishes.get(runId)?.confirmed) return undefined;
+    if (!this.finishes.get(runId)?.undo) return undefined;
     // Another Run may have taken the session.
     if (positionOf(run, workflow).at === "end" && this.sessionOf(runId) === undefined) return undefined;
     return this.lastFinished(runId, run, workflow);
   }
 
-  /** The Step that the Agent has reported last, unless the Run has gone on since. */
+  /** The Step finished last, unless the Run has gone on since. */
   private lastFinished(runId: string, run: WorkflowRun, workflow: Workflow): Step | undefined {
     const step = workflow.steps.find(({ id }) => id === this.finishes.get(runId)?.stepId);
     if (!step || run.steps[step.id] !== "done") return undefined;
@@ -88,7 +86,7 @@ export class AgentFinishes {
    * what is written there is about something else.
    */
   reopenableByMessage(runId: string, run: WorkflowRun, workflow: Workflow): Step | undefined {
-    const session = this.finishes.get(runId)?.session;
+    const session = this.finishes.get(runId)?.undo?.session;
     return session !== undefined && session === this.sessionOf(runId) ? this.reopenable(runId, run, workflow) : undefined;
   }
 
@@ -107,7 +105,7 @@ export class AgentFinishes {
   reopen(runId: string, run: WorkflowRun, workflow: Workflow, stepId?: string): WorkflowRun {
     const step = this.reopenable(runId, run, workflow);
     if (!step || (stepId ?? step.id) !== step.id) return run;
-    const { steps, paths } = this.finishes.get(runId)!.before;
+    const { steps, paths } = this.finishes.get(runId)!.undo!.before;
     this.finishes.delete(runId);
     const reopened = { ...run, steps, paths };
     if (!paths) delete reopened.paths;
@@ -128,6 +126,12 @@ export class AgentFinishes {
     if (position.at === "step" && position.step.skill === skill) {
       this.settle(runId);
       return run;
+    }
+    if (position.at === "branch" && startedBy === "agent") {
+      // It counts once the user has chosen a path, but the Agent has gone on by itself.
+      const ahead = reachableFrom(position.step, workflow.steps);
+      const finish = this.finishes.get(runId);
+      if (workflow.steps.some((step) => step !== position.step && step.skill === skill && ahead.has(step.id))) delete finish?.advice;
     }
     const suggested = startedBy === "user" ? this.suggested(runId, run, workflow)?.step : undefined;
     if (position.at === "branch" && suggested && suggested.skill === skill) {

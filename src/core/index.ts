@@ -488,27 +488,16 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       }),
     );
 
-  /** Takes a path at a branch, and goes on along it as far as the Agent already has. */
-  const takePath = (runId: string, run: WorkflowRun, workflow: Workflow, from: string, to: string): WorkflowRun => {
-    const chosen = choosePath(run, workflow, from, to);
-    if (chosen === run) return run;
-    const held = heldSkills.get(runId) ?? [];
-    heldSkills.delete(runId);
-    return held.reduce((moved, skill) => finishes.followSkill(runId, moved, workflow, skill, "agent"), chosen);
-  };
-
   /** Goes on as the Agent suggests: does nothing if it no longer suggests this Step. */
   const followSuggestion = async (runId: string, stepId: string): Promise<void> => {
     let accepted = false;
     await beforeNextEvent(() =>
       updateRun(runId, (run, workflow) => {
-        const isSuggested = (at: WorkflowRun) => finishes.suggested(runId, at, workflow)?.step.id === stepId;
-        if (!isSuggested(run)) return run;
-        const { at, step } = positionOf(run, workflow);
-        const moved = at === "branch" ? takePath(runId, run, workflow, step.id, stepId) : run;
-        // The Agent may have started it by itself while the Run waited at the branch.
-        accepted = isSuggested(moved);
-        return moved;
+        accepted = finishes.suggested(runId, run, workflow)?.step.id === stepId;
+        if (!accepted) return run;
+        // What the Agent started before it suggested this was part of the finished Step.
+        heldSkills.delete(runId);
+        return choosePath(run, workflow, positionOf(run, workflow).step.id, stepId);
       }),
     );
     if (accepted) await starts.startSkill(runId, stepId, { anew: false });
@@ -741,7 +730,13 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
           case "sendAnswers":
             return viewed.runId === undefined ? undefined : sendAnswers(viewed.runId, message.roundId, message.answers);
           case "choosePath":
-            return updateRun(message.runId, (run, workflow) => takePath(message.runId, run, workflow, message.from, message.to));
+            return updateRun(message.runId, (run, workflow) => {
+              const chosen = choosePath(run, workflow, message.from, message.to);
+              if (chosen === run) return run;
+              const held = heldSkills.get(message.runId) ?? [];
+              heldSkills.delete(message.runId);
+              return held.reduce((moved, skill) => finishes.followSkill(message.runId, moved, workflow, skill, "agent"), chosen);
+            });
         }
       };
 

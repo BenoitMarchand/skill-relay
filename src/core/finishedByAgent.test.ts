@@ -607,12 +607,51 @@ describe("The Agent suggests how to go on", () => {
     expect(started).toMatchObject([{ name: "code-review" }]);
   });
 
-  test("a click starts nothing when the Agent has started the suggested Step before", async () => {
-    const { agentStarts, accept, started, steps } = await atBranch();
+  test("at a branch, it disappears when the Agent starts a Step on one of the paths, and that Step counts once the path is chosen", async () => {
+    for (const [skill, label, reached] of [
+      ["code-review", "Bug is fixed", AT_REVIEW],
+      ["tdd", "Code is too hard to test", { diagnose: "done", "improve-architecture": "skipped", tdd: "in progress" }],
+    ] as const) {
+      const { agentStarts, shown, click, steps, buttonsOf } = await atBranch();
+      await agentStarts(skill);
+      expect(shown().suggestion).toBeUndefined();
+      expect(buttonsOf("diagnose")).toContain(NOT_FINISHED);
+      await click("diagnose", label);
+      expect(steps()).toEqual(reached);
+    }
+  });
+
+  test("a Skill that the Agent ran before it reported again was part of the Step, so a click starts the suggested one", async () => {
+    const { agentStarts, says, accept, started, steps } = await atBranch();
     await agentStarts("code-review");
+    await says(reportOf("diagnose", TO_REVIEW));
     await accept();
     expect(steps()).toEqual(AT_REVIEW);
-    expect(started).toEqual([]);
+    expect(started).toMatchObject([{ name: "code-review" }]);
+  });
+
+  test("a report on a Step that the user has just ended brings the suggestion, but the Step stays done", async () => {
+    const ends: ((run: Awaited<ReturnType<typeof openRun>>) => Promise<void>)[] = [
+      ({ click }) => click("implement", "Mark Done"),
+      async ({ command, says }) => {
+        await command("done");
+        await says("Done");
+      },
+    ];
+    for (const end of ends) {
+      const run = await openRun();
+      await end(run);
+      expect(run.shown().suggestion).toBeUndefined();
+      await run.says(reportOf("implement"));
+      expect(run.shown().suggestion?.title).toBe("Write the pull request");
+      expect(run.buttonsOf("implement")).toEqual([]);
+      await run.writes();
+      expect(run.steps()).toEqual(AFTER_IMPLEMENT);
+      await run.types("pr");
+      // An old report must not recommend a Step that is under way.
+      await run.says(reportOf("implement"));
+      expect(run.shown().suggestion).toBeUndefined();
+    }
   });
 
   test("typing the suggested Skill accepts it", async () => {
