@@ -59,3 +59,4 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 - **The webview's start form:** `src/webview/startForm.test.ts` for what it decides, and `main.test.tsx` for the page itself, in a simulated browser (jsdom). Both use the states that a real Core posts.
 - **The rest of the webview, and the shell,** have no tests of their own, so keep decisions out of them.
 - **Sessions with the real thing:** `npm run check-vscode` runs the Core and the Adapter in a real VS Code with real Claude Code. `docs/releasing.md` says when to run it.
+- **The Agent's reports at the end of a Step:** `npm run check-reports` counts how reliably real Claude Code follows the instruction in `src/core/nextStep.ts`. What the script counts is tested in `scripts/check-reports/judge.test.ts`. Nothing in the extension uses the instruction yet (#77).

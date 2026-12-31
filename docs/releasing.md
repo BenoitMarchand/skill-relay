@@ -52,3 +52,12 @@ Before a release, and whenever Claude Code changes how it keeps its sessions, ru
 4. Push the tag: `git push origin v<version>`.
 
 Publishing to the Marketplace is not set up yet (#10).
+
+## Trying out the Agent's reports
+
+Run `npm run check-reports` after a change to the instruction in `src/core/nextStep.ts`, before a release that holds such a change, and when a new Claude Code version or model seems to report worse. It goes through short examples with real Claude Code in temporary folders, and counts how often it reports the end of a Step when it should, not at all, or too early (`docs/adr/0003-agent-reports-end-of-step.md`). It takes a minute or two and uses some of your plan, so neither `npm test` nor CI runs it. Your own settings and Skills are left out.
+
+- `npm run check-reports -- --model sonnet --times 3` tries another model than Claude Code's default, and goes through everything three times. One round is few replies, so repeat it before you trust a small difference.
+- `--only "long"` goes through the examples with that in their title. It gives no verdict.
+
+Each run keeps its counts and every reply in a file of its own in `.scratch/`, which you can delete. Read those that weren't correct before you change the instruction: the example may be at fault.

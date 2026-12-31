@@ -3,11 +3,11 @@
 // little of your plan, so it is never run by the tests or CI.
 import { spawn } from "node:child_process";
 import console from "node:console";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { claudeEnv, configDir, deleteFolders, makeTemporaryFolder, transcriptsOf } from "./realClaude.mjs";
 
 const MODEL = "haiku";
 /** Long enough to answer whether the folder is to be trusted. */
@@ -18,11 +18,8 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
   process.exit(1);
 }
 
-const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-const project = realpathSync.native(mkdtempSync(join(tmpdir(), "skill-relay-check-")));
-const transcriptsDir = join(configDir, "projects", project.replace(/[^a-zA-Z0-9]/g, "-"));
-// Started from within Claude Code, it would take itself for a part of that session.
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name === "CLAUDE_CONFIG_DIR" || !/^CLAUDE/.test(name)));
+const project = makeTemporaryFolder();
+const transcriptsDir = transcriptsOf(project);
 
 /** What closing a terminal does to the processes in it. Windows has no such signal, and ends them at once. */
 const END = process.platform === "win32" ? "SIGKILL" : "SIGHUP";
@@ -69,7 +66,7 @@ async function converse(args) {
   const repliesBefore = countReplies();
   const known = notes().map(({ pid }) => pid);
   // Through a shell, which finds `claude` whether it is a program or a script. Nothing in here comes from the user.
-  const child = spawn(`claude ${args}`, { cwd: project, env, shell: true, stdio: "inherit" });
+  const child = spawn(`claude ${args}`, { cwd: project, env: claudeEnv, shell: true, stdio: "inherit" });
   let ended = false;
   child.on("exit", () => (ended = true));
   let note;
@@ -104,14 +101,7 @@ try {
 } catch (error) {
   report.push(error.message);
 } finally {
-  // Both were made for this check alone.
-  for (const folder of [project, transcriptsDir]) {
-    try {
-      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    } catch (error) {
-      report.push(`Could not delete ${folder}: ${error.message}`);
-    }
-  }
+  report.push(...deleteFolders([project, transcriptsDir]));
 }
 console.log(report.join("\n"));
 console.log(works ? "Resuming works: the session keeps its id and its transcript." : "RESUMING DOES NOT WORK as Skill Relay needs it.");

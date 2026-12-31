@@ -1,3 +1,4 @@
+import { findBlock } from "./fencedBlock";
 import type { AgentEvent, AgentInstructions, FromView, LaunchResult } from "./index";
 import type { Workflow } from "./skillPack";
 import type { UsablePack } from "./skillPacks";
@@ -39,7 +40,6 @@ interface Choice {
 }
 
 const BLOCK = "skill-relay-recommendation";
-const BLOCK_PATTERN = new RegExp(`^ {0,3}\`\`\`${BLOCK}[ \\t]*\\r?\\n([^]*?)^ {0,3}\`\`\``, "m");
 
 /** Tells any Agent how to recommend one of these Workflows, in a reply that can be read back. */
 export function recommenderInstructions(workflows: Workflow[]): AgentInstructions {
@@ -82,9 +82,8 @@ End your reply with exactly one block like this, which Skill Relay reads:
 
 /** The recommended Workflow, then the alternatives. Undefined without a block, null when it can't be made sense of. */
 function readChoices(message: string, workflows: Workflow[]): Choice[] | null | undefined {
-  const content = BLOCK_PATTERN.exec(message)?.[1];
-  // Such as a block that never ends.
-  if (content === undefined) return message.includes(`\`\`\`${BLOCK}`) ? null : undefined;
+  const content = findBlock(message, BLOCK);
+  if (typeof content !== "string") return content;
   let root: unknown;
   try {
     root = JSON.parse(content);
