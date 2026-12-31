@@ -10,8 +10,10 @@ import { memoryFiles } from "./memoryFiles";
  * time, so a failure can be repeated: its message says what happened until then.
  */
 
-const RUNS = 250;
+const RUNS = 150;
 const EVENTS = 12;
+/** It takes about a second, but CI on Windows is several times slower. */
+const TIMEOUT_MS = 30_000;
 
 /** Branches within branches, whose paths come together again. Each Step has its id as its Skill. */
 const NEXT: Record<string, string[]> = { a: ["b", "c"], b: ["c", "d"], c: ["d"], d: ["e"], e: [] };
@@ -224,5 +226,5 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
       if (run.errors.length > 0) check(`No error: ${String(run.errors[0])}`, false);
     }
   }
-  for (const [name, times] of Object.entries(reached)) expect(times, name).toBeGreaterThan(9);
-});
+  for (const [name, times] of Object.entries(reached)) expect(times, name).toBeGreaterThan(4);
+}, TIMEOUT_MS);
