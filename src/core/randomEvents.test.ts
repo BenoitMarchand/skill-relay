@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { fakeAdapter } from "./fakeAdapter";
@@ -11,7 +11,7 @@ import { memoryFiles } from "./memoryFiles";
  */
 
 /** `npm run check-random` sets these, to go through more. */
-const { RANDOM_FIRST = "1", RANDOM_RUNS = "150" } = process.env;
+const { RANDOM_FIRST = "1", RANDOM_RUNS = "150", RANDOM_REACHED } = process.env;
 const FIRST = Number(RANDOM_FIRST);
 const RUNS = Number(RANDOM_RUNS);
 const EVENTS = 12;
@@ -266,5 +266,7 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
       if (run.errors.length > 0) check(`No error: ${String(run.errors[0])}`, false);
     }
   }
-  for (const [name, times] of Object.entries(reached)) expect(times, name).toBeGreaterThan(4);
+  // `npm run check-random` adds them up over its processes.
+  if (RANDOM_REACHED) writeFileSync(RANDOM_REACHED, JSON.stringify(reached));
+  else for (const [name, times] of Object.entries(reached)) expect(times, name).toBeGreaterThan(4);
 }, TIMEOUT_MS);

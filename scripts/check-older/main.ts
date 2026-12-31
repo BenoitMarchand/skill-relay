@@ -30,7 +30,10 @@ const RUN_FILE = ".skill-relay/runs/run.yaml";
 interface SavedRun {
   steps: Record<string, string>;
   extraSteps?: { id: string; after: string; state: string }[];
+  fromLater?: unknown;
 }
+/** Stands for what a version to come may add to the file. */
+const FROM_LATER = { note: "Keep me" };
 
 /** VS Code with this version, on these files. */
 async function open({ createCore }: Version, files: Record<string, string>) {
@@ -62,7 +65,7 @@ async function open({ createCore }: Version, files: Record<string, string>) {
     edges: () => (state?.kind === "workflows" ? state.graph.edges : []),
     suggestion: () => (state?.kind === "workflows" ? state.suggestion?.actions[0].message : undefined),
     buttons: () => (state?.kind === "workflows" ? state.graph.nodes.flatMap(({ actions }) => actions?.map(({ message }) => message) ?? []) : []),
-    receive: (message: FromView) => view.receive(message),
+    receive: (message: FromView) => view.receive(message).catch((error) => void errors.push(error)),
     types: (name: string) =>
       send({ type: "userMessage", session: "s0", startsSkill: true }, { type: "skillStarted", skill: { name }, startedBy: "user", session: "s0" }),
     reports: (finished: string, next: object) =>
@@ -84,19 +87,29 @@ function numbersFrom(seed: number) {
   };
 }
 
+/** Whether this version shows the extra Steps of a Run, rather than only keeping them in its file. */
+export async function knowsExtraSteps(version: Version): Promise<boolean> {
+  const extraSteps = [{ id: "b-extra-1", skill: "b", after: "a", state: "in progress", reason: "Why" }];
+  const run = { workflow: "w", startedAt: "2026-12-01T10:00:00Z", steps: { a: "done", b: "in progress" }, extraSteps };
+  const view = await open(version, { [RUN_FILE]: JSON.stringify(run) });
+  if (view.nodes().length === 0) throw new Error(`The version can't open a Run with an extra Step: ${view.problem()}`);
+  return view.nodes().some(({ id }) => id === "b-extra-1");
+}
+
 /**
  * Goes through Runs whose file two versions take turns with, as teammates do. Yields what went wrong, one for each Run, and how
  * often what matters came up. The older version only gets what every version knows: clicks and typed Skills.
  */
-export async function takeTurns(older: Version, newer: Version, runs: number): Promise<{ problems: string[]; reached: Reached }> {
+export async function takeTurns(older: Version, newer: Version, runs: number): Promise<{ problems: string[]; reached: Reached; olderKnows: boolean }> {
   const problems: string[] = [];
+  const olderKnows = await knowsExtraSteps(older);
   const reached: Reached = { olderOpened: 0, olderChanged: 0, olderSawExtra: 0, olderChangedWithExtra: 0, extraWasUnderWay: 0, olderWentBackToItsPlace: 0 };
 
   for (let seed = 1; seed <= runs; seed++) {
     const random = numbersFrom(seed);
     const pick = <T>(from: T[]): T => from[random(from.length)];
     const files: Record<string, string> = {
-      [RUN_FILE]: JSON.stringify({ workflow: "w", startedAt: "2026-12-01T10:00:00Z", steps: { a: "in progress" } }),
+      [RUN_FILE]: JSON.stringify({ workflow: "w", startedAt: "2026-12-01T10:00:00Z", steps: { a: "in progress" }, fromLater: FROM_LATER }),
       ".skill-relay/local/sessions.json": JSON.stringify({ run: "s0" }),
     };
     const saved = () => parseYaml(files[RUN_FILE]) as SavedRun;
@@ -106,7 +119,7 @@ export async function takeTurns(older: Version, newer: Version, runs: number): P
       if (!holds) problem ??= `${what}\n  Run ${seed}: ${happened.join(" | ")}\n  File: ${JSON.stringify(saved())}`;
     };
 
-    /** What the newer version shows must make sense, whatever the older one has made of the file. */
+    /** What a version that knows extra Steps shows must make sense, whatever the other one has made of the file. */
     const checkShown = (view: Awaited<ReturnType<typeof open>>) => {
       const nodes = view.nodes();
       const stateOf = (id: string) => nodes.find((node) => node.id === id)?.state;
@@ -132,6 +145,8 @@ export async function takeTurns(older: Version, newer: Version, runs: number): P
         reached.olderOpened++;
         if (extras.length > 0) reached.olderSawExtra++;
         if (underWay) reached.extraWasUnderWay++;
+      }
+      if (isOlder && !olderKnows) {
         const planned = view.nodes().filter(({ id }) => STEPS.includes(id));
         check("The older version shows the states that the file holds", planned.every(({ id, state }) => state === before.steps[id]));
       } else checkShown(view);
@@ -161,21 +176,23 @@ export async function takeTurns(older: Version, newer: Version, runs: number): P
             await view.receive(suggestion);
           }
         }
-        if (!isOlder) checkShown(view);
+        if (!isOlder || olderKnows) checkShown(view);
       }
       check(`No error: ${String(view.errors[0])}`, view.errors.length === 0);
 
       const after = saved();
+      check("What a later version added is kept", JSON.stringify(after.fromLater) === JSON.stringify(FROM_LATER));
       if (!isOlder || JSON.stringify(after.steps) === JSON.stringify(before.steps)) continue;
       reached.olderChanged++;
       if (extras.length > 0) reached.olderChangedWithExtra++;
       if (underWay && after.steps[underWay.after] === "in progress") reached.olderWentBackToItsPlace++;
-      check("The older version keeps what it doesn't know", JSON.stringify(after.extraSteps) === JSON.stringify(before.extraSteps));
+      if (!olderKnows) check("The older version keeps the extra Steps", JSON.stringify(after.extraSteps) === JSON.stringify(before.extraSteps));
     }
     if (problem) problems.push(problem);
   }
-  return { problems, reached };
+  return { problems, reached, olderKnows };
 }
 
-/** The cases that came up too rarely to tell anything. */
-export const missed = (reached: Reached): string[] => Object.entries(reached).flatMap(([name, times]) => (times < 5 ? [`${name}: ${times}`] : []));
+/** The cases that came up too rarely to tell anything. One that knows extra Steps takes them away itself when it goes back. */
+export const missed = (reached: Reached, olderKnows: boolean): string[] =>
+  Object.entries(reached).flatMap(([name, times]) => (times < 5 && !(olderKnows && name === "olderWentBackToItsPlace") ? [`${name}: ${times}`] : []));

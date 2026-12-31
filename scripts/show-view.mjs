@@ -60,13 +60,16 @@ async function draw(folder) {
   const work = mkdtempSync(join(tmpdir(), "skill-relay-view-"));
   try {
     const common = { bundle: true, logLevel: "warning" };
-    await Promise.all([
+    // Both have to be over before the folder is deleted, also when one fails.
+    const builds = await Promise.allSettled([
       esbuild.build({ ...common, entryPoints: [join(folder, "scripts/show-view/scenes.ts")], outfile: join(work, "scenes.cjs"), platform: "node", format: "cjs" }),
       esbuild.build({
         ...common, entryPoints: [join(folder, "src/webview/main.tsx")], outfile: join(work, "webview.js"), platform: "browser", format: "iife", target: "es2022",
         jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
       }),
     ]);
+    const failed = builds.find(({ status }) => status === "rejected");
+    if (failed) throw failed.reason;
     const { scenes, playScene } = createRequire(import.meta.url)(join(work, "scenes.cjs"));
     if (!Object.hasOwn(scenes, name)) {
       console.log(`Name a scene: ${Object.keys(scenes).join(", ")}`);

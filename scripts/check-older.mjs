@@ -24,16 +24,16 @@ async function load(entryPoint, name) {
   }
 }
 
-const { problems, reached, missing } = await withVersion(ref, async (folder) => {
+const { problems, reached, olderKnows, missing } = await withVersion(ref, async (folder) => {
   const [{ takeTurns, missed }, newer, older] = await Promise.all([
     load("scripts/check-older/main.ts", "main"),
     load("src/core/index.ts", "newer"),
     load(join(folder, "src/core/index.ts"), "older"),
   ]);
   const result = await takeTurns(older, newer, RUNS);
-  return { ...result, missing: missed(result.reached) };
+  return { ...result, missing: missed(result.reached, result.olderKnows) };
 });
-console.log(`${RUNS} Runs, taking turns with ${ref}: ${JSON.stringify(reached)}`);
+console.log(`${RUNS} Runs, taking turns with ${ref}, which ${olderKnows ? "knows extra Steps too" : "doesn't know extra Steps"}: ${JSON.stringify(reached)}`);
 for (const problem of problems.slice(0, 5)) console.log(`\n${problem}`);
 if (missing.length > 0) console.log(`\nCame up too rarely to tell anything: ${missing.join(", ")}`);
 const passed = problems.length === 0 && missing.length === 0;

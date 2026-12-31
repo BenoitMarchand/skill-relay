@@ -16,7 +16,7 @@
    Once the last review leaves nothing to fix, run `npm run needs-check-vscode`. When it says so, run `npm run check-vscode` (see Releasing). A new file that decides which Session, terminal or Step something belongs to goes on the list in `scripts/needs-check-vscode.mjs`.
 
    - When it lists a file in `src/core`, run `npm run check-random` too: 5000 random Runs, where `npm test` goes through 150.
-   - When the change touches what a Run's file holds or how it is read, run `npm run check-older`: the last release and this version take turns with the files of random Runs. `npm run check-older -- origin/develop` does so with another version.
+   - When the change touches what a Run's file holds or how it is read, run `npm run check-older`: the last release and this version take turns with the files of random Runs. `npm run check-older -- origin/develop` does so with another version. One that knows extra Steps itself is checked by what it shows.
 
    To retry only the last phase of `check-vscode`, such as after a mistake in the check itself, run `npm run check-vscode -- 4`. Only a full run counts.
 
