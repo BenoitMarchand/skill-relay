@@ -10,7 +10,7 @@ import { isAbout, readNextStep } from "./nextStep";
 import { Notices } from "./notices";
 import { OpenRounds, type SentTo, type RoundView } from "./openRounds";
 import { toSavedAnswers } from "./questionRound";
-import { Recommendations, recommenderInstructions, type RequestView } from "./recommendation";
+import { Recommendations, recommenderInstructions, type RecommendedOption, type RequestView } from "./recommendation";
 import { ANSWER_FILE, numberedFile, PROGRESS_FILE, ProgressFiles, RUNS_FILE } from "./progressFiles";
 import { listOutcomes, listProgress, listUnfinished, PROGRESS_SKILL, progressInstructions } from "./progressList";
 import { listRuns, type RunSummary } from "./runList";
@@ -185,6 +185,8 @@ export type ViewState = {
       request?: RequestView;
       /** What the user should know or do now. */
       hint?: string;
+      /** The Step that the Agent would go on with. The usual actions stay available next to it. */
+      suggestion?: RecommendedOption;
       /** The Question Round to answer in this Run. */
       round?: RoundView;
       /** What became of something meant for the Agent, when the user has to do something about it. */
@@ -223,6 +225,8 @@ export type FromView =
   | { type: "startSkill"; runId: string; stepId: string }
   /** Like `startSkill`, but gives the Run a new session, whatever became of the one it has. */
   | { type: "startInNewSession"; runId: string; stepId: string }
+  /** Starts the Step that the Agent suggests, if it still does. */
+  | { type: "followSuggestion"; runId: string; stepId: string }
   | { type: "choosePath"; runId: string; from: string; to: string }
   /** One Answer per card, in the same order. Blank ones are left out. */
   | { type: "sendAnswers"; roundId: string; answers: string[] };
@@ -464,7 +468,7 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     const report = endsTurn && matched?.ok && pack && readNextStep(text, matched.workflow, pack);
     if (!report) return;
     await beforeNextEvent(() =>
-      updateRun(runId, (run, workflow) => finishes.finish(runId, run, workflow, session, (step) => isAbout(report, step, workflow, pack))),
+      updateRun(runId, (run, workflow) => finishes.finish(runId, run, workflow, session, (step) => isAbout(report, step, workflow, pack), report.advice)),
     );
   };
 
@@ -483,6 +487,21 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         return reopened;
       }),
     );
+
+  /** Goes on as the Agent suggests: does nothing if it no longer suggests this Step. */
+  const followSuggestion = async (runId: string, stepId: string): Promise<void> => {
+    let accepted = false;
+    await beforeNextEvent(() =>
+      updateRun(runId, (run, workflow) => {
+        accepted = finishes.suggested(runId, run, workflow)?.step.id === stepId;
+        if (!accepted) return run;
+        // What the Agent started before it suggested this was part of the finished Step.
+        heldSkills.delete(runId);
+        return choosePath(run, workflow, positionOf(run, workflow).step.id, stepId);
+      }),
+    );
+    if (accepted) await starts.startSkill(runId, stepId, { anew: false });
+  };
 
   /** The user has written in this session, and not to start a Skill. */
   const reopenIn = async (session: string): Promise<void> => {
@@ -619,7 +638,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
               viewed.runId!,
               run,
               workflow,
-              { name: adapter.name, hasSession: starts.sessionOf(viewed.runId!) !== undefined, finished: finishes.reopenable(viewed.runId!, run, workflow)?.id },
+              {
+                name: adapter.name,
+                hasSession: starts.sessionOf(viewed.runId!) !== undefined,
+                finished: finishes.reopenable(viewed.runId!, run, workflow)?.id,
+                suggested: finishes.suggested(viewed.runId!, run, workflow),
+              },
               translate,
             ),
             ...(round && { round }),
@@ -701,6 +725,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             return starts.startSkill(message.runId, message.stepId, { anew: false });
           case "startInNewSession":
             return starts.startSkill(message.runId, message.stepId, { anew: true });
+          case "followSuggestion":
+            return followSuggestion(message.runId, message.stepId);
           case "sendAnswers":
             return viewed.runId === undefined ? undefined : sendAnswers(viewed.runId, message.roundId, message.answers);
           case "choosePath":

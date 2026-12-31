@@ -25,10 +25,13 @@ async function openRun({
   run = { workflow: "build-ticket", steps: { implement: "in progress" } } as object,
   other = undefined as object | undefined,
   linked = true,
+  /** The manifest of the repo's own Skill Pack `own`. */
+  pack = undefined as object | undefined,
 } = {}) {
   const files: Record<string, string> = {
     [pathOf("run")]: JSON.stringify({ startedAt: "2026-12-01T10:00:00Z", ...run }),
     ...(other && { [pathOf("other")]: JSON.stringify({ startedAt: "2026-12-02T10:00:00Z", ...other }) }),
+    ...(pack && { ".skill-relay/packs/own.yaml": JSON.stringify(pack) }),
     ...(linked && { ".skill-relay/local/sessions.json": JSON.stringify({ run: "s1" }) }),
   };
   const agent = {
@@ -42,7 +45,7 @@ async function openRun({
   const load = async () => {
     const core = createCore({
       adapter: fakeAdapter({
-        listSkills: async () => ["implement", "pr", "retro", "tdd", "to-tickets", "diagnosing-bugs", "code-review"].map(fromPlugin),
+        listSkills: async () => ["implement", "pr", "retro", "tdd", "improve-codebase-architecture", "to-tickets", "diagnosing-bugs", "code-review"].map(fromPlugin),
         followSession: (listener) => ((emit = listener), () => {}),
         startNew: async ({ name }, work) => (started.push({ name, work }), agent.startNew()),
         continueSession: async (session, { name }, work) => (started.push({ name, work, session }), agent.continueSession(session)),
@@ -55,6 +58,7 @@ async function openRun({
       keepRunsOutOfGit: false,
     });
     core.followAgent((error) => errors.push(error));
+    await core.loadSkillPacks();
     await core.loadRuns();
     return core;
   };
@@ -102,6 +106,12 @@ async function openRun({
       const action = shown().graph.nodes.find(({ id }) => id === stepId)?.actions?.find((one) => one.label === label);
       if (!action) throw new Error(`${stepId} has no button "${label}", only: ${buttonsOf(stepId).join(", ")}`);
       await view.receive(action.message);
+    },
+    /** Follows the suggestion that is shown. */
+    accept: async () => {
+      const { suggestion } = shown();
+      if (!suggestion) throw new Error("No suggestion is shown");
+      await view.receive(suggestion.actions[0].message);
     },
     /** The sessions that something for no Run may use. */
     freeSessions: async (...sessions: string[]) => {
@@ -546,6 +556,252 @@ describe("The Agent finishes the last Step", () => {
       await run.says(reportOf("retro"));
       expect([run.steps(), run.steps("other")]).toEqual([ALL_DONE, AT_START]);
     }
+  });
+});
+
+describe("The Agent suggests how to go on", () => {
+  test("the next Step is recommended with the reason, and one click starts it", async () => {
+    const { says, shown, accept, started, steps, buttonsOf } = await openRun();
+    expect(shown().suggestion).toBeUndefined();
+    await says(reportOf("implement"));
+    expect(shown().suggestion).toMatchObject({ badge: "Recommended", title: "Write the pull request", reason: "The tests pass." });
+    expect(shown().suggestion?.actions.map(({ label }) => label)).toEqual(["Start in Fake Agent"]);
+    expect(buttonsOf("pr")).toEqual(["Start in Fake Agent", "Mark Done", "Skip"]);
+    expect(started).toEqual([]);
+    await accept();
+    expect(started).toMatchObject([{ name: "pr", session: "s1" }]);
+    expect(steps()).toEqual(AFTER_IMPLEMENT);
+  });
+
+  const TO_REVIEW = { next: "code-review", reason: "It is fixed." };
+  const AT_REVIEW = { diagnose: "done", "code-review": "in progress" };
+  const atBranch = async (...given: Parameters<typeof openRun>) => {
+    const run = await openRun({ run: BUG_FIX, ...given[0] });
+    await run.says(reportOf("diagnose", TO_REVIEW));
+    expect(run.shown().suggestion).toMatchObject({ title: "Review the code", reason: "It is fixed." });
+    return run;
+  };
+
+  test("at a branch, the same click chooses the path and starts its Step", async () => {
+    const { accept, started, steps, paths } = await atBranch();
+    expect([steps(), paths()]).toEqual([{ diagnose: "done" }, undefined]);
+    await accept();
+    expect([steps(), paths()]).toEqual([AT_REVIEW, { diagnose: "code-review" }]);
+    expect(started).toMatchObject([{ name: "code-review", session: "s1" }]);
+  });
+
+  test("at a branch, another path can be taken instead, which ends the suggestion", async () => {
+    const { click, shown, started } = await atBranch();
+    await click("diagnose", "Code is too hard to test");
+    expect(shown().suggestion).toBeUndefined();
+    await click("improve-architecture", "Start in Fake Agent");
+    expect(started).toMatchObject([{ name: "improve-codebase-architecture" }]);
+  });
+
+  test("a suggested path that the user chose by its own button can still be started from the suggestion", async () => {
+    const { click, accept, started, steps } = await atBranch();
+    await click("diagnose", "Bug is fixed");
+    expect(started).toEqual([]);
+    await accept();
+    expect(steps()).toEqual(AT_REVIEW);
+    expect(started).toMatchObject([{ name: "code-review" }]);
+  });
+
+  test("at a branch, it disappears when the Agent starts a Step on one of the paths, and that Step counts once the path is chosen", async () => {
+    for (const [skill, label, reached] of [
+      ["code-review", "Bug is fixed", AT_REVIEW],
+      ["tdd", "Code is too hard to test", { diagnose: "done", "improve-architecture": "skipped", tdd: "in progress" }],
+    ] as const) {
+      const { agentStarts, shown, click, steps, buttonsOf } = await atBranch();
+      await agentStarts(skill);
+      expect(shown().suggestion).toBeUndefined();
+      expect(buttonsOf("diagnose")).toContain(NOT_FINISHED);
+      await click("diagnose", label);
+      expect(steps()).toEqual(reached);
+    }
+  });
+
+  test("a Skill that the Agent ran before it reported again was part of the Step, so a click starts the suggested one", async () => {
+    const { agentStarts, says, accept, started, steps } = await atBranch();
+    await agentStarts("code-review");
+    await says(reportOf("diagnose", TO_REVIEW));
+    await accept();
+    expect(steps()).toEqual(AT_REVIEW);
+    expect(started).toMatchObject([{ name: "code-review" }]);
+  });
+
+  test("a report on a Step that the user has just ended brings the suggestion, but the Step stays done", async () => {
+    const ends: ((run: Awaited<ReturnType<typeof openRun>>) => Promise<void>)[] = [
+      ({ click }) => click("implement", "Mark Done"),
+      async ({ command, says }) => {
+        await command("done");
+        await says("Done");
+      },
+    ];
+    for (const end of ends) {
+      const run = await openRun();
+      await end(run);
+      expect(run.shown().suggestion).toBeUndefined();
+      await run.says(reportOf("implement"));
+      expect(run.shown().suggestion?.title).toBe("Write the pull request");
+      expect(run.buttonsOf("implement")).toEqual([]);
+      await run.writes();
+      expect(run.steps()).toEqual(AFTER_IMPLEMENT);
+      await run.types("pr");
+      // An old report must not recommend a Step that is under way.
+      await run.says(reportOf("implement"));
+      expect(run.shown().suggestion).toBeUndefined();
+    }
+  });
+
+  test("typing the suggested Skill accepts it", async () => {
+    const next = await openRun();
+    await next.says(reportOf("implement"));
+    await next.types("pr");
+    expect([next.steps(), next.shown().suggestion]).toEqual([AFTER_IMPLEMENT, undefined]);
+    const branch = await atBranch();
+    await branch.types("code-review");
+    expect([branch.steps(), branch.paths(), branch.shown().suggestion]).toEqual([AT_REVIEW, { diagnose: "code-review" }, undefined]);
+  });
+
+  /** Two paths, and the Step before them, run the same Skill. */
+  const SAME_SKILL = {
+    namespace: "mattpocock-skills",
+    skills: ["tdd"],
+    workflows: [
+      {
+        id: "work",
+        title: "Work",
+        steps: [
+          { id: "first", skill: "tdd", next: [{ step: "small", when: "Small" }, { step: "large", when: "Large" }] },
+          { id: "small", skill: "tdd" },
+          { id: "large", skill: "tdd" },
+        ],
+      },
+    ],
+  };
+
+  test("typing the suggested Skill takes the suggested path, also when others or the finished Step run the same one", async () => {
+    const { says, types, steps, paths } = await openRun({ pack: SAME_SKILL, run: { workflow: "own/work", steps: { first: "in progress" } } });
+    await says(reportOf("first", { next: "large", reason: "It is a lot." }));
+    await types("tdd");
+    expect([steps(), paths()]).toEqual([{ first: "done", large: "in progress" }, { first: "large" }]);
+  });
+
+  test("it disappears when the Step is in progress again or the next one starts, and a click that comes too late does nothing", async () => {
+    const goesOn: ((run: Awaited<ReturnType<typeof openRun>>) => Promise<void>)[] = [
+      ({ writes }) => writes(),
+      ({ click }) => click("implement", NOT_FINISHED),
+      ({ types }) => types("implement"),
+      ({ types }) => types("pr"),
+      ({ types }) => types("retro"),
+      ({ agentStarts }) => agentStarts("pr"),
+      ({ click }) => click("pr", "Mark Done"),
+      ({ command }) => command("skip"),
+    ];
+    for (const goOn of goesOn) {
+      const run = await openRun();
+      await run.says(reportOf("implement"));
+      const { message } = run.shown().suggestion!.actions[0];
+      await goOn(run);
+      const after = run.steps();
+      expect(run.shown().suggestion).toBeUndefined();
+      await run.view.receive(message);
+      expect([run.steps(), run.started]).toEqual([after, []]);
+    }
+  });
+
+  test("it comes back with the next report, as that one says", async () => {
+    const { says, writes, shown } = await openRun();
+    await says(reportOf("implement"));
+    await writes();
+    await says(reportOf("implement", { next: "pr", reason: "The title is fixed too." }));
+    expect(shown().suggestion?.reason).toBe("The title is fixed too.");
+  });
+
+  test("a newer report on the same Step replaces it, even without a message in between", async () => {
+    const { says, shown, steps, writes } = await atBranch();
+    await says(reportOf("diagnose", { next: "improve-architecture", reason: "A test in the background failed." }));
+    expect(shown().suggestion).toMatchObject({ title: "Make the code testable", reason: "A test in the background failed." });
+    await says(reportOf("diagnose", {}));
+    expect(shown().suggestion).toBeUndefined();
+    await writes();
+    expect(steps()).toEqual({ diagnose: "in progress" });
+  });
+
+  test("/skill-relay done confirms the Step and leaves the suggestion, which a click or the Skill then follows", async () => {
+    for (const follow of ["accept", "types"] as const) {
+      const run = await atBranch();
+      await run.command("done");
+      await run.says("Done");
+      await run.writes();
+      expect(run.steps()).toEqual({ diagnose: "done" });
+      expect(run.buttonsOf("diagnose")).not.toContain(NOT_FINISHED);
+      expect(run.shown().suggestion?.title).toBe("Review the code");
+      // The Agent reports again after each message.
+      await run.says(reportOf("diagnose", { ...TO_REVIEW, reason: "Still fixed." }));
+      expect(run.shown().suggestion?.reason).toBe("Still fixed.");
+      await (follow === "accept" ? run.accept() : run.types("code-review"));
+      expect(run.steps()).toEqual(AT_REVIEW);
+    }
+  });
+
+  test("it stays after /clear, and is followed in the cleared session", async () => {
+    const { says, clears, accept, started } = await openRun();
+    await says(reportOf("implement"));
+    await clears("s1", "s2");
+    await accept();
+    expect(started).toMatchObject([{ name: "pr", session: "s2" }]);
+  });
+
+  test("once another Run has the session, the Step starts in a new terminal", async () => {
+    const { says, open, command, shown, accept, started } = await openRun({ other: { workflow: "build-ticket", steps: AT_START } });
+    await says(reportOf("implement"));
+    // The older Run is number 1.
+    await command("2");
+    await open("run");
+    expect(shown().suggestion?.actions.map(({ label }) => label)).toEqual(["Start in a new terminal"]);
+    await accept();
+    expect(started.map(({ name, session }) => [name, session])).toEqual([["pr", undefined]]);
+  });
+
+  test("when the start fails, the user is told, and can try again", async () => {
+    const { agent, accept, shown, started, steps } = await atBranch();
+    const { continueSession } = agent;
+    agent.continueSession = () => Promise.reject(new Error("no terminal"));
+    await accept();
+    expect(shown().notice).toBe("code-review could not be started: no terminal");
+    expect(steps()).toEqual(AT_REVIEW);
+    agent.continueSession = continueSession;
+    await accept();
+    expect(shown().notice).toBeUndefined();
+    expect(started).toHaveLength(2);
+  });
+
+  test.each([
+    ["a later Step", reportOf("implement", { next: "retro", reason: "It is open." })],
+    ["an extra Step", reportOf("implement", { extra: "code-review", reason: "It is large." })],
+    ["the end of the Run", reportOf("implement", { end: true, reason: "That was all." })],
+    ["an earlier Step", reportOf("implement", { next: "implement", reason: "Once more." })],
+    ["a Skill outside the Skill Pack", reportOf("implement", { extra: "deploy", reason: "It is ready." })],
+    ["a Step without a reason", reportOf("implement", { next: "pr" })],
+  ])("%s leaves the normal choices without a recommendation", async (_, text) => {
+    const { says, steps, shown, buttonsOf } = await openRun();
+    await says(text);
+    expect(steps()).toEqual(AFTER_IMPLEMENT);
+    expect(shown().suggestion).toBeUndefined();
+    expect(buttonsOf("pr")).toEqual(["Start in Fake Agent", "Mark Done", "Skip"]);
+  });
+
+  test("the Run's file says nothing of a suggestion that wasn't followed", async () => {
+    const { files, click } = await atBranch();
+    await click("diagnose", "Code is too hard to test");
+    expect(parse(files[pathOf("run")])).toEqual({
+      ...BUG_FIX,
+      startedAt: "2026-12-01T10:00:00Z",
+      steps: { diagnose: "done", "improve-architecture": "in progress" },
+      paths: { diagnose: "improve-architecture" },
+    });
   });
 });
 

@@ -1,3 +1,5 @@
+import type { SuggestedStep } from "./agentFinishes";
+import type { RecommendedOption } from "./recommendation";
 import { stepName, type Workflow } from "./skillPack";
 import { ticketUrl } from "./ticket";
 import type { Translate } from "./translate";
@@ -17,6 +19,7 @@ interface AgentOfRun {
   hasSession: boolean;
   /** The id of the Step that it has reported as finished, as long as that can go back in progress. */
   finished?: string;
+  suggested?: SuggestedStep;
 }
 
 export const STATE_LABELS: Record<StepState, string> = { "in progress": "In progress", done: "Done", skipped: "Skipped" };
@@ -29,7 +32,7 @@ export function showProgress(
   workflow: Workflow,
   agent: AgentOfRun,
   translate: Translate,
-): { graph: WorkflowGraph; run: RunProgress; hint?: string } {
+): { graph: WorkflowGraph; run: RunProgress; hint?: string; suggestion?: RecommendedOption } {
   const position = positionOf(run, workflow);
   const hint = hintAt(position, translate);
   const nextOf = new Map(workflow.steps.map(({ id, next }) => [id, next]));
@@ -62,8 +65,21 @@ export function showProgress(
       ...(run.description && { description: run.description }),
     },
     ...(hint && { hint }),
+    ...(agent.suggested && { suggestion: showSuggestion(agent.suggested, runId, agent, translate) }),
   };
 }
+
+function showSuggestion({ step, reason }: SuggestedStep, runId: string, agent: AgentOfRun, translate: Translate): RecommendedOption {
+  return {
+    title: stepName(step, translate),
+    reason,
+    badge: translate("Recommended"),
+    actions: [{ label: startLabel(agent, translate), message: { type: "followSuggestion", runId, stepId: step.id } }],
+  };
+}
+
+const startLabel = ({ name, hasSession }: AgentOfRun, translate: Translate): string =>
+  hasSession ? translate("Start in {0}", name) : translate("Start in a new terminal");
 
 function actionsAt(
   position: Exclude<RunPosition, { at: "end" }>,
@@ -79,9 +95,7 @@ function actionsAt(
     }));
   }
   return [
-    agent.hasSession
-      ? { label: translate("Start in {0}", agent.name), message: { type: "startSkill", runId, stepId: step.id } }
-      : { label: translate("Start in a new terminal"), message: { type: "startInNewSession", runId, stepId: step.id } },
+    { label: startLabel(agent, translate), message: { type: agent.hasSession ? "startSkill" : "startInNewSession", runId, stepId: step.id } },
     { label: translate("Mark Done"), message: { type: "finishStep", runId, stepId: step.id, state: "done" } },
     { label: translate("Skip"), message: { type: "finishStep", runId, stepId: step.id, state: "skipped" } },
   ];
