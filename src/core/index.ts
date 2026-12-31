@@ -493,11 +493,12 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     let accepted = false;
     await beforeNextEvent(() =>
       updateRun(runId, (run, workflow) => {
-        accepted = finishes.suggested(runId, run, workflow)?.step.id === stepId;
-        if (!accepted) return run;
+        const suggested = finishes.suggested(runId, run, workflow);
+        accepted = suggested?.step.id === stepId;
+        if (!suggested || !accepted) return run;
         // What the Agent started before it suggested this was part of the finished Step.
         heldSkills.delete(runId);
-        return choosePath(run, workflow, positionOf(run, workflow).step.id, stepId);
+        return suggested.accepted;
       }),
     );
     if (accepted) await starts.startSkill(runId, stepId, { anew: false });
@@ -568,11 +569,16 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
         recommendations.userWrote(session);
         openRounds.userWrote(session);
         return event.startsSkill ? undefined : reopenIn(session);
-      case "agentMessage":
+      case "agentMessage": {
         if (recommendations.agentWrote(event, packs.workflows)) return refreshAll();
-        if (runId === undefined) return;
-        openRounds.agentWrote(runId, event, packOf(runId)?.questionRound ?? packs.default?.questionRound ?? NO_QUESTIONS);
-        return followReport(runId, event);
+        if (runId !== undefined) {
+          openRounds.agentWrote(runId, event, packOf(runId)?.questionRound ?? packs.default?.questionRound ?? NO_QUESTIONS);
+          return followReport(runId, event);
+        }
+        // The user may have ended the Run just before the Agent suggests an extra Step for it.
+        const ended = starts.lastRunOf(session);
+        return ended === undefined ? undefined : followReport(ended, event);
+      }
     }
   };
 
@@ -618,7 +624,6 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             };
           }
           const { run, workflow } = matched;
-          const graph = layOutWorkflow(workflow, translate);
           const round = openRounds.show(viewed.runId!);
           const notice = notices.get(viewed.runId!);
           const position = positionOf(run, workflow);
@@ -634,7 +639,6 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             kind: "workflows",
             ...summaries,
             ...showProgress(
-              graph,
               viewed.runId!,
               run,
               workflow,

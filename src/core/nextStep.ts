@@ -1,5 +1,5 @@
 import { findBlock } from "./fencedBlock";
-import type { SkillPack, Step, Workflow } from "./skillPack";
+import type { SkillPack, Step, WorkflowOutline } from "./skillPack";
 import { listedName } from "./skillPacks";
 import { isMapping } from "./yamlText";
 
@@ -21,7 +21,7 @@ export const BLOCK = "skill-relay-step";
 const suggestible = ({ skills, setupSkill }: Pick<SkillPack, "skills" | "setupSkill">): string[] => skills.filter((skill) => skill !== setupSkill);
 
 /** Tells any Agent, when a Workflow Run's Session is launched, to report the end of each Step in a reply that can be read back. */
-export function nextStepInstructions({ title, steps }: Workflow, pack: Pick<SkillPack, "skills" | "setupSkill">): string {
+export function nextStepInstructions({ title, steps }: WorkflowOutline, pack: Pick<SkillPack, "skills" | "setupSkill">): string {
   const list = steps.map(({ id, skill, title: name, description, next }) => {
     const about = [name, description].filter(Boolean).join(": ");
     const ways = next.map(({ step, when }) => `\`${step}\`${when ? ` (${when})` : ""}`).join(" or ");
@@ -68,7 +68,7 @@ First say in plain words, in a sentence or two, that the Step is finished, what 
 }
 
 /** Reads the Next Step Suggestion at the end of a reply. Undefined without one, null when it doesn't tell which Step is finished. */
-export function readNextStep(message: string, { steps }: Workflow, pack: SkillPack): NextStepSuggestion | null | undefined {
+export function readNextStep(message: string, { steps }: WorkflowOutline, pack: SkillPack): NextStepSuggestion | null | undefined {
   // The last one, since the reply ends with it.
   const start = [...message.matchAll(new RegExp(`^ {0,3}\`\`\`${BLOCK}`, "gm"))].at(-1)?.index ?? 0;
   const content = findBlock(message.slice(start), BLOCK);
@@ -95,9 +95,14 @@ export function readNextStep(message: string, { steps }: Workflow, pack: SkillPa
   return { finished: root.finished.trim(), ...(isClear && why && { advice: { goOn: ways[0], reason: why } }) };
 }
 
-/** Whether the report is about this Step. The Agent may name it by its Skill, unless that is another Step's id. */
-export function isAbout({ finished }: NextStepSuggestion, step: Step, { steps }: Workflow, pack: SkillPack): boolean {
-  if (steps.some(({ id }) => id === finished)) return step.id === finished;
+/**
+ * Whether the report is about this Step. The Agent may name it by its Skill, unless that is another Step's id. It names an extra
+ * Step by its Skill, or by the Workflow's Step that runs the same one.
+ */
+export function isAbout({ finished }: NextStepSuggestion, step: Step, { steps }: WorkflowOutline, pack: SkillPack): boolean {
+  const named = steps.find(({ id }) => id === finished);
+  const isPlanned = steps.some(({ id }) => id === step.id);
+  if (named) return isPlanned ? step.id === finished : step.skill === named.skill || step.skill === readName(finished, pack);
   return readName(finished, pack) === step.skill;
 }
 

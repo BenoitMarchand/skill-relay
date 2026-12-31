@@ -1,6 +1,6 @@
-import { stepName } from "./skillPack";
+import type { Step } from "./skillPack";
 import type { Translate } from "./translate";
-import { positionOf, type LoadedRun, type MatchedRun, type RunPosition } from "./workflowRun";
+import { nameInRun, positionOf, type LoadedRun, type MatchedRun, type RunPosition } from "./workflowRun";
 
 /** A Workflow Run as the list of Runs shows it. */
 export interface RunSummary {
@@ -27,14 +27,15 @@ export function listRuns(
     if (!matched.ok) return { id, title: id, status: translate("Can't be opened"), state: "unreadable", ...details };
 
     const position = positionOf(matched.run, matched.workflow);
+    const status = statusAt(position, (step) => nameInRun(step, matched.run, matched.workflow, translate), translate);
     const state = position.at === "end" ? "finished" : "unfinished";
-    return { id, title: translate(matched.workflow.title), status: statusAt(position, translate), state, ...details };
+    return { id, title: translate(matched.workflow.title), status: status, state, ...details };
   });
   const time = ({ startedAt }: RunSummary) => (startedAt ? Date.parse(startedAt) : 0);
   return summaries.sort((a, b) => time(b) - time(a) || a.id.localeCompare(b.id));
 }
 
-function statusAt(position: RunPosition, translate: Translate): string {
-  if (position.at === "step") return stepName(position.step, translate);
+function statusAt(position: RunPosition, nameOf: (step: Step) => string, translate: Translate): string {
+  if (position.at === "step") return nameOf(position.step);
   return position.at === "branch" ? translate("Path to choose") : translate("Finished");
 }

@@ -1,10 +1,11 @@
 import type { AgentInstructions } from "./index";
 import { ANSWER_FILE, numberedFile, PROGRESS_FILE, RUNS_FILE } from "./progressFiles";
 import type { RunSummary } from "./runList";
-import { stepName, type Step, type Workflow } from "./skillPack";
+import { withExtraSteps } from "./extraSteps";
+import type { Step, Workflow } from "./skillPack";
 import type { Translate } from "./translate";
 import { hintAt, STATE_LABELS } from "./runProgress";
-import { positionOf, stepsOnTheWay, type EndState, type WorkflowRun } from "./workflowRun";
+import { nameInRun, positionOf, stepsInOrder, type EndState, type WorkflowRun } from "./workflowRun";
 
 const MARKS = { done: "✅", skipped: "⏭️", "in progress": "▶️" };
 
@@ -54,8 +55,8 @@ const STEP_COMMANDS = new Map<string, StepCommand>([["start", "start"], ["done",
 export const readStepCommand = (args: string): StepCommand | undefined => STEP_COMMANDS.get(args.trim().toLowerCase());
 
 /** Tells in the Agent's session that the Step has ended. */
-export const tellEnded = (step: Step, state: EndState, translate: Translate): string =>
-  `${MARKS[state]} ${stepName(step, translate)}: ${translate(STATE_LABELS[state])}`;
+export const tellEnded = (step: string, state: EndState, translate: Translate): string =>
+  `${MARKS[state]} ${step}: ${translate(STATE_LABELS[state])}`;
 
 /** What the Agent finds in the file with the outcomes of commands: each below the id of the session that it is for. */
 export const listOutcomes = (bySession: Map<string, string>): string => [...bySession].map(([session, text]) => `## ${session}\n\n${text}`).join("\n\n");
@@ -75,19 +76,18 @@ export function listUnfinished(runs: RunSummary[], activeRunId: string | undefin
 
 /** Where a Workflow Run stands, as a short Markdown list for the Agent's session. */
 export function listProgress(
-  run: WorkflowRun,
-  workflow: Workflow,
+  given: WorkflowRun,
+  givenWorkflow: Workflow,
   commandOf: (skill: string) => string | undefined,
   translate: Translate,
 ): string {
+  const { run, workflow } = withExtraSteps(given, givenWorkflow);
   const title = `**${translate(workflow.title)}**${run.ticket ? ` · ${run.ticket}` : ""}`;
-  const nameOf = (step: Step) => stepName(step, translate);
+  const nameOf = (step: Step) => nameInRun(step, run, workflow, translate);
   const target = (id: string) => workflow.steps.find((step) => step.id === id)!;
 
-  const way = stepsOnTheWay(run, workflow);
-  // A loop may have led back to before Steps that are done.
-  const others = workflow.steps.filter((step) => run.steps[step.id] && !way.includes(step));
-  const lines = [...others, ...way].map((step) => {
+  const steps = stepsInOrder(run, workflow);
+  const lines = steps.map((step) => {
     const state = run.steps[step.id];
     const name = nameOf(step);
     if (!state) return `- ⬜ ${name}`;
@@ -96,8 +96,8 @@ export function listProgress(
   });
 
   const position = positionOf(run, workflow);
-  const hint = hintAt(position, translate);
-  const last = way[way.length - 1];
+  const hint = hintAt(run, workflow, translate);
+  const last = steps[steps.length - 1];
   if (position.at === "step" && last.next.length > 1 && !run.paths?.[last.id]) {
     lines.push(`- ${translate("Then one of: {0}", last.next.map(({ step }) => nameOf(target(step))).join(", "))}`);
   }

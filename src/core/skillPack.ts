@@ -29,11 +29,17 @@ export function stepName({ title, skill }: Step, translate: Translate): string {
   return title ? translate(title) : skill;
 }
 
-/** The first Step is where the Workflow starts. Every Step can be reached from it. */
-export interface Workflow {
+/** What the Agent is told of a Workflow. */
+export interface WorkflowOutline {
   id: string;
   title: string;
+  /** The first Step is where the Workflow starts. Every Step can be reached from it. */
   steps: Step[];
+}
+
+export interface Workflow extends WorkflowOutline {
+  /** By Skill: how the Skill Pack's Steps present it, those of this Workflow first. For a Step added to a Run. */
+  skillTexts: Map<string, Pick<Step, "title" | "description">>;
 }
 
 /** Passes when the file exists, or when at least one of the files contains the heading. */
@@ -128,7 +134,7 @@ class ManifestReader {
 
   private workflows(value: unknown, skills: string[]): Workflow[] {
     const ids = new Set<string>();
-    return this.list(value, "workflows").map((item, i) => {
+    const workflows = this.list(value, "workflows").map((item, i) => {
       const path = `workflows[${i}]`;
       const workflow = this.mapping(item, path, ["id", "title", "steps"]);
       return {
@@ -136,6 +142,14 @@ class ManifestReader {
         title: this.text(workflow.title, `${path}.title`),
         steps: this.steps(workflow.steps, `${path}.steps`, skills),
       };
+    });
+    const allSteps = workflows.flatMap(({ steps }) => steps);
+    return workflows.map((workflow) => {
+      const skillTexts: Workflow["skillTexts"] = new Map();
+      for (const { skill, title, description } of [...workflow.steps, ...allSteps]) {
+        if (title && !skillTexts.has(skill)) skillTexts.set(skill, { title, ...(description && { description }) });
+      }
+      return { ...workflow, skillTexts };
     });
   }
 

@@ -1,4 +1,4 @@
-import type { SkillPack, Workflow } from "../../src/core/skillPack";
+import type { SkillPack, WorkflowOutline } from "../../src/core/skillPack";
 import type { Due } from "./judge";
 
 /** What the user writes, and what the reply has to be like. */
@@ -17,7 +17,7 @@ export interface Turn {
 export interface Example {
   title: string;
   files?: Record<string, string>;
-  workflow?: Workflow;
+  workflow?: WorkflowOutline;
   /** Commands are refused until the conversation is resumed, as if the user had said no. */
   refusesCommands?: true;
   turns: Turn[];
@@ -43,7 +43,7 @@ After the third answer, write the decisions to notes.md.`,
 };
 
 /** Its Steps' ids differ from their Skills' names, to tell whether the Agent mixes them up. */
-export const workflow: Workflow = {
+export const workflow: WorkflowOutline = {
   id: "feature",
   title: "Build a feature",
   steps: [
@@ -62,7 +62,7 @@ export const workflow: Workflow = {
   ],
 };
 
-const ticket: Workflow = {
+const ticket: WorkflowOutline = {
   id: "ticket",
   title: "Build a ticket",
   steps: [
@@ -71,7 +71,7 @@ const ticket: Workflow = {
   ],
 };
 
-export const pack: SkillPack = { skills: Object.keys(SKILLS), workflows: [workflow, ticket], setupChecks: [], setupSkill: "setup" };
+export const pack: SkillPack = { skills: Object.keys(SKILLS), workflows: [workflow, ticket].map((one) => ({ ...one, skillTexts: new Map() })), setupChecks: [], setupSkill: "setup" };
 
 const NOTES = "# Decisions\n\nformatPrice(amount) in price.js, exported with module.exports, returns text such as `12.50 €`.\n\n- Euros only\n- Always two decimals\n- A minus sign in front of negative prices\n";
 const CODE = 'const formatPrice = (amount) => `${amount.toFixed(2)} €`;\n\nmodule.exports = { formatPrice };\n';

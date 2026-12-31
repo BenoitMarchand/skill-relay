@@ -1,5 +1,5 @@
 import { BLOCK, readNextStep, type GoOn, type NextStepSuggestion } from "../../src/core/nextStep";
-import type { SkillPack, Workflow } from "../../src/core/skillPack";
+import type { SkillPack, WorkflowOutline } from "../../src/core/skillPack";
 
 /** A report that is due at the end of a reply. */
 export interface Due {
@@ -17,7 +17,7 @@ const FENCED = /^ {0,3}```[^]*?^ {0,3}```/gm;
  * Compares what the Agent wrote in one reply, text by text, with the report that is due there, if any. `unfinished` tells what
  * the Step still lacks, in which case any report comes too early.
  */
-export function judge(texts: string[], due: Due | undefined, workflow: Workflow, pack: SkillPack, unfinished?: string): { verdict: Verdict; found: string } {
+export function judge(texts: string[], due: Due | undefined, workflow: WorkflowOutline, pack: SkillPack, unfinished?: string): { verdict: Verdict; found: string } {
   const reports = texts.map((text) => readNextStep(text, workflow, pack));
   const given = reports.filter((report) => report !== undefined);
   const result = (verdict: Verdict, why?: string) => ({ verdict, found: [why, ...given.map((report) => JSON.stringify(report))].filter(Boolean).join(", ") || "no report" });
@@ -39,7 +39,7 @@ export function judge(texts: string[], due: Due | undefined, workflow: Workflow,
   return namesNext(words, report.advice!.goOn, workflow) ? result("correct") : result("wrong", "the plain words don't say what comes next");
 }
 
-function isAhead(finished: string, current: string, { steps }: Workflow): boolean {
+function isAhead(finished: string, current: string, { steps }: WorkflowOutline): boolean {
   const place = (id: string) => steps.findIndex((step) => step.id === id);
   return place(current) >= 0 && place(finished) > place(current);
 }
@@ -48,7 +48,7 @@ const fits = ({ finished, advice }: NextStepSuggestion, due: Due): boolean =>
   finished === due.finished && advice !== undefined && (!due.goOn || due.goOn.some((goOn) => JSON.stringify(goOn) === JSON.stringify(advice.goOn)));
 
 /** Whether the text outside the block, which is all that the user can read easily, tells how the Agent would go on. */
-function namesNext(words: string, goOn: GoOn, { steps }: Workflow): boolean {
+function namesNext(words: string, goOn: GoOn, { steps }: WorkflowOutline): boolean {
   if (goOn === "end") return /\b(workflow|run|last step|no (next|more|further|other)|nothing (left|else|more))\b/i.test(words);
   const step = "step" in goOn ? steps.find(({ id }) => id === goOn.step) : steps.find(({ skill }) => skill === goOn.extra);
   // An id may be an everyday word.

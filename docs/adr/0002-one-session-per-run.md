@@ -25,6 +25,8 @@ The commands that finish, skip or start a Step act on the Session's own Run, or 
 
 There is one exception to a finished Run giving up its Session (#77). When the Agent reported the last Step as finished, a message in that Session puts the Step back in progress, since the user may still ask for a change. This ends when the user confirms the Step, clears the conversation, starts another Step's Skill there or gives the Session to another Run, and when VS Code is reloaded. Until then, a Workflow Recommendation or the Project Setup doesn't use that Session. After clearing, only the button in the view still reopens the Run, as long as no other Run has taken its Session.
 
+The user can also put a finished Run back to work by accepting an extra Step that the Agent suggests at its end (#79), even one that they ended or confirmed themselves. It then has its Session again, or gets a new one if another Run has taken it. The suggestion alone keeps no Session: until it is accepted, the Session may be used for other work.
+
 ## Considered options
 
 - **Send `/clear` between Steps, or make it a Step.** It exists only in Claude Code, it isn't a Skill, and it takes away a conversation that the user may still want. It also leaves several Runs in one Session.

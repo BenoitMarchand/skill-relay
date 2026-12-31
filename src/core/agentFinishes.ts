@@ -1,3 +1,4 @@
+import { addExtraStep, isExtra, plannedStep, setState, withExtraSteps } from "./extraSteps";
 import type { NextStepSuggestion } from "./nextStep";
 import type { Step, Workflow } from "./skillPack";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
@@ -15,6 +16,8 @@ interface Finish {
 export interface SuggestedStep {
   step: Step;
   reason: string;
+  /** The Run once the user follows it: with the path chosen or the extra Step added, and this Step in progress. */
+  accepted: WorkflowRun;
 }
 
 /**
@@ -41,10 +44,11 @@ export class AgentFinishes {
     advice?: NextStepSuggestion["advice"],
   ): WorkflowRun {
     const position = positionOf(run, workflow);
-    // The Step after one that can still be reopened hasn't started.
-    if (position.at !== "step" || !isReported(position.step) || this.reopenableByMessage(runId, run, workflow)) {
-      const last = this.lastFinished(runId, run, workflow);
-      if (last && isReported(last)) this.finishes.get(runId)!.advice = advice;
+    const last = this.lastFinished(runId, run, workflow);
+    const isAboutLast = last !== undefined && isReported(last);
+    // The Step after one that can still be reopened hasn't started. An extra Step may run the same Skill as the one before.
+    if (position.at !== "step" || !isReported(position.step) || isAboutLast || this.reopenableByMessage(runId, run, workflow)) {
+      if (isAboutLast) this.finishes.get(runId)!.advice = advice;
       return run;
     }
     this.finishes.set(runId, { stepId: position.step.id, undo: { session, before: run }, advice });
@@ -75,11 +79,15 @@ export class AgentFinishes {
 
   /** The Step finished last, unless the Run has gone on since. */
   private lastFinished(runId: string, run: WorkflowRun, workflow: Workflow): Step | undefined {
-    const step = workflow.steps.find(({ id }) => id === this.finishes.get(runId)?.stepId);
-    if (!step || run.steps[step.id] !== "done") return undefined;
+    const all = withExtraSteps(run, workflow);
+    const step = all.workflow.steps.find(({ id }) => id === this.finishes.get(runId)?.stepId);
+    if (!step || all.run.steps[step.id] !== "done") return undefined;
     const position = positionOf(run, workflow);
-    const isNext = position.at === "step" && step.next.some((next) => next.step === position.step.id);
-    return isNext || position.step.id === step.id ? step : undefined;
+    const place = plannedStep(run, step.id);
+    // After a loop, extra Steps from the round before may stand between the two.
+    if (position.at !== "step" || isExtra(run, position.step.id)) return plannedStep(run, position.step.id) === place ? step : undefined;
+    const { next } = workflow.steps.find(({ id }) => id === place)!;
+    return next.some((one) => one.step === position.step.id) ? step : undefined;
   }
 
   /**
@@ -94,22 +102,31 @@ export class AgentFinishes {
   /** The Step that the Agent suggests, as long as it can be started now and none has been since. */
   suggested(runId: string, run: WorkflowRun, workflow: Workflow): SuggestedStep | undefined {
     const advice = this.finishes.get(runId)?.advice;
-    if (!advice || advice.goOn === "end" || !("step" in advice.goOn) || !this.lastFinished(runId, run, workflow)) return undefined;
-    const { step: id } = advice.goOn;
+    const last = this.lastFinished(runId, run, workflow);
+    if (!advice || advice.goOn === "end" || !last) return undefined;
+    const { goOn, reason } = advice;
     const position = positionOf(run, workflow);
-    const canStart = position.at === "branch" ? position.step.next.some(({ step }) => step === id) : position.at === "step" && position.step.id === id;
-    const step = canStart && workflow.steps.find((one) => one.id === id);
-    return step ? { step, reason: advice.reason } : undefined;
+    // Once it is added, its start may have failed.
+    const isAdded = position.at === "step" && isExtra(run, position.step.id);
+    const follow = () => {
+      if ("step" in goOn) return choosePath(run, workflow, position.step.id, goOn.step);
+      return isAdded ? run : addExtraStep(run, workflow, last.id, goOn.extra, reason);
+    };
+    const accepted = follow();
+    const { at, step } = positionOf(accepted, workflow);
+    const isSuggested = at === "step" && ("step" in goOn ? step.id === goOn.step : isExtra(accepted, step.id) && step.skill === goOn.extra);
+    return isSuggested ? { step, reason, accepted } : undefined;
   }
 
   /** Puts the Step back in progress, if it is this one when one is given. */
   reopen(runId: string, run: WorkflowRun, workflow: Workflow, stepId?: string): WorkflowRun {
     const step = this.reopenable(runId, run, workflow);
     if (!step || (stepId ?? step.id) !== step.id) return run;
-    const { steps, paths } = this.finishes.get(runId)!.undo!.before;
+    const { steps, paths, extraSteps } = this.finishes.get(runId)!.undo!.before;
     this.finishes.delete(runId);
-    const reopened = { ...run, steps, paths };
+    const reopened = { ...run, steps, paths, extraSteps };
     if (!paths) delete reopened.paths;
+    if (!extraSteps) delete reopened.extraSteps;
     return reopened;
   }
 
@@ -120,9 +137,14 @@ export class AgentFinishes {
 
   /**
    * Moves the Run to the Step of a Skill that was started. One that the user typed is a message too: unless it starts the
-   * next Step, or the one that the Agent suggests at a branch, the Run goes on from the Step that it reopens.
+   * next Step, or the one that the Agent suggests, the Run goes on from the Step that it reopens.
    */
   followSkill(runId: string, run: WorkflowRun, workflow: Workflow, skill: string | undefined, startedBy: SkillStarter): WorkflowRun {
+    const suggested = startedBy === "user" ? this.suggested(runId, run, workflow) : undefined;
+    if (suggested && suggested.step.skill === skill) {
+      this.settle(runId);
+      return suggested.accepted;
+    }
     const position = positionOf(run, workflow);
     if (position.at === "step" && position.step.skill === skill) {
       this.settle(runId);
@@ -130,14 +152,10 @@ export class AgentFinishes {
     }
     if (position.at === "branch" && startedBy === "agent") {
       // It counts once the user has chosen a path, but the Agent has gone on by itself.
-      const ahead = reachableFrom(position.step, workflow.steps);
+      const { steps } = withExtraSteps(run, workflow).workflow;
+      const ahead = reachableFrom(position.step, steps);
       const finish = this.finishes.get(runId);
-      if (workflow.steps.some((step) => step !== position.step && step.skill === skill && ahead.has(step.id))) delete finish?.advice;
-    }
-    const suggested = startedBy === "user" ? this.suggested(runId, run, workflow)?.step : undefined;
-    if (position.at === "branch" && suggested && suggested.skill === skill) {
-      this.settle(runId);
-      return choosePath(run, workflow, position.step.id, suggested.id);
+      if (steps.some((step) => step.id !== position.step.id && step.skill === skill && ahead.has(step.id))) delete finish?.advice;
     }
     const notStarted = position.at === "step" && this.reopenable(runId, run, workflow) ? position.step.id : undefined;
     const isMessage = startedBy === "user" && this.reopenableByMessage(runId, run, workflow);
@@ -148,7 +166,7 @@ export class AgentFinishes {
     // After the end of the Run, another Step's Skill is for other work.
     if (position.at === "end") return run;
     // It only counted as in progress because the one before was finished.
-    const isJumpedOver = notStarted !== undefined && moved.steps[notStarted] === "done";
-    return isJumpedOver ? { ...moved, steps: { ...moved.steps, [notStarted]: "skipped" } } : moved;
+    const isJumpedOver = notStarted !== undefined && withExtraSteps(moved, workflow).run.steps[notStarted] === "done";
+    return isJumpedOver ? setState(moved, notStarted, "skipped") : moved;
   }
 }

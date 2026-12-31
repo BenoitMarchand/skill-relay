@@ -1,5 +1,6 @@
 import type { AgentAdapter, AgentEvent, ContinueResult, InstalledSkill, IsFree, RunTerminal, Work } from "./index";
 import type { EventQueue } from "./eventQueue";
+import { withExtraSteps } from "./extraSteps";
 import { nextStepInstructions } from "./nextStep";
 import type { Notices } from "./notices";
 import { RunSessions } from "./runSessions";
@@ -255,7 +256,7 @@ export class SkillStarts {
     const name = listedName(skill, found.pack);
     // It may have been started for no Run.
     if (awaited === undefined && name === found.pack.setupSkill) return undefined;
-    return found.workflow.steps.some((step) => step.skill === name) ? runId : undefined;
+    return withExtraSteps(found.run, found.workflow).workflow.steps.some((step) => step.skill === name) ? runId : undefined;
   }
 
   /** Whether the session in a terminal opened for this Run would be the Run's. */
