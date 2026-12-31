@@ -23,6 +23,8 @@ When the user clears a Session's conversation (`/clear` in Claude Code), the Age
 
 The commands that finish, skip or start a Step act on the Session's own Run, or on the active one when the Session belongs to none. One in a terminal that was opened for a Run acts on that Run, as when a Skill is started there. With the start command, the Session joins the Run too, if the Run has none yet or its own has ended. After its Run has finished, a Session belongs to none, but there the commands change nothing until another Run takes it: a `done` typed once too often must not end a Step of other work.
 
+There is one exception to a finished Run giving up its Session (#77). When the Agent reported the last Step as finished, a message in that Session puts the Step back in progress, since the user may still ask for a change. This ends when the user confirms the Step, clears the conversation, starts another Step's Skill there or gives the Session to another Run, and when VS Code is reloaded. Until then, a Workflow Recommendation or the Project Setup doesn't use that Session. After clearing, only the button in the view still reopens the Run, as long as no other Run has taken its Session.
+
 ## Considered options
 
 - **Send `/clear` between Steps, or make it a Step.** It exists only in Claude Code, it isn't a Skill, and it takes away a conversation that the user may still want. It also leaves several Runs in one Session.

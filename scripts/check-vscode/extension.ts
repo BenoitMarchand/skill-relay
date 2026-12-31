@@ -117,8 +117,10 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
     if (opened > 0 && !vscode.window.terminals.some((terminal) => terminal.name === `Check ${TICKET}`)) {
       throw new Error(`${situation}: no terminal is named after the Run, only ${vscode.window.terminals.map((terminal) => terminal.name).join(", ")}`);
     }
+    // Told for information only: the Skills ask for a reply of one word, so the Agent may leave the report out.
+    const reported = "text" in reply && reply.text.includes("```skill-relay-step");
     await view.receive({ type: "finishStep", runId: shown().run!.id, stepId: name, state: "done" });
-    report(`ok  ${situation}: ${opened > 0 ? "opened a new terminal" : "used the open terminal"}, session ${session}`);
+    report(`ok  ${situation}: ${opened > 0 ? "opened a new terminal" : "used the open terminal"}, session ${session}${reported ? ", end of the Step reported" : ""}`);
     return session;
   };
   const closeTerminals = async (session: string) => {
@@ -168,7 +170,7 @@ async function runPhase(phase: number, known: string | undefined, folder: vscode
       // Empty, so that Claude Code refuses it.
       writeFileSync(transcript, "{}\n");
       try {
-        expect("a conversation that can't be resumed", await adapter.continueSession(UNKNOWN_SESSION, { name: "alpha" }, { runId: "check", name: "Check" }), "lost");
+        expect("a conversation that can't be resumed", await adapter.continueSession(UNKNOWN_SESSION, { name: "alpha" }, { runId: "check", name: "Check", instructions: "" }), "lost");
       } finally {
         rmSync(transcript);
       }

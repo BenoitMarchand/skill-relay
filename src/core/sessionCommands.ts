@@ -1,3 +1,4 @@
+import type { AgentFinishes } from "./agentFinishes";
 import type { EventQueue } from "./eventQueue";
 import type { AgentEvent } from "./index";
 import type { Notices } from "./notices";
@@ -5,7 +6,7 @@ import { PROGRESS_SKILL, readStepCommand, tellEnded } from "./progressList";
 import { stepName, type Step, type Workflow } from "./skillPack";
 import type { SkillStarts } from "./skillStarts";
 import type { Translate } from "./translate";
-import { finishStep, positionOf, type EndState, type WorkflowRun } from "./workflowRun";
+import { positionOf, type EndState, type WorkflowRun } from "./workflowRun";
 import { messageOf } from "./yamlText";
 
 /** What the commands need of the Workflow Runs. */
@@ -24,6 +25,7 @@ interface Deps {
   /** Held up until a command has changed its Run. */
   events: EventQueue;
   starts: SkillStarts;
+  finishes: AgentFinishes;
   runs: Runs;
   /** Called whenever `outcomes` may have changed. */
   onOutcomesChange(): void;
@@ -111,16 +113,21 @@ export class SessionCommands {
     }
   }
 
-  /** Ends the current Step, as its buttons do. */
+  /** Ends the current Step, as its buttons do. While the one before could still go back in progress, "done" is about that one. */
   private async endStep(runId: string, state: EndState): Promise<string | undefined> {
-    const { translate, notices, runs } = this.deps;
+    const { translate, notices, finishes, runs } = this.deps;
     let outcome: string | undefined;
     notices.needsNoSession(runId);
     await runs.update(runId, (run, workflow) => {
+      const confirmed = state === "done" && finishes.confirm(runId, run, workflow);
+      if (confirmed) {
+        outcome = tellEnded(confirmed, state, translate);
+        return run;
+      }
       const position = positionOf(run, workflow);
       if (position.at !== "step") return run;
       outcome = tellEnded(position.step, state, translate);
-      return finishStep(run, workflow, position.step.id, state);
+      return finishes.endByUser(runId, run, workflow, position.step.id, state);
     });
     return outcome;
   }

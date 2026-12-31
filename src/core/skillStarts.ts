@@ -1,5 +1,6 @@
 import type { AgentAdapter, AgentEvent, ContinueResult, InstalledSkill, IsFree, RunTerminal, Work } from "./index";
 import type { EventQueue } from "./eventQueue";
+import { nextStepInstructions } from "./nextStep";
 import type { Notices } from "./notices";
 import { RunSessions } from "./runSessions";
 import type { RepoFiles } from "./runStore";
@@ -19,6 +20,8 @@ interface Runs {
   isUnderWay(runId: string): boolean;
   /** Undefined when there is no such Run. */
   matched(runId: string): MatchedRun | undefined;
+  /** Whether a message from the user in the Run's session puts a Step back in progress, even when the Run is finished. */
+  canReopen(runId: string): boolean;
   /** Moves the Run along with a Skill that was started in its session. */
   followSkill(runId: string, skill: InstalledSkill, startedBy: SkillStarter): Promise<void>;
 }
@@ -116,9 +119,16 @@ export class SkillStarts {
     return this.sessions.runOf(session);
   }
 
+  /** Like `runOf`, but also finds a Run that is finished, as long as no other one has taken the session. */
+  lastRunOf(session: string): string | undefined {
+    return this.sessions.lastRunOf(session);
+  }
+
   /** Tells whether a session may be used for something that is no Run's. */
   readonly isFree: IsFree = (session, openedFor) => {
     const awaited = this.awaitedRun(openedFor);
+    const last = this.sessions.lastRunOf(session);
+    if (last !== undefined && this.deps.runs.canReopen(last)) return false;
     return this.sessions.runOf(session) === undefined && !(awaited !== undefined && this.takesNewSession(awaited));
   };
 
@@ -184,7 +194,7 @@ export class SkillStarts {
     this.starting.add(runId);
     notices.clear(runId);
     const about = aboutWork(run, workflow, position.step);
-    const work = { runId, name: nameRun(run, workflow, translate), ...(about && { about }) };
+    const work = { runId, name: nameRun(run, workflow, translate), instructions: nextStepInstructions(workflow, pack), ...(about && { about }) };
     const problem = await this.startByName(position.step.skill, pack, this.startForRun(work, anew), about);
     this.starting.delete(runId);
     if (!problem) return;
@@ -218,6 +228,11 @@ export class SkillStarts {
         // It may have become a Run's meanwhile.
         runId = this.sessions.runOf(session) ?? this.joinedRun(skill, openedFor);
         if (runId !== undefined) this.sessions.link(runId, session);
+        else {
+          // The Run that has ended here may go on: what comes next has to find it reopened.
+          const ended = this.sessions.lastRunOf(session);
+          if (ended !== undefined) await runs.followSkill(ended, skill, startedBy);
+        }
       } finally {
         release();
       }

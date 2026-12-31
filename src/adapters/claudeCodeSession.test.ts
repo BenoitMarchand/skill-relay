@@ -100,7 +100,7 @@ describe("Following Claude Code's sessions", () => {
     writeFileSync(transcript("cleared"), recordedCleared);
     await expectEvents(events, [
       { type: "sessionReplaced", from: "session", session: "cleared" },
-      { type: "userMessage", session: "cleared" },
+      { type: "userMessage", session: "cleared", startsSkill: true },
       { type: "skillStarted", skill: { namespace: "mattpocock-skills", name: "diagnosing-bugs" }, startedBy: "user", session: "cleared", args: "#64" },
       message("I'll read the ticket first.", "cleared"),
       message("I'll go on with the fixes.", "cleared"),
@@ -163,12 +163,19 @@ describe("Following Claude Code's sessions", () => {
     await expectEvents(events, [{ type: "skillStarted", skill: { name: "tdd" }, startedBy: "user", session: "session" }]);
   });
 
+  test("a message that starts no Skill is reported as such, and a built-in command as none", async () => {
+    const { events } = follow();
+    const builtIn = "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>";
+    writeFileSync(transcript(), entry("user", builtIn) + entry("user", "Also fix the title", { origin: { kind: "human" } }) + says("end"));
+    await expectEvents(events, [{ type: "userMessage", session: "session" }, message("end")]);
+  });
+
   test("what the user typed after Skill Relay's own command is passed on", async () => {
     const { events } = follow();
     const command = "<command-message>skill-relay</command-message>\n<command-name>/skill-relay</command-name>\n<command-args>done</command-args>";
     writeFileSync(transcript(), entry("user", command, { origin: { kind: "human" } }));
     await expectEvents(events, [
-      { type: "userMessage", session: "session" },
+      { type: "userMessage", session: "session", startsSkill: true },
       { type: "skillStarted", skill: { name: "skill-relay" }, startedBy: "user", session: "session", args: "done" },
     ]);
   });

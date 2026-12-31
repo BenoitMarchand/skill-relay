@@ -15,6 +15,8 @@ interface AgentOfRun {
   name: string;
   /** Whether the Run has a session of its own to go on with, even one that has ended. */
   hasSession: boolean;
+  /** The id of the Step that it has reported as finished, as long as that can go back in progress. */
+  finished?: string;
 }
 
 export const STATE_LABELS: Record<StepState, string> = { "in progress": "In progress", done: "Done", skipped: "Skipped" };
@@ -37,11 +39,14 @@ export function showProgress(
       ...graph,
       nodes: graph.nodes.map((node) => {
         const state = run.steps[node.id];
+        const actions = [
+          ...(position.at !== "end" && position.step.id === node.id ? actionsAt(position, runId, agent, translate) : []),
+          ...(agent.finished === node.id ? [{ label: translate("Not finished yet"), message: { type: "reopenStep", runId, stepId: node.id } } as const] : []),
+        ];
         return {
           ...node,
           ...(state && { progress: { state, label: translate(STATE_LABELS[state]) } }),
-          ...(position.at !== "end" &&
-            position.step.id === node.id && { actions: actionsAt(position, runId, agent, translate) }),
+          ...(actions.length > 0 && { actions }),
         };
       }),
       edges: graph.edges.map((edge) => {

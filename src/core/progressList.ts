@@ -37,7 +37,7 @@ Only show. Don't look at other files, don't change any, don't start any Skill, n
 - \`${command}\`: where you are in the active Workflow Run
 - \`${command} list\`: your unfinished Workflow Runs, with their numbers
 - \`${command} 2\`: switch to Workflow Run number 2
-- \`${command} done\`: finish the current Step
+- \`${command} done\`: finish the current Step, or confirm the one that has just been reported as finished
 - \`${command} skip\`: skip the current Step
 - \`${command} start\`: start the current Step's Skill
 - \`${command} help\`: this help

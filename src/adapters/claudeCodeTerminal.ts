@@ -1,6 +1,7 @@
 import type { ContinueResult, IsFree, LaunchResult, RunTerminal, SentTo, StartResult, Work } from "../core";
 import { inProjects, liveSessions, openSessions, runningIn, type RunningSession } from "./claudeCodeRunning";
 import { clearedSessions, projectOf } from "./claudeCodeSession";
+import { instructionOptions } from "./launchInstructions";
 import { openedAmong, rememberTerminal, type OpenedTerminalStore } from "./openedTerminals";
 import { listProcesses } from "./processes";
 
@@ -145,6 +146,7 @@ export function createTerminalSender({
    */
   const launchWith = async (prompt: string | undefined, { work, resumed }: NewTerminal): Promise<{ terminal: Terminal; result: "unconfirmed" | { session: string } }> => {
     const before = ((await runningIn(configDir, projectDirs)) ?? []).map(({ pid }) => pid);
+    const instructed = work ? await instructionOptions(configDir, work.instructions) : [];
     const terminal = openTerminal({ name: work?.name ?? DEFAULT_NAME, cwd: resumed?.project ?? projectDirs[0] });
     terminal.show(true);
     // The start doesn't depend on it: at worst, nobody is asked whether to close this terminal.
@@ -153,7 +155,8 @@ export function createTerminalSender({
     else if (work) awaiting.set(terminal, work.runId);
     // Through the user's shell, which knows where `claude` is.
     // Remote Control goes last: it takes a prompt that follows it for the session's name.
-    terminal.sendText(["claude", ...(resumed ? ["--resume", resumed.session] : []), ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
+    const options = [...(resumed ? ["--resume", resumed.session] : []), ...instructed];
+    terminal.sendText(["claude", ...options, ...(prompt ? [`"${prompt}"`] : []), ...(remoteControl() ? ["--remote-control"] : [])].join(" "));
     const nextCheck = () => new Promise((resolve) => setTimeout(resolve, Math.min(LAUNCH_CHECK_MS, launchTimeout)));
     let refusalCheckAt = resumed ? Date.now() + launchTimeout / 2 : Infinity;
     for (const deadline = Date.now() + launchTimeout; Date.now() < deadline; ) {

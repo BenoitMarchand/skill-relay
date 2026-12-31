@@ -10,7 +10,7 @@ An ordered, possibly branching, chain of **Skills** serving one goal, where the 
 
 ## Step
 
-One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for, and one that ends its Workflow may say how to go on from there. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is. The user finishes, skips or starts the current Step in the graph, or with a command in a **Session**: that of the Run, or one that belongs to none, for the active Run or the one that its terminal was opened for. In a Session whose Run has finished, these commands change nothing.
+One position in a **Workflow**: a single **Skill** to run at that point. It may have a title and a description that say in plain words what it is for, and one that ends its Workflow may say how to go on from there. The same Skill may appear as several Steps in different Workflows. A Step can also be added to a single **Workflow Run**, which leaves its Workflow as it is. The user finishes, skips or starts the current Step in the graph, or with a command in a **Session**: that of the Run, or one that belongs to none, for the active Run or the one that its terminal was opened for. In a Session whose Run has finished, these commands change nothing. A Step that the **Agent** has reported as finished isn't final yet: until the next one starts, it is in progress again when the user writes in the Session or says that it isn't finished. The command that finishes a Step then confirms this one, and after the Session was cleared, a message no longer reopens it. A Step that the user has finished or skipped stays so.
 
 ## Skill Pack
 
@@ -34,7 +34,7 @@ One conversation with the **Agent**, normally in one terminal. It belongs to at 
 
 ## Agent Adapter
 
-The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, start a Skill when the user asks for it, launching the Agent if need be, and install the product's own instructions: for the Workflow Recommendation, and for showing the unfinished **Workflow Runs** and their progress. One Adapter per supported Agent.
+The part that knows how to talk to one specific **Agent**: list its installed Skills, follow its session to find the current Step and Question Rounds, send Answers back, start a Skill when the user asks for it, launching the Agent if need be, tell it at launch how to report the end of a **Step**, and install the product's own instructions: for the Workflow Recommendation, and for showing the unfinished **Workflow Runs** and their progress. One Adapter per supported Agent.
 
 ## Observer Mode
 
@@ -46,7 +46,7 @@ The product starts and runs the **Agent** itself, and the whole conversation hap
 
 ## Workflow Run
 
-One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, which were added or skipped on the Agent's suggestion and why, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, or one that has ended, it takes the one in which the user starts a Skill (other than the one for the **Project Setup**) or types the command that starts its current Step, unless that one runs in a new terminal opened for another Run. A Run is finished after the last Step on its path, where that Step may say how to go on, such as with a Run for each **Ticket** just written. Where it does, the user also finishes the Run by starting a Skill that is only on another path and doesn't lead back to that Step.
+One execution of a **Workflow** for one piece of work: what it is about, in the user's words or as a **Ticket**, which Steps are done, skipped or in progress, which were added or skipped on the Agent's suggestion and why, and the Answers given along the way. Shared with the repo, so teammates and Agents can see it. Each Run has its own **Session**, which starts without knowing about earlier work, and moves along as the Agent starts Skills there. Several Runs can be under way at once. The *active* Run is the unfinished one the user last started, opened or switched to from the Agent: as long as it has no Session, or one that has ended, it takes the one in which the user starts a Skill (other than the one for the **Project Setup**) or types the command that starts its current Step, unless that one runs in a new terminal opened for another Run. A Run is finished after the last Step on its path, and gives up its Session. When the Agent has reported that Step as finished, a message in the Session still reopens the Run, as long as no other Run uses that Session. The last Step may say how to go on, such as with a Run for each **Ticket** just written. Where it does, the user also finishes the Run by starting a Skill that is only on another path and doesn't lead back to that Step.
 
 ## Issue Tracker
 
@@ -70,7 +70,7 @@ The suggestion of which **Workflow** best fits the user's request. Produced by t
 
 ## Next Step Suggestion
 
-What the **Agent** says at the end of a **Step**: that it is finished, and which Step it would go on with and why. That may be one the **Workflow** plans, one to add to this **Workflow Run**, or a later one, skipping those before it. It may also be to end the Run, when none of the remaining Steps is needed or none is left. The Step then counts as finished until the user writes in the **Session** again. The user decides whether to follow the suggestion.
+What the **Agent** says at the end of a **Step**: that it is finished, and which Step it would go on with and why. That may be one the **Workflow** plans, one to add to this **Workflow Run**, or a later one, skipping those before it. It may also be to end the Run, when none of the remaining Steps is needed or none is left. The **Step** then counts as finished, but isn't final until the next one starts. The user decides whether to follow the suggestion.
 
 ## Question Round
 

@@ -24,7 +24,15 @@ const ENDED = 999;
 
 /** Could run something in a shell. */
 const NAME = 'Bug fix: "$(run)"';
-const workOf = (about?: string, runId = "run"): Work => ({ runId, name: NAME, ...(about && { about }) });
+const INSTRUCTIONS = "Report the end of each Step, not `$(run)`.";
+const workOf = (about?: string, runId = "run"): Work => ({ runId, name: NAME, instructions: INSTRUCTIONS, ...(about && { about }) });
+/** The option that hands the instructions to Claude Code. Their file is the only one there. */
+const instructed = () => {
+  const folder = join(configDir, "skill-relay");
+  const files = readdirSync(folder);
+  expect(files).toHaveLength(1);
+  return `--append-system-prompt-file "${join(folder, files[0]).replaceAll("\\", "/")}"`;
+};
 const anyIsFree = () => true;
 const ANSWERS = "Q1) One\nand more\nQ2) Two";
 
@@ -340,7 +348,7 @@ describe("Starting a Skill with what the work is about", () => {
     const opened = fakeTerminal(SHELL);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
     expect(await adapter.startNew(tdd, workOf(ABOUT))).toEqual({ session: "new" });
-    expect([opened.typed, copied]).toEqual([["claude\r", ...typed], []]);
+    expect([opened.typed, copied]).toEqual([[`claude ${instructed()}\r`, ...typed], []]);
   });
 
   test("nothing is typed into the new terminal when Claude Code only gets going in another one", async () => {
@@ -348,7 +356,7 @@ describe("Starting a Skill with what the work is about", () => {
     const opened = fakeTerminal(OTHER_SHELL);
     const { adapter, copied } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("elsewhere")) }));
     expect(await adapter.startNew(tdd, workOf(ABOUT))).toBe("unconfirmed");
-    expect([opened.typed, copied]).toEqual([["claude\r"], [`/team:tdd ${ABOUT}`]]);
+    expect([opened.typed, copied]).toEqual([[`claude ${instructed()}\r`], [`/team:tdd ${ABOUT}`]]);
   });
 
   test("it is on the clipboard when the launch isn't confirmed", async () => {
@@ -356,7 +364,7 @@ describe("Starting a Skill with what the work is about", () => {
     const opened = fakeTerminal(undefined);
     const { adapter, copied } = adapterFor([], () => opened);
     expect(await adapter.startNew(tdd, workOf(ABOUT))).toBe("unconfirmed");
-    expect([opened.typed, copied]).toEqual([["claude\r"], [`/team:tdd ${ABOUT}`]]);
+    expect([opened.typed, copied]).toEqual([[`claude ${instructed()}\r`], [`/team:tdd ${ABOUT}`]]);
   });
 });
 
@@ -375,10 +383,10 @@ describe("Going on with a session", () => {
 
   test("what the work is about is typed only once the resumed session runs", async () => {
     saveTranscript();
-    expect((await goOn(MINE, { about: "$(run)" })).opened[0].typed).toEqual([`claude --resume ${MINE}\r`, "/team:tdd", "\x1b[200~ $(run)\x1b[201~", "\r"]);
+    expect((await goOn(MINE, { about: "$(run)" })).opened[0].typed).toEqual([`claude --resume ${MINE} ${instructed()}\r`, "/team:tdd", "\x1b[200~ $(run)\x1b[201~", "\r"]);
     rmSync(join(configDir, "sessions"), { recursive: true });
     const silent = await goOn(MINE, { about: "$(run)", starts: false });
-    expect([silent.result, silent.opened[0].typed, silent.copied]).toEqual(["unconfirmed", [`claude --resume ${MINE}\r`], ["/team:tdd $(run)"]]);
+    expect([silent.result, silent.opened[0].typed, silent.copied]).toEqual(["unconfirmed", [`claude --resume ${MINE} ${instructed()}\r`], ["/team:tdd $(run)"]]);
   });
 
   test("nothing is typed when Claude Code notes the session down for a moment, and then refuses to resume it", async () => {
@@ -396,7 +404,7 @@ describe("Going on with a session", () => {
       },
     }));
     expect(await adapter.continueSession(MINE, tdd, workOf("$(run)"))).toBe("lost");
-    expect(shell.typed).toEqual([`claude --resume ${MINE}\r`]);
+    expect(shell.typed).toEqual([`claude --resume ${MINE} ${instructed()}\r`]);
   });
 
   test("one that is still being resumed is only resumed again once the user has closed that terminal", async () => {
@@ -407,7 +415,7 @@ describe("Going on with a session", () => {
     expect(await adapter.continueSession(MINE, tdd, workOf())).toBe("unconfirmed");
     expect(await adapter.continueSession(MINE, tdd, workOf("#52"))).toBe("unconfirmed");
     expect(terminals).toHaveLength(1);
-    expect(slow.typed).toEqual([`claude --resume ${MINE} " /team:tdd"\r`]);
+    expect(slow.typed).toEqual([`claude --resume ${MINE} ${instructed()} " /team:tdd"\r`]);
     expect(copied).toEqual(["/team:tdd", "/team:tdd #52"]);
     terminals.length = 0;
     await adapter.continueSession(MINE, tdd, workOf());
@@ -434,9 +442,62 @@ describe("Going on with a session", () => {
     rmSync(join(configDir, "sessions"), { recursive: true });
     await adapter.continueSession(MINE, tdd, workOf());
     expect(opened).toEqual([
-      { name: NAME, typed: ['claude " /team:tdd"\r'] },
-      { name: NAME, typed: [`claude --resume ${MINE} " /team:tdd"\r`] },
+      { name: NAME, typed: [`claude ${instructed()} " /team:tdd"\r`] },
+      { name: NAME, typed: [`claude --resume ${MINE} ${instructed()} " /team:tdd"\r`] },
     ]);
+  });
+});
+
+describe("Handing over the instructions for a Run's session", () => {
+  const tdd = { name: "tdd", namespace: "team" };
+  const launch = async (instructions: string) => {
+    mkdirSync(join(configDir, "sessions"), { recursive: true });
+    const opened = fakeTerminal(SHELL);
+    const { adapter } = adapterFor([], () => ({ ...opened, sendText: (text, execute) => (opened.sendText(text, execute), running("new")) }));
+    const result = await adapter.startNew(tdd, { ...workOf(), instructions });
+    rmSync(join(configDir, "sessions"), { recursive: true });
+    return { result, typed: opened.typed };
+  };
+
+  test("they are in a file, so that the shell never sees them", async () => {
+    const { typed } = await launch(INSTRUCTIONS);
+    expect(typed).toEqual([`claude ${instructed()} " /team:tdd"\r`]);
+    expect(readFileSync(/file "([^"]+)"/.exec(typed[0])![1], "utf8")).toBe(INSTRUCTIONS);
+  });
+
+  test("another Run's don't replace them, since a session may still be about to read them", async () => {
+    const [first, second] = [await launch("For a bug"), await launch("For a feature")].map(({ typed }) => /file "([^"]+)"/.exec(typed[0])![1]);
+    expect([first, second].map((file) => readFileSync(file, "utf8"))).toEqual(["For a bug", "For a feature"]);
+  });
+
+  test("nothing is handed over to a session that is only typed into", async () => {
+    running(MINE);
+    const terminal = fakeTerminal(SHELL);
+    const { adapter } = adapterFor([terminal]);
+    await adapter.continueSession(MINE, tdd, workOf());
+    expect(terminal.typed.join("")).not.toContain("system-prompt");
+  });
+
+  test("Claude Code starts without them when they can't be saved", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    writeFileSync(join(configDir, "skill-relay"), "a file where the folder should be");
+    expect(await launch(INSTRUCTIONS)).toEqual({ result: { session: "new" }, typed: ['claude " /team:tdd"\r'] });
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+
+  test("Claude Code starts without them when a shell could run parts of their path", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const parent = configDir;
+    configDir = join(parent, "$(run)");
+    mkdirSync(configDir);
+    try {
+      expect(await launch(INSTRUCTIONS)).toEqual({ result: { session: "new" }, typed: ['claude " /team:tdd"\r'] });
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      configDir = parent;
+      logged.mockRestore();
+    }
   });
 });
 

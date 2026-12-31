@@ -234,7 +234,7 @@ function eventsIn({ type, isSidechain, message, origin, toolUseResult }: Entry, 
   const stopsReply = (origin?.kind !== undefined && origin.kind !== "human") || texts.some((text) => text.startsWith(INTERRUPTED));
   return [
     ...(stopsReply ? [{ type: "replyStopped" as const, session }] : []),
-    ...(origin?.kind === "human" ? [{ type: "userMessage" as const, session }] : []),
+    ...(origin?.kind === "human" ? [{ type: "userMessage" as const, session, ...(typed.length > 0 && { startsSkill: true as const }) }] : []),
     ...typed.map((started): AgentEvent => ({ type: "skillStarted", ...started, startedBy: "user", session })),
   ];
 }

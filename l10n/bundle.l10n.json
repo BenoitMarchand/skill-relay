@@ -69,6 +69,8 @@
   "Done": "Done",
   "Skipped": "Skipped",
   "Mark Done": "Mark Done",
+  "Not finished yet": "Not finished yet",
+  "The Workflow Run {0} is in progress again, so nothing was deleted or closed": "The Workflow Run {0} is in progress again, so nothing was deleted or closed",
   "Skip": "Skip",
   "Ticket number or web address (optional)": "Ticket number or web address (optional)",
   "Start Workflow Run": "Start Workflow Run",

@@ -1,5 +1,5 @@
 import { findBlock } from "./fencedBlock";
-import type { SkillPack, Workflow } from "./skillPack";
+import type { SkillPack, Step, Workflow } from "./skillPack";
 import { listedName } from "./skillPacks";
 import { isMapping } from "./yamlText";
 
@@ -95,9 +95,20 @@ export function readNextStep(message: string, { steps }: Workflow, pack: SkillPa
   return { finished: root.finished.trim(), ...(isClear && why && { advice: { goOn: ways[0], reason: why } }) };
 }
 
-/** How the pack lists a Skill that the Agent names, perhaps by its full name or as a command. */
+/** Whether the report is about this Step. The Agent may name it by its Skill, unless that is another Step's id. */
+export function isAbout({ finished }: NextStepSuggestion, step: Step, { steps }: Workflow, pack: SkillPack): boolean {
+  if (steps.some(({ id }) => id === finished)) return step.id === finished;
+  return readName(finished, pack) === step.skill;
+}
+
+/** The Skill for an extra Step that the Agent names. */
 function readSkill(text: string, pack: SkillPack): string | undefined {
-  const [, namespace, name] = /^\/?(?:(.+):)?(.+)$/.exec(text.trim()) ?? [];
-  const listed = name && listedName({ name, namespace }, pack);
+  const listed = readName(text, pack);
   return listed && suggestible(pack).includes(listed) ? listed : undefined;
+}
+
+/** How the pack lists a Skill that the Agent names, perhaps by its full name or as a command. */
+function readName(text: string, pack: SkillPack): string | undefined {
+  const [, namespace, name] = /^\/?(?:(.+):)?(.+)$/.exec(text.trim()) ?? [];
+  return name ? listedName({ name, namespace }, pack) : undefined;
 }
