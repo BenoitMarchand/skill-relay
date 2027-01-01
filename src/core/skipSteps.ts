@@ -37,9 +37,9 @@ export function findWay(from: Step, to: string | undefined, { steps }: Workflow)
 export function stepBefore(run: WorkflowRun, { steps }: Workflow, from: Step, to: string): Step | undefined {
   const seen = new Set<Step>();
   for (let step = from; !seen.has(step); ) {
-    if (step.next.some((next) => next.step === to)) return step;
-    seen.add(step);
     const nextId = step.next.length === 1 ? step.next[0].step : run.paths?.[step.id];
+    if (nextId === to) return step;
+    seen.add(step);
     if (nextId === undefined || run.steps[nextId] !== "skipped" || !run.skipReasons?.[nextId]) return undefined;
     step = steps.find(({ id }) => id === nextId)!;
   }

@@ -144,8 +144,9 @@ export class AgentFinishes {
   followSkill(runId: string, run: WorkflowRun, workflow: Workflow, skill: string | undefined, startedBy: SkillStarter): WorkflowRun {
     const suggested = startedBy === "user" ? this.suggested(runId, run, workflow) : undefined;
     const position = positionOf(run, workflow);
-    // The next Step may run the same Skill. Its own button may have started it, and nothing is skipped unasked.
-    const isForNext = suggested && suggested.skipped.length > 0 && position.at === "step" && position.step.skill === skill;
+    // A Step that can come next may run the same Skill. Its own button may have started it, and nothing is skipped unasked.
+    const next = position.at === "branch" ? workflow.steps.filter(({ id }) => position.step.next.some(({ step }) => step === id)) : [position.step];
+    const isForNext = suggested && suggested.skipped.length > 0 && next.some((step) => step.skill === skill);
     if (suggested?.step && suggested.step.skill === skill && !isForNext) {
       this.settle(runId);
       return suggested.accepted;

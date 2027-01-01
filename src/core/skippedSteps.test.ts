@@ -140,6 +140,31 @@ describe("The Agent suggests a later Step", () => {
   });
 });
 
+test("at a branch, typing the Skill of a Step right after it starts that one, even if the suggested one runs it too", async () => {
+  const pack = {
+    namespace: "mattpocock-skills",
+    skills: ["tdd", "code-review", "pr", "retro"],
+    workflows: [
+      {
+        id: "twice",
+        title: "Twice",
+        steps: [
+          { id: "build", skill: "tdd", next: [{ step: "check", when: "Large" }, { step: "learn", when: "Small" }] },
+          { id: "check", skill: "code-review", next: "send" },
+          { id: "send", skill: "pr", next: "again" },
+          { id: "again", skill: "code-review" },
+          { id: "learn", skill: "retro" },
+        ],
+      },
+    ],
+  };
+  const run = await openRun({ pack, run: { workflow: "own/twice", steps: { build: "in progress" } } });
+  await run.says(reportOf("build", { next: "again", reason: "It is small." }));
+  expect(run.shown().suggestion?.skips).toBe("Skips: code-review, pr");
+  await run.types("code-review");
+  expect([run.steps(), run.paths()]).toEqual([{ build: "done", check: "in progress" }, { build: "check" }]);
+});
+
 describe("The way to the suggested Step", () => {
   const DIAGNOSE = { workflow: "bug-fix", steps: { diagnose: "in progress" } };
 
@@ -267,6 +292,16 @@ describe("The suggested Step is accepted, but hasn't started", () => {
     expect(run.shown().suggestion).toMatchObject({ title: "End this Workflow Run", skips: "Skips: Learn from the session" });
     await run.accept();
     expect(saved(run)).toMatchObject({ steps: { implement: "done", pr: "skipped", retro: "skipped" }, skipReasons: { pr: "It is open already.", retro: "Nothing to learn." } });
+  });
+
+  test("more can be skipped after that, along the path that was chosen", async () => {
+    const run = await openRun({ run: { workflow: "bug-fix", steps: { diagnose: "in progress" } } });
+    for (const [next, skips] of [["tdd", "Make the code testable"], ["code-review", "Fix it test by test"], ["pr", "Review the code"]]) {
+      await run.says(reportOf("diagnose", { next, reason: "It is small." }));
+      expect(run.shown().suggestion?.skips).toBe(`Skips: ${skips}`);
+      await run.accept();
+    }
+    expect(run.steps()).toEqual({ diagnose: "done", "improve-architecture": "skipped", tdd: "skipped", "code-review": "skipped", pr: "in progress" });
   });
 
   test("an extra Step added meanwhile goes on there, and can be reopened", async () => {
