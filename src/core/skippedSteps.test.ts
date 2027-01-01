@@ -10,11 +10,11 @@ import { NOT_FINISHED, openRun, pathOf, reportOf } from "./openRun";
  * |                            | S is suggested            | accepted, S not started | S is under way, N skipped | the end is suggested     | ended by accepting it   |
  * |----------------------------|---------------------------|-------------------------|---------------------------|--------------------------|-------------------------|
  * | the suggestion's button    | "one click skips"         | "when the start fails"  | not shown                 | "one click ends"         | not shown               |
- * | types S's Skill            | "typing its Skill", "the same Skill" | "when the start fails"  | as today: nothing         | as today                 | "stays ended"           |
+ * | types S's Skill            | "typing its Skill", "the same Skill", "at a branch, typing" | "when the start fails"  | as today: nothing         | as today                 | "stays ended"           |
  * | types N's Skill            | "the user starts"         | "can still be started"  | "can still be started"    | "the user starts"        | "stays ended"           |
  * | types F's, or of no Step   | reopens F, as today       | "writing before"        | as today                  | reopens F, as today      | "stays ended"           |
  * | the Agent starts N's Skill | "the user starts"         | as today: goes back     | as today: goes back       | "the user starts"        | as today: nothing       |
- * | the Agent reports          | newer advice, as today    | "a newer report"        | as today                  | newer advice, as today   | "stays ended"           |
+ * | the Agent reports          | newer advice, as today    | "a newer report", "more can be skipped" | as today   | newer advice, as today   | "stays ended"           |
  * | writes a message           | "the user starts"         | "writing before"        | as today: nothing         | "the user starts"        | "stays ended"           |
  * | Done, Skip (or a command)  | "the user starts"         | as today, for S         | as today, for S           | "the user starts"        | as today: nothing       |
  * | "Not finished yet"         | as today, for F           | "writing before"        | not shown                 | as today, for F          | not shown               |
@@ -35,6 +35,19 @@ async function suggested(given: Parameters<typeof openRun>[0] = {}) {
   const run = await openRun(given);
   await run.says(reportOf("implement", TO_RETRO));
   expect(run.shown().suggestion).toMatchObject({ title: "Learn from the session", skips: "Skips: Write the pull request" });
+  return run;
+}
+
+/** In a Workflow with these Steps, the Agent has finished `build` and would go on with the last one, `again`. */
+async function againSuggested(...steps: object[]) {
+  const pack = {
+    namespace: "mattpocock-skills",
+    skills: ["tdd", "code-review", "pr", "retro"],
+    workflows: [{ id: "twice", title: "Twice", steps: [...steps, { id: "send", skill: "pr", next: "again" }, { id: "again", skill: "code-review" }] }],
+  };
+  const run = await openRun({ pack, run: { workflow: "own/twice", steps: { build: "in progress" } } });
+  await run.says(reportOf("build", { next: "again", reason: "It is small." }));
+  expect(run.shown().suggestion?.skips).toBe("Skips: code-review, pr");
   return run;
 }
 
@@ -106,17 +119,24 @@ describe("The Agent suggests a later Step", () => {
   });
 
   test("when the next Step runs the same Skill, starting that one skips nothing", async () => {
-    const pack = {
-      namespace: "mattpocock-skills",
-      skills: ["tdd", "code-review", "pr"],
-      workflows: [{ id: "twice", title: "Twice", steps: [{ id: "build", skill: "tdd", next: "check" }, { id: "check", skill: "code-review", next: "send" }, { id: "send", skill: "pr", next: "again" }, { id: "again", skill: "code-review" }] }],
-    };
-    const run = await openRun({ pack, run: { workflow: "own/twice", steps: { build: "in progress" } } });
-    await run.says(reportOf("build", { next: "again", reason: "It is small." }));
-    expect(run.shown().suggestion?.skips).toBe("Skips: code-review, pr");
+    const run = await againSuggested({ id: "build", skill: "tdd", next: "check" }, { id: "check", skill: "code-review", next: "send" });
     await run.click("check", "Start in Fake Agent");
     await run.types("code-review");
     expect([run.steps(), run.shown().suggestion]).toEqual([{ build: "done", check: "in progress" }, undefined]);
+  });
+
+  test("at a branch, typing the Skill of a Step right after it starts that one, even if the finished one runs it too", async () => {
+    for (const skill of ["tdd", "code-review"]) {
+      const run = await againSuggested(
+        { id: "build", skill, next: [{ step: "check", when: "Large" }, { step: "learn", when: "Small" }] },
+        { id: "check", skill: "code-review", next: "send" },
+        { id: "learn", skill: "retro" },
+      );
+      await run.types("code-review");
+      expect([run.steps(), run.paths(), run.shown().suggestion]).toEqual([{ build: "done", check: "in progress" }, { build: "check" }, undefined]);
+      await run.writes();
+      expect(run.steps()).toEqual({ build: "done", check: "in progress" });
+    }
   });
 
   test("after an extra Step, it skips from there", async () => {
@@ -138,31 +158,6 @@ describe("The Agent suggests a later Step", () => {
     await run.says(reportOf("implement", TO_RETRO));
     expect(run.shown().suggestion).toBeUndefined();
   });
-});
-
-test("at a branch, typing the Skill of a Step right after it starts that one, even if the suggested one runs it too", async () => {
-  const pack = {
-    namespace: "mattpocock-skills",
-    skills: ["tdd", "code-review", "pr", "retro"],
-    workflows: [
-      {
-        id: "twice",
-        title: "Twice",
-        steps: [
-          { id: "build", skill: "tdd", next: [{ step: "check", when: "Large" }, { step: "learn", when: "Small" }] },
-          { id: "check", skill: "code-review", next: "send" },
-          { id: "send", skill: "pr", next: "again" },
-          { id: "again", skill: "code-review" },
-          { id: "learn", skill: "retro" },
-        ],
-      },
-    ],
-  };
-  const run = await openRun({ pack, run: { workflow: "own/twice", steps: { build: "in progress" } } });
-  await run.says(reportOf("build", { next: "again", reason: "It is small." }));
-  expect(run.shown().suggestion?.skips).toBe("Skips: code-review, pr");
-  await run.types("code-review");
-  expect([run.steps(), run.paths()]).toEqual([{ build: "done", check: "in progress" }, { build: "check" }]);
 });
 
 describe("The way to the suggested Step", () => {

@@ -4,7 +4,7 @@ import { findWay, skipTo, stepBefore } from "./skipSteps";
 import type { Step, Workflow } from "./skillPack";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { reachableFrom } from "./walkSteps";
-import { finishStep, positionOf, type EndState, type WorkflowRun } from "./workflowRun";
+import { choosePath, finishStep, positionOf, type EndState, type WorkflowRun } from "./workflowRun";
 
 interface Finish {
   stepId: string;
@@ -144,12 +144,13 @@ export class AgentFinishes {
   followSkill(runId: string, run: WorkflowRun, workflow: Workflow, skill: string | undefined, startedBy: SkillStarter): WorkflowRun {
     const suggested = startedBy === "user" ? this.suggested(runId, run, workflow) : undefined;
     const position = positionOf(run, workflow);
-    // A Step that can come next may run the same Skill. Its own button may have started it, and nothing is skipped unasked.
-    const next = position.at === "branch" ? workflow.steps.filter(({ id }) => position.step.next.some(({ step }) => step === id)) : [position.step];
-    const isForNext = suggested && suggested.skipped.length > 0 && next.some((step) => step.skill === skill);
-    if (suggested?.step && suggested.step.skill === skill && !isForNext) {
+    if (suggested?.step && suggested.step.skill === skill) {
       this.settle(runId);
-      return suggested.accepted;
+      // A Step that can come next may run the same Skill. Its own button may have started it, and nothing is skipped unasked.
+      const ahead = position.at === "branch" ? position.step.next.map(({ step }) => step) : [position.step.id];
+      const next = suggested.skipped.length > 0 && workflow.steps.find((step) => ahead.includes(step.id) && step.skill === skill);
+      if (!next) return suggested.accepted;
+      return position.at === "branch" ? choosePath(run, workflow, position.step.id, next.id) : run;
     }
     if (position.at === "step" && position.step.skill === skill) {
       this.settle(runId);
