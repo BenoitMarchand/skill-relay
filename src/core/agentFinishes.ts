@@ -148,9 +148,9 @@ export class AgentFinishes {
       this.settle(runId);
       // A Step that can come next may run the same Skill. Its own button may have started it, and nothing is skipped unasked.
       const ahead = position.at === "branch" ? position.step.next.map(({ step }) => step) : [position.step.id];
-      const next = suggested.skipped.length > 0 && workflow.steps.find((step) => ahead.includes(step.id) && step.skill === skill);
-      if (!next) return suggested.accepted;
-      return position.at === "branch" ? choosePath(run, workflow, position.step.id, next.id) : run;
+      const next = ahead.find((id) => workflow.steps.some((step) => step.id === id && step.skill === skill));
+      if (suggested.skipped.length === 0 || next === undefined) return suggested.accepted;
+      return position.at === "branch" ? choosePath(run, workflow, position.step.id, next) : run;
     }
     if (position.at === "step" && position.step.skill === skill) {
       this.settle(runId);

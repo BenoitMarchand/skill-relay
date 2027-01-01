@@ -139,6 +139,16 @@ describe("The Agent suggests a later Step", () => {
     }
   });
 
+  test("at a branch where two paths run the same Skill, typing it takes the first one, whatever the order of the Steps", async () => {
+    const run = await againSuggested(
+      { id: "build", skill: "tdd", next: [{ step: "check", when: "Large" }, { step: "learn", when: "Small" }] },
+      { id: "learn", skill: "code-review" },
+      { id: "check", skill: "code-review", next: "send" },
+    );
+    await run.types("code-review");
+    expect([run.steps(), run.paths()]).toEqual([{ build: "done", check: "in progress" }, { build: "check" }]);
+  });
+
   test("after an extra Step, it skips from there", async () => {
     const run = await openRun();
     await run.says(reportOf("implement", { extra: "code-review", reason: "It is large." }));
