@@ -21,7 +21,8 @@ import { filesOf, runCheck, type SetupItem, type SetupStatus } from "./setup";
 import type { QuestionRoundPattern, SkillPack, Workflow } from "./skillPack";
 import { findInstalled, isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
 import { SkillStarts } from "./skillStarts";
-import type { SkillStarter } from "./stepDetection";
+import { forgetOldReasons } from "./skipSteps";
+import { returnToSkipped, skippedBefore, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type StepAction, type WorkflowGraph } from "./workflowGraph";
@@ -185,7 +186,7 @@ export type ViewState = {
       request?: RequestView;
       /** What the user should know or do now. */
       hint?: string;
-      /** The Step that the Agent would go on with. The usual actions stay available next to it. */
+      /** How the Agent would go on. The usual actions stay available next to it. */
       suggestion?: RecommendedOption;
       /** The Question Round to answer in this Run. */
       round?: RoundView;
@@ -225,8 +226,10 @@ export type FromView =
   | { type: "startSkill"; runId: string; stepId: string }
   /** Like `startSkill`, but gives the Run a new session, whatever became of the one it has. */
   | { type: "startInNewSession"; runId: string; stepId: string }
-  /** Starts the Step that the Agent suggests, if it still does. */
-  | { type: "followSuggestion"; runId: string; stepId: string }
+  /** Starts the Step that the Agent suggests, if it still does, and skips those before it. Without a Step, it ends the Run. */
+  | { type: "followSuggestion"; runId: string; stepId?: string }
+  /** Goes back to a skipped Step, also after the end of the Run, and starts it. */
+  | { type: "startSkipped"; runId: string; stepId: string }
   | { type: "choosePath"; runId: string; from: string; to: string }
   /** One Answer per card, in the same order. Blank ones are left out. */
   | { type: "sendAnswers"; roundId: string; answers: string[] };
@@ -438,7 +441,9 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       const matched = match({ ok: true, run });
       if (!matched.ok) return run;
       const { workflow } = matched;
-      const changed = change(run, workflow);
+      const given = forgetOldReasons(run);
+      const made = change(given, workflow);
+      const changed = made === given ? run : forgetOldReasons(made);
       finishes = positionOf(run, workflow).at !== "end" && positionOf(changed, workflow).at === "end";
       return changed;
     });
@@ -488,20 +493,43 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
       }),
     );
 
-  /** Goes on as the Agent suggests: does nothing if it no longer suggests this Step. */
-  const followSuggestion = async (runId: string, stepId: string): Promise<void> => {
-    let accepted = false;
+  /** Goes on as the Agent suggests: does nothing if it no longer suggests this Step, or without one to end the Run. */
+  const followSuggestion = async (runId: string, stepId: string | undefined): Promise<void> => {
+    let isFollowed = false;
     await beforeNextEvent(() =>
       updateRun(runId, (run, workflow) => {
-        const suggested = finishes.suggested(runId, run, workflow);
-        accepted = suggested?.step.id === stepId;
-        if (!suggested || !accepted) return run;
+        const accepted = finishes.follow(runId, run, workflow, stepId);
+        if (!accepted) return run;
+        isFollowed = true;
         // What the Agent started before it suggested this was part of the finished Step.
         heldSkills.delete(runId);
-        return suggested.accepted;
+        return accepted;
       }),
     );
-    if (accepted) await starts.startSkill(runId, stepId, { anew: false });
+    if (isFollowed && stepId !== undefined) await starts.startSkill(runId, stepId, { anew: false });
+  };
+
+  /** Goes back to a skipped Step and starts it: does nothing if it is no longer skipped, or can't be started now. */
+  const startSkipped = async (runId: string, stepId: string): Promise<void> => {
+    const matched = matchedRun(runId);
+    const step = matched?.ok && skippedBefore(matched.run, matched.workflow).find(({ id }) => id === stepId);
+    if (!step || starts.isBusy(runId, step)) return;
+    let isBack = false;
+    await beforeNextEvent(() =>
+      updateRun(runId, (run, workflow) => {
+        const returned = returnToSkipped(run, workflow, stepId);
+        isBack = returned !== run;
+        if (isBack) {
+          heldSkills.delete(runId);
+          finishes.settle(runId);
+        }
+        return returned;
+      }),
+    );
+    if (!isBack) return;
+    // Looking at a finished Run hasn't made it the active one.
+    activate(runId);
+    await starts.startSkill(runId, stepId, { anew: false });
   };
 
   /** The user has written in this session, and not to start a Skill. */
@@ -731,6 +759,8 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
             return starts.startSkill(message.runId, message.stepId, { anew: true });
           case "followSuggestion":
             return followSuggestion(message.runId, message.stepId);
+          case "startSkipped":
+            return startSkipped(message.runId, message.stepId);
           case "sendAnswers":
             return viewed.runId === undefined ? undefined : sendAnswers(viewed.runId, message.roundId, message.answers);
           case "choosePath":

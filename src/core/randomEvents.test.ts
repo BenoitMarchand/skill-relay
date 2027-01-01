@@ -19,10 +19,19 @@ const EVENTS = 12;
 const TIMEOUT_MS = Math.max(30_000, RUNS * 100);
 
 /** Branches within branches, whose paths come together again. Each Step has its id as its Skill. */
-const NEXT: Record<string, string[]> = { a: ["b", "c"], b: ["c", "d"], c: ["d"], d: ["e"], e: [] };
+const NEXT: Record<string, string[]> = { a: ["b", "c"], b: ["c", "d"], c: ["d"], d: ["e"], e: ["f"], f: [] };
 /** Whether a Step can still come after this one. */
 const isAhead = (step: string, from: string): boolean => NEXT[from].some((next) => next === step || isAhead(step, next));
 const STEPS = Object.keys(NEXT);
+const LAST = STEPS.at(-1)!;
+/** Every way from this Step to the other one, without the two. */
+const waysTo = (to: string, from: string): string[][] => NEXT[from].flatMap((next) => (next === to ? [[]] : waysTo(to, next).map((way) => [next, ...way])));
+/** The Steps that a suggestion made at the end of this Step would skip. Undefined when that isn't clear. Without `to`, it ends the Run. */
+function skippedOnTheWay(from: string, to: string | undefined): string[] | undefined {
+  if (to !== undefined && NEXT[from].includes(to)) return [];
+  const ways = to === undefined ? waysTo(LAST, from).map((way) => [...way, LAST]) : waysTo(to, from);
+  return ways.length === 1 ? ways[0] : undefined;
+}
 const PACK = {
   namespace: "own",
   skills: STEPS,
@@ -87,7 +96,10 @@ async function openRun() {
     extras: () => (parse(files[RUN_FILE]).extraSteps ?? []) as { id: string; skill: string; after: string; state: string }[],
     /** The Steps that the graph shows, with their state once they are reached. */
     nodes: () => shown().graph.nodes.map(({ id, progress }) => ({ id, state: progress?.state })),
+    reasons: () => (parse(files[RUN_FILE]).skipReasons ?? {}) as Record<string, string>,
     suggestion: () => shown().suggestion,
+    /** The Steps that following it would skip. */
+    toSkip: () => shown().suggestion?.skips?.replace("Skips: ", "").split(", ") ?? [],
     buttons: () => shown().graph.nodes.flatMap(({ actions }) => actions?.map(({ message }) => message) ?? []),
   };
 }
@@ -108,7 +120,7 @@ const typed = (name: string, session: string, args?: string): AgentEvent[] => [
 
 test("whatever happens in a Run, a suggestion can be followed, and only a click or a command starts something", async () => {
   /** How often each case came up, so that the test can't pass without having reached it. */
-  const reached = { shown: 0, accepted: 0, acceptedAtBranch: 0, lateReport: 0, reportWithMessage: 0, agentWentAhead: 0, startButton: 0, startCommand: 0, startedAfterClear: 0, extraAdded: 0, extraAfterExtra: 0, extraAtBranch: 0, extraEnded: 0 };
+  const reached = { shown: 0, accepted: 0, acceptedAtBranch: 0, lateReport: 0, reportWithMessage: 0, agentWentAhead: 0, startButton: 0, startCommand: 0, startedAfterClear: 0, extraAdded: 0, extraAfterExtra: 0, extraAtBranch: 0, extraEnded: 0, skipSuggested: 0, skipAccepted: 0, endAccepted: 0, skippedStarted: 0, skippedStartedAfterEnd: 0 };
 
   for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
     const random = numbersFrom(seed);
@@ -142,29 +154,44 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
         case "report": {
           const finished = random(4) ? (marked ?? extraNow?.skill ?? current ?? pick(STEPS)) : pick(STEPS);
           const next = random(4) && NEXT[finished]?.length ? pick(NEXT[finished]) : pick(STEPS);
-          const extra = random(3) === 0;
+          const kind = pick(["extra", "extra", "extra", "next", "next", "next", "end"] as const);
           // Sometimes the user's message is still being dealt with.
           const message: AgentEvent[] = random(4) ? [] : [{ type: "userMessage", session }];
           if (message.length > 0) reached.reportWithMessage++;
-          happened.push(`${message.length > 0 ? "write and " : ""}report ${finished}, ${extra ? "extra" : "next"} ${next}`);
-          const text = `Done.\n\n\`\`\`skill-relay-step\n${JSON.stringify({ finished, [extra ? "extra" : "next"]: next, reason: `Reason ${i}` })}\n\`\`\``;
+          happened.push(`${message.length > 0 ? "write and " : ""}report ${finished}, ${kind} ${next}`);
+          const text = `Done.\n\n\`\`\`skill-relay-step\n${JSON.stringify({ finished, [kind]: kind === "end" ? true : next, reason: `Reason ${i}` })}\n\`\`\``;
           await run.send(...message, { type: "agentMessage", text, endsTurn: true, session });
           const isLate = finished === marked;
           const counts = isLate || (!extraNow && before[finished] === "in progress" && run.steps()[finished] === "done");
-          if (counts && (extra || NEXT[finished].includes(next))) {
+          const toSkip = kind === "extra" ? [] : skippedOnTheWay(finished, kind === "end" ? undefined : next);
+          if (counts && toSkip && (kind !== "end" || toSkip.length > 0)) {
             if (isLate) reached.lateReport++;
+            if (toSkip.length > 0) reached.skipSuggested++;
             const { title, reason } = run.suggestion() ?? {};
-            check(`The report's advice is shown`, title?.replace(/ \(.*/, "") === next && reason === `Reason ${i}`);
-          }
+            check(`The report's advice is shown`, title?.replace(/ \(.*/, "") === (kind === "end" ? "End this Workflow Run" : next) && reason === `Reason ${i}`);
+            check(`The Steps to skip are shown: ${toSkip.join()}`, run.toSkip().join() === toSkip.join());
+          } else if (counts) check("Nothing is suggested when it isn't clear what to skip", run.suggestion() === undefined);
           break;
         }
         case "accept": {
           if (suggested?.type !== "followSuggestion") continue;
           const { stepId } = suggested;
-          happened.push(`accept ${stepId}`);
+          const toSkip = run.toSkip();
+          const { reason } = run.suggestion()!;
+          happened.push(`accept ${stepId ?? "the end"}`);
           reached.accepted++;
           if (!current) reached.acceptedAtBranch++;
           await run.receive(suggested);
+          if (toSkip.length > 0) {
+            reached.skipAccepted++;
+            check("The reason is kept with each skipped Step", toSkip.every((id) => run.reasons()[id] === reason));
+          }
+          if (stepId === undefined) {
+            reached.endAccepted++;
+            check("Accepting the end only skips what was shown", STEPS.every((id) => run.steps()[id] === (toSkip.includes(id) ? "skipped" : before[id])));
+            check("The Run has ended", run.nodes().every(({ state }) => state !== "in progress") && run.suggestion() === undefined);
+            break;
+          }
           const added = run.extras().find(({ id }) => id === stepId);
           toStart = added?.skill ?? stepId;
           if (added) {
@@ -173,7 +200,8 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
             if (extrasBefore.some(({ after }) => after === added.after)) reached.extraAfterExtra++;
             check("Accepting an extra Step leaves the planned ones and earlier extra ones as they are", JSON.stringify([run.steps(), run.extras().slice(0, -1)]) === JSON.stringify([before, extrasBefore]));
           } else {
-            check("Accepting only puts the suggested Step in progress", STEPS.every((id) => run.steps()[id] === (id === stepId ? "in progress" : before[id])));
+            const expected = (id: string) => (id === stepId ? "in progress" : toSkip.includes(id) ? "skipped" : before[id]);
+            check("Accepting only skips what was shown and puts the suggested Step in progress", STEPS.every((id) => run.steps()[id] === expected(id)));
           }
           await run.send(...typed(toStart, session));
           const state = added ? run.extras().find(({ id }) => id === stepId)?.state : run.steps()[stepId];
@@ -233,6 +261,14 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
             reached.startButton++;
             await run.send(...typed(toStart, session));
           }
+          if (message.type === "startSkipped") {
+            const { stepId } = message;
+            toStart = extrasBefore.find(({ id }) => id === stepId)?.skill ?? stepId;
+            reached.skippedStarted++;
+            if (Object.values(before).every((state) => state !== "in progress") && before[LAST]) reached.skippedStartedAfterEnd++;
+            check("The skipped Step is in progress", run.nodes().find(({ id }) => id === stepId)?.state === "in progress");
+            await run.send(...typed(toStart, session));
+          }
           if (message.type === "finishStep" && message.state === "done" && STEPS.includes(message.stepId)) justMarked = message.stepId;
         }
       }
@@ -249,6 +285,7 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
         if (planned && happened.at(-1)?.startsWith("report")) check("The Run goes on with the Step that was next before", run.steps()[planned] === "in progress");
       }
       check("The file's planned Steps are only the Workflow's", Object.keys(run.steps()).every((id) => STEPS.includes(id)));
+      check("Only skipped Steps have a reason for it", Object.keys(run.reasons()).every((id) => run.steps()[id] === "skipped"));
       const nodes = run.nodes();
       check("The graph shows each Step once, the extra ones included", nodes.length === new Set(nodes.map(({ id }) => id)).size && [...STEPS, ...extras.map(({ id }) => id)].every((id) => nodes.some((node) => node.id === id)));
       check("At most one Step is in progress", nodes.filter(({ state }) => state === "in progress").length <= 1);
@@ -257,7 +294,7 @@ test("whatever happens in a Run, a suggestion can be followed, and only a click 
         reached.shown++;
         const { stepId } = suggestion;
         // An extra one can only be added from the suggestion.
-        const isPlanned = STEPS.includes(stepId);
+        const isPlanned = stepId !== undefined && STEPS.includes(stepId) && run.toSkip().length === 0;
         if (isPlanned) check(
           "A suggested Step can also be started or chosen by a usual button",
           run.buttons().some((button) => (button.type === "startSkill" && button.stepId === stepId) || (button.type === "choosePath" && button.to === stepId)),

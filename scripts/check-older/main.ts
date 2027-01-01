@@ -8,7 +8,7 @@ export interface Version {
 }
 
 /** What came up, so that a check that never got there doesn't pass. */
-export type Reached = Record<"olderOpened" | "olderChanged" | "olderSawExtra" | "olderChangedWithExtra" | "extraWasUnderWay" | "olderWentBackToItsPlace", number>;
+export type Reached = Record<"olderOpened" | "olderChanged" | "olderSawExtra" | "olderChangedWithExtra" | "extraWasUnderWay" | "olderWentBackToItsPlace" | "olderChangedWithReasons", number>;
 
 const NEXT: Record<string, string[]> = { a: ["b"], b: ["c", "d"], c: ["d"], d: ["e"], e: [] };
 const STEPS = Object.keys(NEXT);
@@ -30,6 +30,7 @@ const RUN_FILE = ".skill-relay/runs/run.yaml";
 interface SavedRun {
   steps: Record<string, string>;
   extraSteps?: { id: string; after: string; state: string }[];
+  skipReasons?: Record<string, string>;
   fromLater?: unknown;
 }
 /** Stands for what a version to come may add to the file. */
@@ -96,14 +97,26 @@ export async function knowsExtraSteps(version: Version): Promise<boolean> {
   return view.nodes().some(({ id }) => id === "b-extra-1");
 }
 
+/** Whether this version takes away the reasons of Steps that are no longer skipped, and only those, rather than keeping them all. */
+export async function knowsSkipReasons(version: Version): Promise<boolean> {
+  const run = { workflow: "w", startedAt: "2026-12-01T10:00:00Z", steps: { a: "skipped", b: "in progress" }, skipReasons: { a: "Why", b: "Old" } };
+  const files = { [RUN_FILE]: JSON.stringify(run) };
+  const view = await open(version, files);
+  await view.receive({ type: "finishStep", runId: "run", stepId: "b", state: "skipped" });
+  const saved = parseYaml(files[RUN_FILE]) as SavedRun;
+  // One that can't even skip a Step doesn't either: `takeTurns` tells what is wrong with it.
+  return saved.steps.b === "skipped" && JSON.stringify(saved.skipReasons) === JSON.stringify({ a: "Why" });
+}
+
 /**
  * Goes through Runs whose file two versions take turns with, as teammates do. Yields what went wrong, one for each Run, and how
  * often what matters came up. The older version only gets what every version knows: clicks and typed Skills.
  */
-export async function takeTurns(older: Version, newer: Version, runs: number): Promise<{ problems: string[]; reached: Reached; olderKnows: boolean }> {
+export async function takeTurns(older: Version, newer: Version, runs: number): Promise<{ problems: string[]; reached: Reached; olderKnows: boolean; olderKnowsReasons: boolean }> {
   const problems: string[] = [];
   const olderKnows = await knowsExtraSteps(older);
-  const reached: Reached = { olderOpened: 0, olderChanged: 0, olderSawExtra: 0, olderChangedWithExtra: 0, extraWasUnderWay: 0, olderWentBackToItsPlace: 0 };
+  const olderKnowsReasons = await knowsSkipReasons(older);
+  const reached: Reached = { olderOpened: 0, olderChanged: 0, olderSawExtra: 0, olderChangedWithExtra: 0, extraWasUnderWay: 0, olderWentBackToItsPlace: 0, olderChangedWithReasons: 0 };
 
   for (let seed = 1; seed <= runs; seed++) {
     const random = numbersFrom(seed);
@@ -153,7 +166,7 @@ export async function takeTurns(older: Version, newer: Version, runs: number): P
 
       for (let i = 0; i <= random(3) && !problem; i++) {
         const current = view.nodes().find(({ state }) => state === "in progress")?.id;
-        const action = isOlder ? pick(["click", "type"]) : pick(["click", "type", "extra", "extra", "extra", "report"]);
+        const action = isOlder ? pick(["click", "type"]) : pick(["click", "type", "extra", "extra", "extra", "end", "later", "later"]);
         if (action === "click") {
           const buttons = view.buttons().filter(({ type }) => type === "finishStep" || type === "choosePath");
           if (buttons.length === 0) continue;
@@ -167,7 +180,7 @@ export async function takeTurns(older: Version, newer: Version, runs: number): P
         } else {
           if (!current) continue;
           const skill = saved().extraSteps?.find(({ id }) => id === current)?.id.replace(/-extra-\d+$/, "") ?? current;
-          const next = action === "extra" ? { extra: pick(STEPS) } : { end: true };
+          const next = action === "extra" ? { extra: pick(STEPS) } : action === "end" ? { end: true } : { next: pick(STEPS) };
           happened.push(`report ${skill}, ${JSON.stringify(next)}`);
           await view.reports(skill, next);
           const suggestion = view.suggestion();
@@ -186,11 +199,13 @@ export async function takeTurns(older: Version, newer: Version, runs: number): P
       reached.olderChanged++;
       if (extras.length > 0) reached.olderChangedWithExtra++;
       if (underWay && after.steps[underWay.after] === "in progress") reached.olderWentBackToItsPlace++;
+      if (before.skipReasons) reached.olderChangedWithReasons++;
+      if (!olderKnowsReasons) check("The older version keeps the reasons for skipping", JSON.stringify(after.skipReasons) === JSON.stringify(before.skipReasons));
       if (!olderKnows) check("The older version keeps the extra Steps", JSON.stringify(after.extraSteps) === JSON.stringify(before.extraSteps));
     }
     if (problem) problems.push(problem);
   }
-  return { problems, reached, olderKnows };
+  return { problems, reached, olderKnows, olderKnowsReasons };
 }
 
 /** The cases that came up too rarely to tell anything. One that knows extra Steps takes them away itself when it goes back. */

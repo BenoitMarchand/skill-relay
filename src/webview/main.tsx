@@ -235,13 +235,14 @@ function Recommendation({ recommendation, ticket }: { recommendation: Recommenda
 }
 
 /** A way to go on, which stands out when it is the recommended one. */
-function OptionCard({ option: { title, pack, reason, badge, actions }, onAction }: { option: RecommendedOption; onAction: (message: FromView) => void }) {
+function OptionCard({ option: { title, pack, reason, skips, badge, actions }, onAction }: { option: RecommendedOption; onAction: (message: FromView) => void }) {
   return (
     <section className={badge ? "card recommended" : "card"}>
       {badge && <strong>{badge}</strong>}
       <h3>{title}</h3>
       {pack && <div className="pack">{pack}</div>}
       <p className="text">{reason}</p>
+      {skips && <p className="text">{skips}</p>}
       <div className="submit">
         {actions.map(({ label, message }) => (
           <button key={label} onClick={() => onAction(message)}>
@@ -425,7 +426,8 @@ function Graph({ graph }: { graph: WorkflowGraph }) {
 
   const container = useRef<HTMLDivElement>(null);
   const [flow, setFlow] = useState<ReactFlowInstance<StepNodeType | Node, RoutedEdgeType>>();
-  const current = graph.nodes.find(({ progress }) => progress?.state === "in progress") ?? graph.nodes.find(({ actions }) => actions) ?? graph.nodes[0];
+  // Skipped Steps, which have a button too, come before the branch or the last Step.
+  const current = graph.nodes.find(({ progress }) => progress?.state === "in progress") ?? graph.nodes.filter(({ actions }) => actions).at(-1) ?? graph.nodes[0];
   const currentColumn = current.column;
   const lastColumn = Math.max(...graph.nodes.map(({ column }) => column));
 

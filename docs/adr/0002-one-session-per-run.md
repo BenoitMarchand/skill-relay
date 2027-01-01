@@ -27,6 +27,8 @@ There is one exception to a finished Run giving up its Session (#77). When the A
 
 The user can also put a finished Run back to work by accepting an extra Step that the Agent suggests at its end (#79), even one that they ended or confirmed themselves. It then has its Session again, or gets a new one if another Run has taken it. The suggestion alone keeps no Session: until it is accepted, the Session may be used for other work.
 
+Starting a skipped Step by its button puts a finished Run back to work in the same way (#80).
+
 ## Considered options
 
 - **Send `/clear` between Steps, or make it a Step.** It exists only in Claude Code, it isn't a Skill, and it takes away a conversation that the user may still want. It also leaves several Runs in one Session.

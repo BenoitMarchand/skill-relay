@@ -25,6 +25,8 @@ export interface WorkflowRun {
   paths?: Record<string, string>;
   /** The Steps added to this Run only. */
   extraSteps?: ExtraStep[];
+  /** By Step id: why the Agent suggested skipping it. Means nothing for a Step that isn't skipped, or no longer. */
+  skipReasons?: Record<string, string>;
   /** What the user answered to the Agent's Question Rounds, oldest first. */
   answers?: SavedAnswer[];
 }
@@ -189,7 +191,7 @@ export function readRun(text: string, translate: Translate): LoadedRun {
   if (!isMapping(root)) return { ok: false, errors: [translate("The Run file must be a mapping")] };
 
   const errors: string[] = [];
-  const { workflow, ticket, description, startedAt, steps, paths = {}, extraSteps = [], answers = [] } = root;
+  const { workflow, ticket, description, startedAt, steps, paths = {}, extraSteps = [], skipReasons = {}, answers = [] } = root;
   const isText = (value: unknown) => typeof value === "string" && value.trim() !== "";
   const checkState = (path: string, state: unknown) => {
     if (STEP_STATES.some((known) => known === state)) return;
@@ -227,6 +229,13 @@ export function readRun(text: string, translate: Translate): LoadedRun {
         if (!isText(extra[key])) errors.push(translate('"{0}" must be non-empty text', `${path}.${key}`));
       }
       checkState(`${path}.state`, extra.state);
+    }
+  }
+  if (!isMapping(skipReasons)) {
+    errors.push(translate('"{0}" must be a mapping', "skipReasons"));
+  } else {
+    for (const [id, reason] of Object.entries(skipReasons)) {
+      if (!isText(reason)) errors.push(translate('"{0}" must be non-empty text', `skipReasons.${id}`));
     }
   }
   // Only ever added to, so what each one holds doesn't matter here.
