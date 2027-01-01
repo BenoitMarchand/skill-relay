@@ -91,6 +91,24 @@ function advanceAlong(run: WorkflowRun, route: Step[], startedBy: SkillStarter):
   return enterStep(moved, route[route.length - 1].id);
 }
 
+/** The skipped Steps that the Run can go back to: those on its way, before where it stands. */
+export function skippedBefore(given: WorkflowRun, givenWorkflow: Workflow): Step[] {
+  const { run, workflow } = withExtraSteps(given, givenWorkflow);
+  const way = stepsOnTheWay(run, workflow);
+  const position = positionOf(run, workflow);
+  const passed = position.at === "end" ? way : way.slice(0, Math.max(0, way.indexOf(position.step)));
+  return passed.filter(({ id }) => run.steps[id] === "skipped");
+}
+
+/** Puts a skipped Step in progress. Those after it count as not reached, as when its Skill is typed. Changes nothing if the Run can't go back there. */
+export function returnToSkipped(run: WorkflowRun, workflow: Workflow, stepId: string): WorkflowRun {
+  const planned = withExtraSteps(run, workflow);
+  const step = skippedBefore(planned.run, planned.workflow).find(({ id }) => id === stepId);
+  if (!step) return run;
+  const kept = forgetAllBut(planned.run, trailTo(step, planned.run, planned.workflow));
+  return withoutExtraSteps(enterStep(kept, stepId), run, workflow);
+}
+
 function forgetAllBut(run: WorkflowRun, steps: Step[]): WorkflowRun {
   const keep = <T>(byStep: Record<string, T>) =>
     Object.fromEntries(Object.entries(byStep).filter(([id]) => steps.some((step) => step.id === id)));

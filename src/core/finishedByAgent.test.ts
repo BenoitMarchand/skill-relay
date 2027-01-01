@@ -656,8 +656,6 @@ describe("The Agent suggests how to go on", () => {
   });
 
   test.each([
-    ["a later Step", reportOf("implement", { next: "retro", reason: "It is open." })],
-    ["the end of the Run", reportOf("implement", { end: true, reason: "That was all." })],
     ["an earlier Step", reportOf("implement", { next: "implement", reason: "Once more." })],
     ["a Skill outside the Skill Pack", reportOf("implement", { extra: "deploy", reason: "It is ready." })],
     ["a Step without a reason", reportOf("implement", { next: "pr" })],

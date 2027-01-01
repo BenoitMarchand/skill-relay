@@ -1,7 +1,8 @@
-import type { SuggestedStep } from "./agentFinishes";
+import type { Suggestion } from "./agentFinishes";
 import type { RecommendedOption } from "./recommendation";
 import { isExtra, withExtraSteps } from "./extraSteps";
 import type { Workflow } from "./skillPack";
+import { skippedBefore } from "./stepDetection";
 import { ticketUrl } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type StepAction, type WorkflowGraph } from "./workflowGraph";
@@ -20,7 +21,7 @@ interface AgentOfRun {
   hasSession: boolean;
   /** The id of the Step that it has reported as finished, as long as that can go back in progress. */
   finished?: string;
-  suggested?: SuggestedStep;
+  suggested?: Suggestion;
 }
 
 export const STATE_LABELS: Record<StepState, string> = { "in progress": "In progress", done: "Done", skipped: "Skipped" };
@@ -43,6 +44,7 @@ export function showProgress(
     // Without a title, the view shows the Skill.
     return name === step.skill ? title : name;
   };
+  const skipped = new Set(skippedBefore(run, workflow).map(({ id }) => id));
   const nextOf = new Map(workflow.steps.map(({ id, next }) => [id, next]));
 
   return {
@@ -52,6 +54,7 @@ export function showProgress(
         const state = run.steps[node.id];
         const actions = [
           ...(position.at !== "end" && position.step.id === node.id ? actionsAt(position, runId, agent, translate) : []),
+          ...(skipped.has(node.id) ? [{ label: startLabel(agent, translate), message: { type: "startSkipped", runId, stepId: node.id } } as const] : []),
           ...(agent.finished === node.id ? [{ label: translate("Not finished yet"), message: { type: "reopenStep", runId, stepId: node.id } } as const] : []),
         ];
         const title = titleOf(node.id, node.title);
@@ -79,10 +82,22 @@ export function showProgress(
   };
 }
 
-function showSuggestion({ step, reason, accepted }: SuggestedStep, runId: string, workflow: Workflow, agent: AgentOfRun, translate: Translate): RecommendedOption {
+function showSuggestion({ step, skipped, reason, accepted }: Suggestion, runId: string, workflow: Workflow, agent: AgentOfRun, translate: Translate): RecommendedOption {
+  const names = skipped.map((one) => nameInRun(one, accepted, workflow, translate));
+  const skips = names.length > 0 && { skips: translate("Skips: {0}", names.join(", ")) };
+  if (!step) {
+    return {
+      title: translate("End this Workflow Run"),
+      reason,
+      ...skips,
+      badge: translate("Recommended"),
+      actions: [{ label: translate("End Workflow Run"), message: { type: "followSuggestion", runId } }],
+    };
+  }
   return {
     title: nameInRun(step, accepted, workflow, translate),
     reason,
+    ...skips,
     badge: isExtra(accepted, step.id) ? translate("Recommended extra Step, for this Workflow Run only") : translate("Recommended"),
     actions: [{ label: startLabel(agent, translate), message: { type: "followSuggestion", runId, stepId: step.id } }],
   };

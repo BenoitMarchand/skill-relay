@@ -29,6 +29,8 @@ export interface RecommendedOption {
   /** The title of its Skill Pack, when there are several. */
   pack?: string;
   reason: string;
+  /** Which Steps would be skipped, if any. */
+  skips?: string;
   /** Marks the recommended one. */
   badge?: string;
   actions: { label: string; message: FromView }[];

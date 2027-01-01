@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { parse, stringify } from "yaml";
 import { createCore, type CoreDeps } from "../../src/core";
-import { knowsExtraSteps, missed, takeTurns, type Version } from "./main";
+import { knowsExtraSteps, knowsSkipReasons, missed, takeTurns, type Version } from "./main";
 
 const RUNS = 60;
 const current: Version = { createCore };
@@ -28,23 +28,33 @@ const versionThat = ({ reads = (run) => run, writes = (run) => run }: { reads?(r
 });
 
 const withoutExtras = ({ extraSteps: _, ...run }: Content) => run;
-/** Like the versions before extra Steps: it doesn't see them, and keeps them in the file. */
-const before79 = versionThat({ reads: withoutExtras, writes: (run, { extraSteps }) => ({ ...run, ...(extraSteps !== undefined && { extraSteps }) }) });
+const withoutReasons = ({ skipReasons: _, ...run }: Content) => run;
+const keepReasons = (run: object, { skipReasons }: Content) => ({ ...run, ...(skipReasons !== undefined && { skipReasons }) });
+/** Like the versions before reasons for skipping: it doesn't see them, and keeps them in the file. */
+const before80 = versionThat({ reads: withoutReasons, writes: keepReasons });
+/** Like the versions before extra Steps too. */
+const before79 = versionThat({
+  reads: (run) => withoutReasons(withoutExtras(run) as Content),
+  writes: (run, before) => keepReasons({ ...run, ...(before.extraSteps !== undefined && { extraSteps: before.extraSteps }) }, before),
+});
 const withSteps = (change: (steps: Record<string, string>) => object) => ({ writes: (run: Content) => ({ ...run, steps: change(run.steps) }) });
 const without = (id: string) => withSteps((steps) => Object.fromEntries(Object.entries(steps).filter(([one, state]) => one !== id || state === "in progress")));
 
 test.each([
-  ["doesn't know extra Steps", before79, false],
-  ["knows them itself", current, true],
-])("an older version that %s and keeps to the rules passes", async (_, older, knows) => {
-  expect(await knowsExtraSteps(older)).toBe(knows);
+  ["doesn't know extra Steps", before79, false, false],
+  ["knows them, but no reasons for skipping", before80, true, false],
+  ["knows both itself", current, true, true],
+])("an older version that %s and keeps to the rules passes", async (_, older, knowsExtras, knowsReasons) => {
+  expect([await knowsExtraSteps(older), await knowsSkipReasons(older)]).toEqual([knowsExtras, knowsReasons]);
   const { problems, reached } = await takeTurns(older, current, RUNS);
   expect(problems).toEqual([]);
   expect(reached.olderChangedWithExtra).toBeGreaterThan(4);
+  expect(reached.olderChangedWithReasons).toBeGreaterThan(4);
 });
 
 test.each([
   ["loses the extra Steps", versionThat({ reads: withoutExtras }), current, "The older version keeps the extra Steps"],
+  ["loses the reasons for skipping", versionThat({ reads: withoutReasons }), current, "The older version keeps the reasons for skipping"],
   ["loses what a later one added", versionThat({ writes: ({ fromLater: _, ...run }) => run }), current, "What a later version added is kept"],
   ["forgets the first Step", versionThat(without("a")), current, "The first Step has been reached"],
   ["forgets a Step on the way", versionThat(without("b")), current, "is over"],

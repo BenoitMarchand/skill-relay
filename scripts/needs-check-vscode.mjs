@@ -16,6 +16,7 @@ const FILES = [
   "src/core/savedSessions.ts",
   "src/core/sessionCommands.ts",
   "src/core/skillStarts.ts",
+  "src/core/skipSteps.ts",
   "src/core/stepDetection.ts",
   "src/core/workflowRun.ts",
   "src/adapters/claudeCode*.ts",

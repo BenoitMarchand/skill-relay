@@ -1,22 +1,28 @@
 import { addExtraStep, isExtra, plannedStep, setState, withExtraSteps } from "./extraSteps";
 import type { NextStepSuggestion } from "./nextStep";
+import { findWay, skipTo } from "./skipSteps";
 import type { Step, Workflow } from "./skillPack";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { reachableFrom } from "./walkSteps";
-import { choosePath, finishStep, positionOf, type EndState, type WorkflowRun } from "./workflowRun";
+import { finishStep, positionOf, type EndState, type WorkflowRun } from "./workflowRun";
 
 interface Finish {
   stepId: string;
   /** The session where the Agent said so, and the Run before. Missing once the user says so too: nothing undoes that. */
   undo?: { session: string; before: WorkflowRun };
   advice?: NextStepSuggestion["advice"];
+  /** The id of the later Step that the user went on with, as the Agent suggested, skipping those before it. */
+  skippedTo?: string;
 }
 
-/** The Step that the Agent would go on with, now that the one before is finished. */
-export interface SuggestedStep {
-  step: Step;
+/** How the Agent would go on, now that a Step is finished. */
+export interface Suggestion {
+  /** The Step to go on with. Missing when the Run would end. */
+  step?: Step;
+  /** The Steps before it that would be skipped, in their order. */
+  skipped: Step[];
   reason: string;
-  /** The Run once the user follows it: with the path chosen or the extra Step added, and this Step in progress. */
+  /** The Run once the user follows it: with the path chosen, the extra Step added or Steps skipped, and `step` in progress. */
   accepted: WorkflowRun;
 }
 
@@ -83,6 +89,7 @@ export class AgentFinishes {
     const step = all.workflow.steps.find(({ id }) => id === this.finishes.get(runId)?.stepId);
     if (!step || all.run.steps[step.id] !== "done") return undefined;
     const position = positionOf(run, workflow);
+    if (position.at === "step" && position.step.id === this.finishes.get(runId)?.skippedTo) return step;
     const place = plannedStep(run, step.id);
     // After a loop, extra Steps from the round before may stand between the two.
     if (position.at !== "step" || isExtra(run, position.step.id)) return plannedStep(run, position.step.id) === place ? step : undefined;
@@ -99,23 +106,22 @@ export class AgentFinishes {
     return session !== undefined && session === this.sessionOf(runId) ? this.reopenable(runId, run, workflow) : undefined;
   }
 
-  /** The Step that the Agent suggests, as long as it can be started now and none has been since. */
-  suggested(runId: string, run: WorkflowRun, workflow: Workflow): SuggestedStep | undefined {
+  /** What the Agent suggests, as long as it can be followed now and no Step has started since. */
+  suggested(runId: string, run: WorkflowRun, workflow: Workflow): Suggestion | undefined {
     const advice = this.finishes.get(runId)?.advice;
     const last = this.lastFinished(runId, run, workflow);
-    if (!advice || advice.goOn === "end" || !last) return undefined;
+    if (!advice || !last) return undefined;
     const { goOn, reason } = advice;
-    const position = positionOf(run, workflow);
-    // Once it is added, its start may have failed.
-    const isAdded = position.at === "step" && isExtra(run, position.step.id);
-    const follow = () => {
-      if ("step" in goOn) return choosePath(run, workflow, position.step.id, goOn.step);
-      return isAdded ? run : addExtraStep(run, workflow, last.id, goOn.extra, reason);
-    };
-    const accepted = follow();
-    const { at, step } = positionOf(accepted, workflow);
-    const isSuggested = at === "step" && ("step" in goOn ? step.id === goOn.step : isExtra(accepted, step.id) && step.skill === goOn.extra);
-    return isSuggested ? { step, reason, accepted } : undefined;
+    if (goOn === "end") return suggestPlanned(run, workflow, last, undefined, reason);
+    return "step" in goOn ? suggestPlanned(run, workflow, last, goOn.step, reason) : suggestExtra(run, workflow, last, goOn.extra, reason);
+  }
+
+  /** The Run once the user follows the suggestion to go on with this Step, or to end the Run without one. Undefined if that isn't suggested. */
+  follow(runId: string, run: WorkflowRun, workflow: Workflow, stepId: string | undefined): WorkflowRun | undefined {
+    const suggested = this.suggested(runId, run, workflow);
+    if (!suggested || suggested.step?.id !== stepId) return undefined;
+    if (suggested.skipped.length > 0) this.finishes.get(runId)!.skippedTo = stepId;
+    return suggested.accepted;
   }
 
   /** Puts the Step back in progress, if it is this one when one is given. */
@@ -141,7 +147,7 @@ export class AgentFinishes {
    */
   followSkill(runId: string, run: WorkflowRun, workflow: Workflow, skill: string | undefined, startedBy: SkillStarter): WorkflowRun {
     const suggested = startedBy === "user" ? this.suggested(runId, run, workflow) : undefined;
-    if (suggested && suggested.step.skill === skill) {
+    if (suggested?.step && suggested.step.skill === skill) {
       this.settle(runId);
       return suggested.accepted;
     }
@@ -169,4 +175,32 @@ export class AgentFinishes {
     const isJumpedOver = notStarted !== undefined && withExtraSteps(moved, workflow).run.steps[notStarted] === "done";
     return isJumpedOver ? setState(moved, notStarted, "skipped") : moved;
   }
+}
+
+/** To add a Step that runs this Skill. */
+function suggestExtra(run: WorkflowRun, workflow: Workflow, last: Step, skill: string, reason: string): Suggestion | undefined {
+  const position = positionOf(run, workflow);
+  // Once it is added, its start may have failed.
+  const isAdded = position.at === "step" && isExtra(run, position.step.id);
+  const accepted = isAdded ? run : addExtraStep(run, workflow, last.id, skill, reason);
+  const { at, step } = positionOf(accepted, workflow);
+  return at === "step" && isExtra(accepted, step.id) && step.skill === skill ? { step, skipped: [], reason, accepted } : undefined;
+}
+
+/** To go on with this Step of the Workflow, or to end the Run without one. Undefined when it isn't clear which Steps would be skipped. */
+function suggestPlanned(run: WorkflowRun, workflow: Workflow, last: Step, to: string | undefined, reason: string): Suggestion | undefined {
+  const position = positionOf(run, workflow);
+  if (position.at === "end") return undefined;
+  if (position.at === "step" && position.step.id === to) return { step: position.step, skipped: [], reason, accepted: run };
+  const from = workflow.steps.find(({ id }) => id === plannedStep(run, last.id))!;
+  const way = findWay(from, to, workflow);
+  // The user may have chosen another path, or has yet to start an extra Step.
+  if (!way || (position.at === "step" && position.step.id !== way[0].id)) return undefined;
+  const step = to === undefined ? undefined : way.at(-1);
+  const skipped = step ? way.slice(0, -1) : way;
+  const accepted = skipTo(run, from, skipped, step, reason);
+  const after = positionOf(accepted, workflow);
+  // An extra Step that an older version went back past would come first.
+  const isThere = step ? after.at === "step" && after.step.id === step.id : after.at === "end";
+  return isThere ? { ...(step && { step }), skipped, reason, accepted } : undefined;
 }

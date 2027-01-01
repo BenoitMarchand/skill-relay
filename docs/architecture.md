@@ -38,8 +38,11 @@ The Run hasn't moved yet: it moves only when the Agent reports that the Skill st
 
    The report's advice is kept with it. As long as the Step that it names can be started now, as the next one or on a path at the branch, the views show it (`suggested`). Accepting it is `followSuggestion` in the Core, which chooses the path if need be and then starts the Step like any other. When the user types that Step's Skill, `followSkill` takes the suggested path too, even if another one runs the same Skill. It stays after `/skill-relay done`, since the next Step still hasn't started, and goes when the Agent itself starts a Step on one of the paths. A report on a Step that the user has just ended brings it too, also when that has ended the Run.
 
+   The advice may also be a later Step or the end of the Run (`skipSteps.ts`). `findWay` tells which Steps that skips, and finds none when several ways lead there: then nothing is suggested. Accepting it marks exactly those as skipped, and the Run's file keeps the reason in `skipReasons`, by Step. `updateRun` takes a reason away once its Step isn't skipped any more, also one that an older version left behind. Until the suggested Step's Skill starts, the finished Step can still be reopened, which undoes the skipping too. A Run ended this way stays ended, like one that the user ended.
+
    The advice may also be an extra Step (`extraSteps.ts`). Accepting it adds the Step to the Run, and typing its Skill does the same. The Run's file keeps extra Steps in `extraSteps`, apart from `steps`, which older versions check against the Workflow. `steps` says all the while where the Run goes on afterwards, so that an older version finds a Run it can read. `withExtraSteps` yields the Run and its Workflow as if the extra Steps had been planned: whatever reads where a Run stands works with these, such as the graph and the progress list. While an extra Step is in progress, a Skill that the Agent starts doesn't move the Run, since it may well run those of the Steps around it, as `implement` runs `code-review`.
-7. After each change, `RunStore` saves the Run, and the Core posts the new state to every view.
+7. The button of a skipped Step sends `startSkipped`. The Core takes the Run back there (`returnToSkipped` in `stepDetection.ts`), even one that has ended, makes it the active one, and starts the Step like any other.
+8. After each change, `RunStore` saves the Run, and the Core posts the new state to every view.
 
 ## What is kept where
 

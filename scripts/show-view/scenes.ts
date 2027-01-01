@@ -18,6 +18,16 @@ export const scenes: Record<string, Scene> = {
   start: {},
   run: { run: { workflow: "bug-fix", ticket: "#12", steps: { diagnose: "in progress" } } },
   branch: { run: { workflow: "bug-fix", steps: { diagnose: "in progress" } }, play: ({ says }) => says(report("diagnose", { next: "code-review", reason: "It is fixed." })) },
+  "skip-suggested": {
+    run: { workflow: "build-ticket", steps: { implement: "in progress" } },
+    play: ({ says }) => says(report("implement", { next: "retro", reason: "The pull request is already open, with a description that still holds." })),
+  },
+  "end-suggested": {
+    run: { workflow: "build-ticket", steps: { implement: "in progress" } },
+    play: ({ says }) => says(report("implement", { end: true, reason: "The bug was already fixed, so nothing has changed." })),
+  },
+  "skipped-step": { run: { workflow: "build-ticket", steps: { implement: "done", pr: "skipped", retro: "in progress" }, skipReasons: { pr: "It is open already." } } },
+  "skipped-before-branch": { run: { workflow: "refactor", steps: { "find-improvement": "skipped", grill: "done" } } },
   "extra-suggested": { run: AT_REVIEW, play: ({ says }) => says(MORE_REVIEW) },
   "extra-step": {
     run: AT_REVIEW,

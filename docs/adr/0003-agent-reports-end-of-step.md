@@ -15,7 +15,7 @@ At the end of a Step, the Agent adds a small block to its reply that Skill Relay
 
 The Step is then marked as finished without asking, since that is easy to undo. Nothing starts, and no Step is added or skipped, without the user's consent.
 
-What the user writes afterwards undoes it, until the next Step starts. That this is still possible is not remembered when VS Code is closed: messages written meanwhile aren't seen, and the wrong Step could go back in progress.
+What the user writes afterwards undoes it, until the next Step starts. It doesn't once they have agreed to end the Run early: no next Step would ever settle that. That this is still possible is not remembered when VS Code is closed: messages written meanwhile aren't seen, and the wrong Step could go back in progress.
 
 ## Considered options
 
