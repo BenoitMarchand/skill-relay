@@ -1,6 +1,6 @@
 import { addExtraStep, isExtra, plannedStep, setState, withExtraSteps } from "./extraSteps";
 import type { NextStepSuggestion } from "./nextStep";
-import { findWay, skipTo } from "./skipSteps";
+import { findWay, skipTo, stepBefore } from "./skipSteps";
 import type { Step, Workflow } from "./skillPack";
 import { moveToSkill, type SkillStarter } from "./stepDetection";
 import { reachableFrom } from "./walkSteps";
@@ -11,8 +11,6 @@ interface Finish {
   /** The session where the Agent said so, and the Run before. Missing once the user says so too: nothing undoes that. */
   undo?: { session: string; before: WorkflowRun };
   advice?: NextStepSuggestion["advice"];
-  /** The id of the later Step that the user went on with, as the Agent suggested, skipping those before it. */
-  skippedTo?: string;
 }
 
 /** How the Agent would go on, now that a Step is finished. */
@@ -89,12 +87,11 @@ export class AgentFinishes {
     const step = all.workflow.steps.find(({ id }) => id === this.finishes.get(runId)?.stepId);
     if (!step || all.run.steps[step.id] !== "done") return undefined;
     const position = positionOf(run, workflow);
-    if (position.at === "step" && position.step.id === this.finishes.get(runId)?.skippedTo) return step;
     const place = plannedStep(run, step.id);
     // After a loop, extra Steps from the round before may stand between the two.
     if (position.at !== "step" || isExtra(run, position.step.id)) return plannedStep(run, position.step.id) === place ? step : undefined;
-    const { next } = workflow.steps.find(({ id }) => id === place)!;
-    return next.some((one) => one.step === position.step.id) ? step : undefined;
+    // The user may have skipped some since, as the Agent suggested.
+    return stepBefore(run, workflow, workflow.steps.find(({ id }) => id === place)!, position.step.id) && step;
   }
 
   /**
@@ -119,20 +116,19 @@ export class AgentFinishes {
   /** The Run once the user follows the suggestion to go on with this Step, or to end the Run without one. Undefined if that isn't suggested. */
   follow(runId: string, run: WorkflowRun, workflow: Workflow, stepId: string | undefined): WorkflowRun | undefined {
     const suggested = this.suggested(runId, run, workflow);
-    if (!suggested || suggested.step?.id !== stepId) return undefined;
-    if (suggested.skipped.length > 0) this.finishes.get(runId)!.skippedTo = stepId;
-    return suggested.accepted;
+    return suggested && suggested.step?.id === stepId ? suggested.accepted : undefined;
   }
 
   /** Puts the Step back in progress, if it is this one when one is given. */
   reopen(runId: string, run: WorkflowRun, workflow: Workflow, stepId?: string): WorkflowRun {
     const step = this.reopenable(runId, run, workflow);
     if (!step || (stepId ?? step.id) !== step.id) return run;
-    const { steps, paths, extraSteps } = this.finishes.get(runId)!.undo!.before;
+    const { steps, paths, extraSteps, skipReasons } = this.finishes.get(runId)!.undo!.before;
     this.finishes.delete(runId);
-    const reopened = { ...run, steps, paths, extraSteps };
+    const reopened = { ...run, steps, paths, extraSteps, skipReasons };
     if (!paths) delete reopened.paths;
     if (!extraSteps) delete reopened.extraSteps;
+    if (!skipReasons) delete reopened.skipReasons;
     return reopened;
   }
 
@@ -147,11 +143,13 @@ export class AgentFinishes {
    */
   followSkill(runId: string, run: WorkflowRun, workflow: Workflow, skill: string | undefined, startedBy: SkillStarter): WorkflowRun {
     const suggested = startedBy === "user" ? this.suggested(runId, run, workflow) : undefined;
-    if (suggested?.step && suggested.step.skill === skill) {
+    const position = positionOf(run, workflow);
+    // The next Step may run the same Skill. Its own button may have started it, and nothing is skipped unasked.
+    const isForNext = suggested && suggested.skipped.length > 0 && position.at === "step" && position.step.skill === skill;
+    if (suggested?.step && suggested.step.skill === skill && !isForNext) {
       this.settle(runId);
       return suggested.accepted;
     }
-    const position = positionOf(run, workflow);
     if (position.at === "step" && position.step.skill === skill) {
       this.settle(runId);
       return run;
@@ -192,7 +190,9 @@ function suggestPlanned(run: WorkflowRun, workflow: Workflow, last: Step, to: st
   const position = positionOf(run, workflow);
   if (position.at === "end") return undefined;
   if (position.at === "step" && position.step.id === to) return { step: position.step, skipped: [], reason, accepted: run };
-  const from = workflow.steps.find(({ id }) => id === plannedStep(run, last.id))!;
+  const finished = workflow.steps.find(({ id }) => id === plannedStep(run, last.id))!;
+  // The user may have accepted to skip some already.
+  const from = position.at === "step" ? (stepBefore(run, workflow, finished, position.step.id) ?? finished) : finished;
   const way = findWay(from, to, workflow);
   // The user may have chosen another path, or has yet to start an extra Step.
   if (!way || (position.at === "step" && position.step.id !== way[0].id)) return undefined;

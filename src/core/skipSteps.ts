@@ -30,6 +30,22 @@ export function findWay(from: Step, to: string | undefined, { steps }: Workflow)
   return way;
 }
 
+/**
+ * The Step that leads straight to `to`, when the Run has come there from `from`: that one, or the last of those after it that
+ * were skipped on a suggestion. Undefined when it came there in another way.
+ */
+export function stepBefore(run: WorkflowRun, { steps }: Workflow, from: Step, to: string): Step | undefined {
+  const seen = new Set<Step>();
+  for (let step = from; !seen.has(step); ) {
+    if (step.next.some((next) => next.step === to)) return step;
+    seen.add(step);
+    const nextId = step.next.length === 1 ? step.next[0].step : run.paths?.[step.id];
+    if (nextId === undefined || run.steps[nextId] !== "skipped" || !run.skipReasons?.[nextId]) return undefined;
+    step = steps.find(({ id }) => id === nextId)!;
+  }
+  return undefined;
+}
+
 /** Without the reasons of Steps that aren't skipped, or no longer, so that none counts when such a Step is skipped later. */
 export function forgetOldReasons(run: WorkflowRun): WorkflowRun {
   const { skipReasons, ...others } = run;

@@ -91,12 +91,13 @@ function advanceAlong(run: WorkflowRun, route: Step[], startedBy: SkillStarter):
   return enterStep(moved, route[route.length - 1].id);
 }
 
-/** The skipped Steps that the Run can go back to: those on its way, before where it stands. */
+/** The skipped Steps that the Run can go back to: those on its way, before the Step in progress. */
 export function skippedBefore(given: WorkflowRun, givenWorkflow: Workflow): Step[] {
   const { run, workflow } = withExtraSteps(given, givenWorkflow);
   const way = stepsOnTheWay(run, workflow);
   const position = positionOf(run, workflow);
-  const passed = position.at === "end" ? way : way.slice(0, Math.max(0, way.indexOf(position.step)));
+  // At a branch, the way ends with the Step that is over.
+  const passed = position.at === "step" ? way.slice(0, Math.max(0, way.indexOf(position.step))) : way;
   return passed.filter(({ id }) => run.steps[id] === "skipped");
 }
 

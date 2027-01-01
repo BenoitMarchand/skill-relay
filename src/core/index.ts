@@ -22,7 +22,7 @@ import type { QuestionRoundPattern, SkillPack, Workflow } from "./skillPack";
 import { findInstalled, isListedAs, listedName, SkillPacks, type PackFiles, type PackProblem, type UsablePack } from "./skillPacks";
 import { SkillStarts } from "./skillStarts";
 import { forgetOldReasons } from "./skipSteps";
-import { returnToSkipped, type SkillStarter } from "./stepDetection";
+import { returnToSkipped, skippedBefore, type SkillStarter } from "./stepDetection";
 import { readTicket } from "./ticket";
 import type { Translate } from "./translate";
 import { layOutWorkflow, type StepAction, type WorkflowGraph } from "./workflowGraph";
@@ -509,8 +509,11 @@ export function createCore({ adapter, translate, defaultSkillPack, allowLoops, r
     if (isFollowed && stepId !== undefined) await starts.startSkill(runId, stepId, { anew: false });
   };
 
-  /** Goes back to a skipped Step and starts it: does nothing if it is no longer skipped. */
+  /** Goes back to a skipped Step and starts it: does nothing if it is no longer skipped, or can't be started now. */
   const startSkipped = async (runId: string, stepId: string): Promise<void> => {
+    const matched = matchedRun(runId);
+    const step = matched?.ok && skippedBefore(matched.run, matched.workflow).find(({ id }) => id === stepId);
+    if (!step || starts.isBusy(runId, step)) return;
     let isBack = false;
     await beforeNextEvent(() =>
       updateRun(runId, (run, workflow) => {

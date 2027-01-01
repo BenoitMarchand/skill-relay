@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import type { ViewState } from "./index";
+import type { StartResult, ViewState } from "./index";
 import { NOT_FINISHED, openRun, pathOf, reportOf } from "./openRun";
 
 /*
@@ -10,17 +10,17 @@ import { NOT_FINISHED, openRun, pathOf, reportOf } from "./openRun";
  * |                            | S is suggested            | accepted, S not started | S is under way, N skipped | the end is suggested     | ended by accepting it   |
  * |----------------------------|---------------------------|-------------------------|---------------------------|--------------------------|-------------------------|
  * | the suggestion's button    | "one click skips"         | "when the start fails"  | not shown                 | "one click ends"         | not shown               |
- * | types S's Skill            | "typing its Skill"        | "when the start fails"  | as today: nothing         | as today                 | "stays ended"           |
+ * | types S's Skill            | "typing its Skill", "the same Skill" | "when the start fails"  | as today: nothing         | as today                 | "stays ended"           |
  * | types N's Skill            | "the user starts"         | "can still be started"  | "can still be started"    | "the user starts"        | "stays ended"           |
  * | types F's, or of no Step   | reopens F, as today       | "writing before"        | as today                  | reopens F, as today      | "stays ended"           |
  * | the Agent starts N's Skill | "the user starts"         | as today: goes back     | as today: goes back       | "the user starts"        | as today: nothing       |
  * | the Agent reports          | newer advice, as today    | "a newer report"        | as today                  | newer advice, as today   | "stays ended"           |
- * | writes a message           | "writing" reopens F       | "writing before"        | as today: nothing         | "writing" reopens F      | "stays ended"           |
+ * | writes a message           | "the user starts"         | "writing before"        | as today: nothing         | "the user starts"        | "stays ended"           |
  * | Done, Skip (or a command)  | "the user starts"         | as today, for S         | as today, for S           | "the user starts"        | as today: nothing       |
  * | "Not finished yet"         | as today, for F           | "writing before"        | not shown                 | as today, for F          | not shown               |
- * | the button of a skipped N  | not shown                 | "by its button"         | "by its button"           | not shown                | "after the Run"         |
+ * | the button of a skipped N  | not shown                 | "by its button"         | "by its button"           | not shown                | "after accepting"       |
  * | /clear                     | "after /clear"            | "after /clear"          | as today                  | "after /clear"           | "stays ended"           |
- * | reload, or another version | gone, as today            | "opened again"          | "opened again"            | gone, as today           | "after the Run"         |
+ * | reload, or another version | gone, as today            | "opened again"          | "opened again"            | gone, as today           | "after accepting"       |
  */
 
 const TO_RETRO = { next: "retro", reason: "It is open already." };
@@ -95,6 +95,30 @@ describe("The Agent suggests a later Step", () => {
     expect(run.steps()).toEqual(SKIPPED);
   });
 
+  test("after /clear once it is accepted, only the button still undoes it", async () => {
+    const run = await suggested();
+    await run.accept();
+    await run.clears("s1", "s2");
+    await run.writes("s2");
+    expect(run.steps()).toEqual(SKIPPED);
+    await run.click("implement", NOT_FINISHED);
+    expect(run.steps()).toEqual(AT_START.steps);
+  });
+
+  test("when the next Step runs the same Skill, starting that one skips nothing", async () => {
+    const pack = {
+      namespace: "mattpocock-skills",
+      skills: ["tdd", "code-review", "pr"],
+      workflows: [{ id: "twice", title: "Twice", steps: [{ id: "build", skill: "tdd", next: "check" }, { id: "check", skill: "code-review", next: "send" }, { id: "send", skill: "pr", next: "again" }, { id: "again", skill: "code-review" }] }],
+    };
+    const run = await openRun({ pack, run: { workflow: "own/twice", steps: { build: "in progress" } } });
+    await run.says(reportOf("build", { next: "again", reason: "It is small." }));
+    expect(run.shown().suggestion?.skips).toBe("Skips: code-review, pr");
+    await run.click("check", "Start in Fake Agent");
+    await run.types("code-review");
+    expect([run.steps(), run.shown().suggestion]).toEqual([{ build: "done", check: "in progress" }, undefined]);
+  });
+
   test("after an extra Step, it skips from there", async () => {
     const run = await openRun();
     await run.says(reportOf("implement", { extra: "code-review", reason: "It is large." }));
@@ -148,6 +172,7 @@ describe("The way to the suggested Step", () => {
   test("once the user has chosen another path, nothing on it is skipped", async () => {
     const run = await openRun({ run: DIAGNOSE });
     await run.says(reportOf("diagnose", { next: "code-review", reason: "It is fixed." }));
+    expect(run.shown().suggestion?.title).toBe("Review the code");
     await run.click("diagnose", "Code is too hard to test");
     expect(run.shown().suggestion).toBeUndefined();
   });
@@ -234,6 +259,28 @@ describe("The suggested Step is accepted, but hasn't started", () => {
     await run.writes();
     expect(run.steps()).toEqual(AT_START.steps);
   });
+
+  test("a newer report may suggest to skip that one too, and end the Run", async () => {
+    const run = await suggested();
+    await run.accept();
+    await run.says(reportOf("implement", { end: true, reason: "Nothing to learn." }));
+    expect(run.shown().suggestion).toMatchObject({ title: "End this Workflow Run", skips: "Skips: Learn from the session" });
+    await run.accept();
+    expect(saved(run)).toMatchObject({ steps: { implement: "done", pr: "skipped", retro: "skipped" }, skipReasons: { pr: "It is open already.", retro: "Nothing to learn." } });
+  });
+
+  test("an extra Step added meanwhile goes on there, and can be reopened", async () => {
+    const run = await suggested();
+    await run.accept();
+    await run.says(reportOf("implement", { extra: "code-review", reason: "It is large." }));
+    await run.accept();
+    await run.types("code-review");
+    await run.says(reportOf("code-review", TO_RETRO));
+    expect([run.steps(), saved(run).extraSteps[0].state]).toEqual([SKIPPED, "done"]);
+    expect(run.shown().suggestion?.title).toBe("Learn from the session");
+    await run.writes();
+    expect([saved(run).extraSteps[0].state, saved(run).skipReasons]).toEqual(["in progress", { pr: "It is open already." }]);
+  });
 });
 
 describe("The Agent suggests to end the Run", () => {
@@ -295,8 +342,24 @@ describe("The Agent suggests to end the Run", () => {
   test("after /clear, it can still be accepted", async () => {
     const run = await endSuggested({ other: OTHER });
     await run.clears("s1", "s2");
+    // The cleared session is the Run's.
+    expect(await run.freeSessions("s1", "s2")).toEqual(["s1"]);
+    await run.open("run");
     await run.accept();
     expect([run.steps(), run.steps("other")]).toEqual([ALL_SKIPPED, OTHER.steps]);
+  });
+
+  test("after accepting it, a skipped Step still has its button, also once VS Code was reloaded", async () => {
+    const ended = await endSuggested();
+    await ended.accept();
+    const reloaded = await openRun({ run: saved(ended) });
+    for (const run of [ended, reloaded]) {
+      expect([run.shown().hint, run.buttonsOf("retro")]).toEqual(["This Workflow Run is finished", ["Start in Fake Agent"]]);
+      await run.click("retro", "Start in Fake Agent");
+      expect(run.started).toMatchObject([{ name: "retro" }]);
+      expect(run.steps()).toEqual(SKIPPED);
+      expect(saved(run).skipReasons).toEqual({ pr: END.reason });
+    }
   });
 });
 
@@ -306,6 +369,7 @@ describe("A skipped Step", () => {
       const run = await suggested();
       await run.accept();
       if (isUnderWay) await run.types("retro");
+      expect(run.buttonsOf("implement")).toEqual(isUnderWay ? [] : [NOT_FINISHED]);
       await run.types("pr");
       expect(run.steps()).toEqual({ implement: "done", pr: "in progress" });
       expect(saved(run)).not.toHaveProperty("skipReasons");
@@ -317,6 +381,7 @@ describe("A skipped Step", () => {
       const run = await suggested();
       await run.accept();
       if (isUnderWay) await run.types("retro");
+      expect(run.buttonsOf("implement")).toEqual(isUnderWay ? [] : [NOT_FINISHED]);
       expect(run.buttonsOf("pr")).toEqual(["Start in Fake Agent"]);
       await run.click("pr", "Start in Fake Agent");
       expect(run.started.map(({ name, session }) => [name, session])).toEqual([["retro", "s1"], ["pr", "s1"]]);
@@ -339,6 +404,43 @@ describe("A skipped Step", () => {
     // It is the one that the user works on now.
     await run.send();
     expect(run.files[".skill-relay/local/progress.md"]).toContain("▶️ **Write the pull request**");
+  });
+
+  test("isn't gone back to while a start is under way, for this Run or another one", async () => {
+    for (const starting of ["run", "other"]) {
+      for (const call of ["startNew", "continueSession"] as const) {
+        const run = await openRun({ linked: call === "continueSession" && starting === "run", run: { ...AT_START, steps: SKIPPED }, other: AT_START });
+        if (call === "continueSession" && starting === "other") {
+          await run.open("other");
+          await run.types("implement", "s2");
+        }
+        let done!: (result: StartResult) => void;
+        const original = { ...run.agent };
+        run.agent[call] = () => new Promise((resolve) => (done = resolve));
+        await run.open(starting);
+        const [stepId, name] = starting === "run" ? ["retro", "retro"] : ["implement", "implement"];
+        const isStarted = run.click(stepId, call === "startNew" ? "Start in a new terminal" : "Start in Fake Agent");
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(run.started.map((one) => one.name)).toEqual([name]);
+        await run.open("run");
+        await run.view.receive({ type: "startSkipped", runId: "run", stepId: "pr" });
+        expect([run.steps(), run.shown().notice]).toEqual([SKIPPED, "Fake Agent is still being started for something else. Start pr once that is done"]);
+        done({ session: call === "startNew" ? "new" : starting === "run" ? "s1" : "s2" });
+        await isStarted;
+        Object.assign(run.agent, original);
+        expect(run.shown().notice).toBeUndefined();
+        await run.view.receive({ type: "startSkipped", runId: "run", stepId: "pr" });
+        expect(run.steps()).toEqual({ implement: "done", pr: "in progress" });
+      }
+    }
+  });
+
+  test("that ends at a branch can be started while the Run waits there", async () => {
+    const run = await openRun({ run: { workflow: "bug-fix", steps: { diagnose: "in progress" } } });
+    await run.click("diagnose", "Skip");
+    expect(run.buttonsOf("diagnose")).toEqual(["Code is too hard to test", "Bug is fixed", "Start in Fake Agent"]);
+    await run.click("diagnose", "Start in Fake Agent");
+    expect([run.steps(), run.started.map(({ name }) => name)]).toEqual([{ diagnose: "in progress" }, ["diagnosing-bugs"]]);
   });
 
   test("gets a new session when the Run has none", async () => {

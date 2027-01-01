@@ -6,7 +6,7 @@ import type { Notices } from "./notices";
 import { RunSessions } from "./runSessions";
 import type { RepoFiles } from "./runStore";
 import { SavedSessions } from "./savedSessions";
-import type { SkillPack } from "./skillPack";
+import type { SkillPack, Step } from "./skillPack";
 import { findInstalled, listedName, type SkillPacks } from "./skillPacks";
 import type { SkillStarter } from "./stepDetection";
 import type { Translate } from "./translate";
@@ -183,6 +183,18 @@ export class SkillStarts {
     if (this.sessions.needsOne(runId)) this.sessions.link(runId, session);
   }
 
+  /** Whether a start is under way, for this Run or anything else, so that this Step can't be started now. The user is told so. */
+  isBusy(runId: string, { skill }: Step): boolean {
+    if (!this.launching && this.starting.size === 0) return false;
+    this.deps.notices.set(runId, this.tellBusy(skill), { until: "started" });
+    return true;
+  }
+
+  private tellBusy(skill: string): string {
+    const { adapter, translate } = this.deps;
+    return translate("{0} is still being started for something else. Start {1} once that is done", adapter.name, skill);
+  }
+
   /** Starts the Skill of the Step in progress, in a new session if `anew`. What goes wrong is told in a notice. */
   async startSkill(runId: string, stepId: string, { anew }: { anew: boolean }): Promise<void> {
     const { translate, notices } = this.deps;
@@ -324,10 +336,7 @@ export class SkillStarts {
       if (!skill) return { text: translate("The Skill {0} is not installed in {1}", name, adapter.name) };
       const ranBefore = this.agentRunning;
       const result = await startIn(skill);
-      if (result === undefined) {
-        const text = translate("{0} is still being started for something else. Start {1} once that is done", adapter.name, name);
-        return { text, until: "started" };
-      }
+      if (result === undefined) return { text: this.tellBusy(name), until: "started" };
       if (result === "clipboard") {
         return { text: translate("The command that starts {0} is on the clipboard: paste it into {1}", name, adapter.name), result };
       }
